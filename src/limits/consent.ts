@@ -18,7 +18,8 @@ export interface BuildConsentMandateInput {
   issuer?: string;
   /** The requesting organization's DID — `credentialSubject.id`. */
   subjectOrg: string;
-  grantor: string;
+  /** The person who consents; a list, of two or more, when several people sign the one consent (v0.3 §0.4, kept). */
+  grantor: string | string[];
   /** A label (§15.2): no reader decides from it. */
   scope: string;
   /** Who may present and verify. The subject organization is added when the list does not name it (v0.3 §12). */
@@ -38,7 +39,7 @@ export interface BuildConsentMandateInput {
 /** §15 — build the **unsigned** consent (no `proof`); secure it with `stampMandate`. */
 export function buildConsentMandate(input: BuildConsentMandateInput): ViaMandateCredential {
   if (input.authorizedDIDs.length === 0) throw new Error("mandate requires at least one authorizedDID");
-  if (typeof input.grantor !== "string" || !input.grantor) throw new Error("a consent has one grantor (v0.4 §15)");
+  if (!consentGrantors(input.grantor)) throw new Error("a consent names its grantor, or two or more of them, each once (v0.4 §15)");
   if (typeof input.scope !== "string" || !input.scope) throw new Error("a consent names its scope (v0.4 §15.2)");
   if (input.description) {
     const shape = validateDescription(input.description);
@@ -70,6 +71,17 @@ export function buildConsentMandate(input: BuildConsentMandateInput): ViaMandate
   };
 }
 
+/**
+ * §15 — a consent's grantors as a list: the one person, or the several who sign the one consent (decided
+ * 2026-12-11: as v0.3 has it). Null when it names none, an empty or repeated DID, or a list of fewer than two.
+ */
+export function consentGrantors(grantor: unknown): string[] | null {
+  if (typeof grantor === "string") return grantor ? [grantor] : null;
+  if (!Array.isArray(grantor) || grantor.length < 2) return null;
+  if (grantor.some((g) => typeof g !== "string" || !g) || new Set(grantor).size !== grantor.length) return null;
+  return grantor as string[];
+}
+
 /** What a v0.4 consent never carries: each is another kind of document, or a field v0.4 removed. */
 const NEVER = ["action", "userParams", "enforcement", "stepUp", "grantorBinding", "rules", "tools", "reviewed", "criticalExtensions"] as const;
 
@@ -82,7 +94,7 @@ export function consentIssues(credential: ViaMandateCredential): string[] {
   if (credential.specVersion !== LIMITS_SPEC_VERSION) return ["not marked 0.4"];
   const m = credential.credentialSubject?.mandate as (Mandate & Record<string, unknown>) | undefined;
   if (!m || typeof m !== "object") return ["no mandate"];
-  if (typeof m.grantor !== "string" || !m.grantor) issues.push("no grantor");
+  if (!consentGrantors(m.grantor)) issues.push("no grantor");
   if (!Array.isArray(m.context?.authorizedDIDs) || m.context.authorizedDIDs.length === 0) issues.push("no authorizedDIDs");
   if (m.context?.authorizedAgents !== undefined) issues.push("it binds an agent");
   for (const field of NEVER) if (m[field] !== undefined) issues.push(`it carries \`${field}\``);
@@ -95,8 +107,8 @@ export function isConsentMandate(credential: ViaMandateCredential): boolean {
 }
 
 /**
- * §15.2 — the grantor's binding of a v0.4 mandate, read from its `ACCEPT`: the event must be that credential's
- * `ACCEPT`, name its grantor, and bind the terms as they were signed (`termsDigest`, over the whole body). Null
+ * §15.2 — a grantor's binding of a v0.4 mandate, read from its `ACCEPT`: the event must be that credential's
+ * `ACCEPT`, name its grantor (one of them, where several sign the one consent), and bind the terms as they were signed (`termsDigest`, over the whole body). Null
  * otherwise. The event's own signature and its place in the chain are the caller's to check (`verifyEvent`), and
  * the passkey's result, where one was kept, is checked with `verifyKeptAssertion`.
  */
@@ -105,7 +117,9 @@ export function acceptedBinding(accept: ViaEvent, credential: ViaMandateCredenti
   if (!cs || cs.event !== "ACCEPT" || cs.id !== credential.id) return null;
   const binding = cs.grantorBinding;
   if (!binding || typeof binding !== "object") return null;
-  if (binding.grantor !== undefined && binding.grantor !== credential.credentialSubject.mandate.grantor) return null;
+  // One grantor: a binding that names one must name that one. Several: each `ACCEPT` binds one of them, and says which.
+  const grantors = consentGrantors(credential.credentialSubject.mandate.grantor) ?? [];
+  if (binding.grantor === undefined ? grantors.length !== 1 : !grantors.includes(binding.grantor)) return null;
   // A passkey's binding names the terms it signed; a code's does not (v0.3 §17.3).
   if ("termsDigest" in binding && binding.termsDigest !== mandateBodyTermsDigest(credential as never)) return null;
   return binding;

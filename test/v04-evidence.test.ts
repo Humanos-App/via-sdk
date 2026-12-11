@@ -284,4 +284,39 @@ describe("a person's consent under v0.4 (§15)", () => {
     expect(acceptedBinding(accept, consent({ credentialId: "urn:via:credential:consent-2" }))).toBeNull();
     expect(acceptedBinding(accept, { ...c, validUntil: "2030-01-01T00:00:00.000Z" })).toBeNull();
   });
+
+  // Decided 2026-12-11 (Artur): several people may sign the one consent, as v0.3 has it.
+  describe("several grantors", () => {
+    const BRUNO = "did:web:humanos.tech:user:bruno";
+    const shared = () => consent({ grantor: [ANA, BRUNO] });
+    const acceptBy = (who: string, c: ReturnType<typeof consent>, names = true) => {
+      const binding = { ...buildGrantorBinding(who, "thumb", "2026-12-11T10:05:00.000Z"), ...(names ? {} : { grantor: undefined }) };
+      return buildChainedEvent({ subject: c.id, event: "ACCEPT", credential: c as never, grantorBinding: binding as never, previous: null, signer: { privateKey: ANA_KEY.privateKey, verificationMethod: `${ANA}#key-1` } });
+    };
+
+    it("is a consent, presented and verified as one with a single grantor", async () => {
+      const c = shared();
+      expect(c.credentialSubject.mandate.grantor).toEqual([ANA, BRUNO]);
+      expect(consentIssues(c)).toEqual([]);
+      expect(await verify({ presentation: present(c) }, deps())).toMatchObject({ decision: "allow", specVersion: "0.4" });
+    });
+
+    it("binds each person by their own ACCEPT, which names them", () => {
+      const c = shared();
+      expect(acceptedBinding(acceptBy(ANA, c), c)).toMatchObject({ grantor: ANA });
+      expect(acceptedBinding(acceptBy(BRUNO, c), c)).toMatchObject({ grantor: BRUNO });
+    });
+
+    // @refusal
+    it("reads no binding from an ACCEPT that names nobody, or somebody the consent does not", () => {
+      const c = shared();
+      expect(acceptedBinding(acceptBy(ANA, c, false), c)).toBeNull();
+      expect(acceptedBinding(acceptBy("did:web:humanos.tech:user:carla", c), c)).toBeNull();
+    });
+
+    // @refusal
+    it.each([[[]], [[ANA]], [[ANA, ANA]], [[ANA, ""]], [""]])("refuses to build a consent whose grantor is %j", (grantor) => {
+      expect(() => consent({ grantor: grantor as never })).toThrow(/names its grantor/);
+    });
+  });
 });
