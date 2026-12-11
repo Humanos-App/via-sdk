@@ -54,7 +54,6 @@ const agent = { did: "did:web:humanos.tech:agent:treasury" };
 const policy = (): LimitsPolicy => ({
   $id: "urn:via:policy:acme",
   type: "VIAPolicy",
-  specVersion: "0.4",
   version: 2,
   default: "deny",
   tools: {
@@ -202,5 +201,14 @@ describe("an app's manifest (§13.2)", () => {
     // A key of another DID cannot sign as the vetter.
     const foreign = signAppManifest(wallets(), { privateKey: HUMANOS.privateKey, verificationMethod: "did:web:other.example#key-1" });
     expect(await read(foreign)).toEqual({ ok: false, reason: "vetter_untrusted" });
+  });
+
+  // v0.4 §13.3, 2026-12-11 — a provider asks for the call proof in its manifest.
+  it("takes `service.callProof` as true or false, and nothing else", () => {
+    const ctx = { capability: () => null } as never;
+    const asking = { ...wallets(), service: { ...wallets().service!, callProof: true } };
+    const wrong = { ...wallets(), service: { ...wallets().service!, callProof: "yes" } } as never;
+    expect(appManifestIssues(asking, ctx).join("; ")).not.toContain("callProof");
+    expect(appManifestIssues(wrong, ctx).join("; ")).toContain("`service.callProof` is true or false");
   });
 });

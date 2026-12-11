@@ -82,8 +82,14 @@ const GOLDEN: Record<string, ViaEvent[]> = {
     ["SNAPSHOT_ISSUED", { agent: { sequence: 3 } }],
     // §21.2 — a version of the organization's policy, signed by the organization, accepted by a member.
     ["POLICY_PUBLISHED", { policy: "urn:via:policy:golden", version: 1, policyDigest: "sha256-golden-policy", publishedBy: PERSON }, ORG],
-    // v0.4 §15.7.1 — a version of v0.4's protocol version on the same line: both are in force (`policies`).
+    // Written by a pre-release v0.4 build: a marker the event no longer has, ignored as any unknown field is.
     ["POLICY_PUBLISHED", { policy: "urn:via:policy:golden", version: 2, policyDigest: "sha256-golden-policy-v04", publishedBy: PERSON, specVersion: "0.4" }, ORG],
+    // v0.4 §13.2 — two apps installed, one updated by a member and then by Humanos under `autoUpdate`, one uninstalled.
+    ["APP_INSTALLED", { app: "urn:via:app:golden-wallets", publisher: HUMANOS, version: 3, digestSRI: "sha256-golden-app-3", installedBy: PERSON, installedWith: "webauthn" }, ORG],
+    ["APP_INSTALLED", { app: "urn:via:app:golden-screen", publisher: "did:web:screen.example", version: 1, digestSRI: "sha256-golden-screen-1", installedBy: PERSON, installedWith: "otp" }, ORG],
+    ["APP_UPDATED", { app: "urn:via:app:golden-wallets", version: 4, digestSRI: "sha256-golden-app-4", updatedBy: PERSON, updatedWith: "webauthn" }, ORG],
+    ["APP_UPDATED", { app: "urn:via:app:golden-wallets", version: 5, digestSRI: "sha256-golden-app-5", updatedBy: HUMANOS, updatedWith: "vetted" }, ORG],
+    ["APP_UNINSTALLED", { app: "urn:via:app:golden-screen", uninstalledBy: PERSON, uninstalledWith: "webauthn" }, ORG],
   ]),
   agent: chain(AGENT, HUMANOS, [
     ["ACTOR_REGISTERED", { agent: { actorType: "agent", keyId: `${AGENT}#key-1`, jwk: JWK("k1"), assurance: "hardware", binding: "attested", bootstrapAnchor: "api_key", attestationKind: "attestation-eat", root: "aws-nitro", verifiedAt: "2026-01-01T00:00:00.000Z", existedSince: "2026-01-01T00:00:00.000Z", lineage: { parent: "did:web:humanos.tech:agent:golden-parent", event: "sha256-delegated" } } }],
@@ -96,8 +102,12 @@ const GOLDEN: Record<string, ViaEvent[]> = {
     ["KEY_REVOKED", { agent: { keyId: `${AGENT}#key-2` } }],
     ["FORK_EVIDENCE", { agent: { evidence: "sha256-fork" } }],
     ["DELEGATED", { agent: { child: "did:web:humanos.tech:agent:golden-child" } }],
-    // v0.4 §15.7.1 — the protocol version the agent is under, set by its organization and accepted by a member.
+    // Reserved: written by a pre-release v0.4 build, removed on 2026-12-10. Accepted, and folds nothing.
     ["ACTOR_VERSION_SET", { specVersion: "0.4", movedBy: PERSON, movedWith: "webauthn" }, ORG],
+    // v0.4 §13.2 — two apps given to the agent by its organization, one taken back.
+    ["APP_ASSIGNED", { app: "urn:via:app:golden-wallets", assignedBy: PERSON, assignedWith: "webauthn" }, ORG],
+    ["APP_ASSIGNED", { app: "urn:via:app:golden-screen", assignedBy: PERSON, assignedWith: "otp" }, ORG],
+    ["APP_UNASSIGNED", { app: "urn:via:app:golden-screen", unassignedBy: PERSON, unassignedWith: "webauthn" }, ORG],
   ]),
   // Written before 2026-09-28: the affiliation's claim in `agent`, still read from there.
   legacyAgentAffiliation: chain(LEGACY_AGENT, HUMANOS, [

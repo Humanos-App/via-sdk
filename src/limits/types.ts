@@ -1,7 +1,7 @@
 /**
  * v0.4 §15 — limits per tool. For an agent's tool call there is no VIAAction: each tool's limits are rules written
  * in the organization's policy and in the mandate a person accepted. v0.3's policy (`../policy`) and action
- * (`../action`) are untouched: a document says which it is by its `specVersion`.
+ * (`../action`) are untouched: a mandate says which it is by its `specVersion`, a policy by its shape (`isLimitsPolicy`).
  */
 import type { MandateDescription } from "../types.js";
 import type { PolicyContext, ToolFill } from "../datalayer/policy.js";
@@ -93,6 +93,11 @@ export interface PolicyTool {
   grantors?: string[] | "any";
   /** §15.6 — a mandate covers it only with `maxExecutions: 1`. */
   oneCall?: boolean;
+  /**
+   * §13.0 — on a tool Humanos routes: the agent may ask first and call it itself. Absent, such a call is refused.
+   * It loosens how an agent is held ("asked, not enforced"), so it changes only by a member's confirmed publish.
+   */
+  selfCall?: true;
   /** §15.2 — no mandate and no call under one without the reviewer's agreement. The name is *proposed*. */
   reviewer?: "required";
   /** §14.3 — per parameter, the kinds of personal data that may be filled into it. For every agent. */
@@ -103,17 +108,29 @@ export interface PolicyTool {
 export interface LimitsPolicy {
   $id: string;
   type: "VIAPolicy";
-  specVersion: "0.4";
   version: number;
   /** A tool `tools` does not name. Never `allow`: a tool nobody reviewed has no pinned definition and no limits. */
   default: "mandate" | "deny";
   /** Every call: the agent's record and its accreditation. */
   rules?: LimitRule[];
   tools: Record<string, PolicyTool>;
-  /** §13.2 — installed apps; read by the router, not here. */
-  apps?: unknown[];
+  /** §13.2 — the apps whose rules the organization adopted; read by the router, not here. */
+  apps?: PolicyApp[];
   /** §14.3 — the context layer's settings. Absent, nothing is replaced. */
   context?: PolicyContext;
+}
+
+/** §13.2 — an app's pinned version in the policy. */
+export interface PolicyApp {
+  app: string;
+  publisher: string;
+  version: number;
+  digestSRI: string;
+  /**
+   * §13.2 — the organization takes the tool definitions Humanos vetted for this app without a member's review, except
+   * a change to an input one of its rules reads. Off unless a member's confirmed publish sets it.
+   */
+  autoUpdate?: boolean;
 }
 
 /** §15.2 — a tool a mandate covers: the definition the person approved it for, and its limits. `rules` may be empty. */
@@ -145,7 +162,7 @@ export interface MandateLimits {
  */
 export type ReviewerPart = "agreed" | "not_enforcing" | "unavailable";
 
-/** The marker a §15.2 mandate and a §15.1 policy carry (§15.7). */
+/** The marker a §15.2 mandate carries (§15.7). A policy carries none. */
 export const LIMITS_SPEC_VERSION = "0.4";
 
 /** §15.3 — what a tool's `hash` is over. Anything else a server sends is not part of it. */

@@ -52,6 +52,22 @@ export const OPERATORS_BY_KIND: Record<InputKind, readonly LimitOperator[]> = {
 /** What `agent.*`, `accreditation.*`, `context.*` and `checks.*` take: their kinds are not declared to a rule. */
 const SCOPED_OPERATORS: readonly LimitOperator[] = [...COMPARISONS, "in", "not_in"];
 
+/**
+ * §15.4 — the fields that are a ladder, each with its levels from the lowest and the function that ranks one. An
+ * ordering operator on one compares places on the ladder, never the levels' spelling: as text, `"unverified"` would
+ * pass a floor of `"domain"`.
+ */
+export const LADDERS: Readonly<Record<string, { levels: readonly string[]; rank: string }>> = {
+  "agent.assurance": { levels: ["pop", "device", "hardware"], rank: "assuranceRank" },
+  "accreditation.level": { levels: ["unverified", "domain", "verified"], rank: "accreditationRank" },
+};
+
+/** The ladder a condition orders, when its `left` is a ladder's field and its operator an ordering one. */
+function ladderOrdered(condition: LimitCondition, operand: LeftOperand): { levels: readonly string[]; rank: string } | undefined {
+  if (condition.measure !== undefined || !ORDERINGS.includes(condition.operator)) return undefined;
+  return LADDERS[`${operand.scope}.${operand.path}`];
+}
+
 const CEL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const CEL_WORDS: ReadonlySet<string> = new Set(["true", "false", "null", "in"]);
 
@@ -205,8 +221,10 @@ function conditionExpression(condition: LimitCondition, inputs: JsonSchema | und
       case "includes_all":
         comparison = of === "decimal" ? `${values()}.all(value, ${left.ref}.exists(item, decimal(item) == value))` : `${values()}.all(value, value in ${left.ref})`;
         break;
-      default:
-        comparison = `${value} ${condition.operator} ${one()}`;
+      default: {
+        const ladder = ladderOrdered(condition, operand);
+        comparison = ladder ? `${ladder.rank}(${left.ref}) ${condition.operator} ${ladder.rank}(${one()})` : `${value} ${condition.operator} ${one()}`;
+      }
     }
   }
   return left.wrap([...guards, comparison].join(" && "));
@@ -355,6 +373,11 @@ export function ruleIssues(rule: LimitRule, place: RulePlace): string[] {
         : kind === "list" ? (items === "text" ? OPERATORS_BY_KIND.list : items === "unknown" || items === "object" || items === "list" || items === undefined ? [] : ITEM_OPERATORS)
         : OPERATORS_BY_KIND[kind];
       if (!allowed.includes(c.operator)) issues.push(`${at}: \`${c.operator}\` is not an operator for ${kind === "unknown" ? "an input of no declared kind" : `the kind ${kind}`}`);
+    }
+    const ladder = ladderOrdered(c, operand);
+    if (ladder && c.right === undefined && !ladder.levels.includes(c.value as string)) {
+      issues.push(`${at}: \`${c.operator}\` compares a place on the ladder ${ladder.levels.join(" < ")}, and ${JSON.stringify(c.value)} is not on it`);
+      continue;
     }
     if (c.right === undefined && c.value !== undefined) {
       const wrong = operand.scope === "params" ? valueIssue(c, kind, items) : valueIssue(c, "unknown", undefined);

@@ -33,7 +33,6 @@ const rule = (conditions: LimitCondition[], def = REFUND, otherwise?: "mandate")
 const policy = (over: Partial<LimitsPolicy> = {}): LimitsPolicy => ({
   $id: "urn:via:policy:0b1c",
   type: "VIAPolicy",
-  specVersion: "0.4",
   version: 5,
   default: "deny",
   rules: [buildRule([{ left: "agent.binding", operator: "==", value: "attested" }])],
@@ -220,7 +219,10 @@ describe("a call decided (§15.4–§15.8)", () => {
     const call = { tool: "crm/update", params: {}, definition: update, agent, madeFrom: toolDefinitionHash(update) };
     const held = presented({ limits: limits({ tools: { "crm/update": { hash: toolDefinitionHash(update), rules: [] } } }) });
     for (const mandate of [undefined, held]) {
-      expect(await decideLimits(p, call, mandate)).toMatchObject({ outcome: "deny", reason: "mandate_required", on: "policy", unset: true, tool: "crm/update", grantors: [] });
+      const decision = await decideLimits(p, call, mandate);
+      expect(decision).toMatchObject({ outcome: "deny", reason: "tool_not_covered", on: "policy", unset: true, tool: "crm/update" });
+      // Nobody to ask: the answer names no grantor, so an agent asks no person for it.
+      expect(decision.grantors).toBeUndefined();
     }
     expect(mandateRequestRefusals(p, { grantor: ANA, limits: held.limits }).map((r) => r.reason)).toEqual(["tool_not_covered"]);
   });

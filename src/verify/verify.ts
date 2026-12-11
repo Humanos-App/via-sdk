@@ -6,6 +6,8 @@ import type { ActionDetail } from "../action/types.js";
 import { evaluateRules, type RuleEvaluation } from "../cel/evaluate.js";
 import { domainMatches } from "../presentation/vp.js";
 import { detectSpecVersion, type DetectedSpecVersion } from "../version.js";
+import { consentIssues } from "../limits/consent.js";
+import { LIMITS_SPEC_VERSION } from "../limits/types.js";
 import { enforcementFitsShape, enforcementOf } from "../mandate/description.js";
 import { MAX_EXECUTIONS_REACHED, unsupportedCriticalExtension } from "../mandate/build.js";
 import type { Enforcement } from "../types.js";
@@ -50,8 +52,8 @@ export interface VerifyResult {
   credentialId?: string;
   reason?: string;
   evaluations: RuleEvaluation[];
-  /** The credential's detected spec version (`"0.2"` or `"unknown"`). */
-  specVersion?: DetectedSpecVersion;
+  /** The credential's spec version: one this SDK reads, `"0.4"` for a consent of v0.4's shape, or `"unknown"`. */
+  specVersion?: DetectedSpecVersion | "0.4";
   /**
    * §20.3 — which machinery governs the mandate, on every decision about a mandate this verifier has
    * authenticated: an allow and a denial alike, whatever step denied. Derived for artifacts issued
@@ -84,6 +86,48 @@ async function verifyVpSignature(vp: VerifiablePresentation, deps: VerifyDeps): 
   } catch {
     return "vp_holder_unknown";
   }
+}
+
+/**
+ * v0.4 §15 — a presented consent of v0.4's shape. §0.8's steps that read no action: the issuer's record (status,
+ * the window), who may read it, the audience. It carries no rules, so there is nothing to evaluate and
+ * `executionParams` is not read; no `enforcement` is reported, the field being gone. A mandate that binds an agent
+ * is refused `pop_invalid`, as §16.10 has it; any other document marked 0.4 is not a consent, and is refused as a
+ * version this path does not read.
+ */
+async function consentChecks(vp: VerifiablePresentation, deps: VerifyDeps): Promise<VerifyResult> {
+  const credential = vp.verifiableCredential;
+  const urn = credential.id;
+  const mandate = credential.credentialSubject?.mandate;
+  if (mandate?.context?.authorizedAgents?.length) return denied("pop_invalid", urn);
+  if (consentIssues(credential).length) return denied("unsupported_spec_version", urn);
+  const refused = await standingChecks(vp, deps);
+  if (refused) return denied(refused, urn);
+  if (unsupportedCriticalExtension(mandate, new Set())) return denied("extension_unsupported", urn);
+  return { decision: "allow", credentialId: urn, evaluations: [] };
+}
+
+/** §0.8 steps 2–4b: the issuer's record, the window, the access check, the audience. A deny reason, or null. */
+async function standingChecks(vp: VerifiablePresentation, deps: VerifyDeps): Promise<string | null> {
+  const credential = vp.verifiableCredential;
+  const urn = credential.id;
+  const mandate = credential.credentialSubject.mandate;
+  const record = await deps.loadCredentialRecord(urn);
+  if (record.status !== "ACTIVE") return record.exhausted ? MAX_EXECUTIONS_REACHED : `credential_${record.status.toLowerCase()}`;
+  const now = deps.now ?? new Date();
+  if (record.validFrom && new Date(record.validFrom) > now) return "not_yet_valid";
+  if (record.validUntil && new Date(record.validUntil) < now) return "expired";
+  const authorizedDIDs = record.authorizedDIDs ?? mandate.context.authorizedDIDs;
+  if (!authorizedDIDs.includes(deps.verifier.did)) return "verifier_not_authorized";
+  if (vp.proof?.domain) {
+    const verifierDomain = deps.verifier.domain ?? verifierDomainOf(deps.verifier.did);
+    if (!verifierDomain || !domainMatches(vp.proof.domain, verifierDomain)) return "vp_domain_mismatch";
+    if (deps.validateChallenge) {
+      const res = await deps.validateChallenge(vp.proof.challenge, urn);
+      if (res !== "ok") return res;
+    }
+  }
+  return null;
 }
 
 /** Steps 2–9 of §0.8. */
@@ -213,6 +257,8 @@ async function finish(
   input: VerifyInput,
   deps: VerifyDeps,
 ): Promise<VerifyResult> {
+  // v0.4 §15 — a consent of v0.4's shape: nothing in it is evaluated. Anything else marked 0.4 is not presented.
+  if (vp.verifiableCredential?.specVersion === LIMITS_SPEC_VERSION) return { ...(await consentChecks(vp, deps)), specVersion: LIMITS_SPEC_VERSION };
   const specVersion = detectSpecVersion(vp);
   if (specVersion === "unknown") {
     return { ...denied("unsupported_spec_version", vp.verifiableCredential?.id), specVersion };

@@ -4,11 +4,13 @@ export { OWN_SERVER, parseToolKey, serverKey, toolKey, wholeServerKey, toolDefin
 export type { ToolKey, InputKind, PathStep } from "./tool.js";
 export { ruleExpression, buildRule, ruleIssues, agentConditionIssue, onlyForIssue, ruleAppliesTo, ONLY_FOR_SKIPPED, evaluateLimitRule, parseOperand, OPERATORS_BY_KIND, RULE_SCOPES } from "./rule.js";
 export type { RulePlace, RuleEnv, RuleScope, LeftOperand } from "./rule.js";
-export { isLimitsPolicy, limitsPolicyUnknownFields, LIMITS_RULE_FIELDS, limitsPolicyAgentRuleIssues, policyToolFor, leavesToAPerson, limitsPolicyPublishIssues, mandateLimitsIssues, mandateRequestRefusals } from "./policy.js";
-export type { LimitsPublishContext, MandateLimitsContext, RequestRefusal } from "./policy.js";
+export { isLimitsPolicy, limitsPolicyUnknownFields, LIMITS_RULE_FIELDS, limitsPolicyAgentRuleIssues, policyToolFor, leavesToAPerson, limitsPolicyPublishIssues, mandateLimitsIssues, mandateRequestRefusals, limitsFromRequest } from "./policy.js";
+export type { LimitsPublishContext, MandateLimitsContext, RequestRefusal, RequestedRule, MandateLimitsRequest } from "./policy.js";
 export { decideLimits } from "./decide.js";
 export type { LimitsCall, PresentedLimits, LimitsDeps, LimitsDecision } from "./decide.js";
-export { buildLimitsMandate, isLimitsMandate, limitsOf } from "./mandate.js";
+export { agentRefsOf, buildLimitsMandate, isLimitsMandate, limitsOf } from "./mandate.js";
 export type { BuildLimitsMandateInput } from "./mandate.js";
+export { buildConsentMandate, consentIssues, isConsentMandate, acceptedBinding } from "./consent.js";
+export type { BuildConsentMandateInput } from "./consent.js";
 export { settleReview, reviewMandateRequest, reviewerRequiredFor } from "./review.js";
 export type { ReviewAnswer, LimitsReviewInput, ReviewOutcome, IssueReviewDeps } from "./review.js";

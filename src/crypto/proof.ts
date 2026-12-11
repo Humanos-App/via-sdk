@@ -82,9 +82,17 @@ export const EVENT_TYPES = [
   // v0.3 §21.2 — a new version of an organization's `VIAPolicy`, signed by the organization and accepted
   // by a member (`publishedBy`). Rare by design: a change of rules, never a call (§9.5).
   "POLICY_PUBLISHED",
-  // v0.4 §15.7.1 — the protocol version an AGENT is under, set by its organization and accepted by a member
-  // (`movedBy`). A fold that does not know it refuses the chain: an older verifier decides nothing for a moved agent.
+  // reserved; "the version an agent is under" was removed from v0.4 §15.7.1 (2026-12-10) — accepted on a chain a
+  // pre-release build wrote one on, state-neutral, never written
   "ACTOR_VERSION_SET",
+  // v0.4 §13.2 (2026-12-10) — an app installed, updated or uninstalled by an ORGANIZATION, on its own chain; and an
+  // app given to an AGENT or taken from it, on the agent's chain. All signed by the organization. Grants and their
+  // ends: the only record of both.
+  "APP_INSTALLED",
+  "APP_UPDATED",
+  "APP_UNINSTALLED",
+  "APP_ASSIGNED",
+  "APP_UNASSIGNED",
 ] as const;
 
 export type EventType = (typeof EVENT_TYPES)[number];

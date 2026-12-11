@@ -97,6 +97,11 @@ export function buildLimitsVerificationEvent(
     previousEvent?: string | null;
     eventId?: string;
     validFrom?: string;
+    /** §15.8 — the agent's `via-pop+jwt` as the call carried it, kept whenever one was received. */
+    pop?: string;
+    /** §13.2 — on a call Humanos served: the app that served it, and its version's digest. */
+    app?: string;
+    digestSRI?: string;
   } & Pick<EventFields, "client" | "keyIdEvaluated" | "levelEvaluated" | "methodEvaluated" | "registrarUsed" | "affiliationRef">,
   signer: EventSigner,
 ): ViaEvent {
@@ -141,7 +146,6 @@ export function buildLimitsVerificationEvent(
     ...(result.detail ? { detail: result.detail } : {}),
     ...(result.context ? { context: { ...result.context } } : {}),
     ...(result.revocationReason ? { revocationReason: result.revocationReason } : {}),
-    ...(result.expected ? { expected: result.expected } : {}),
     ...(result.toolProven === false ? { toolProven: false as const } : {}),
     ...proven,
     ...(popNonceRef ? { popNonceRef } : {}),
@@ -181,6 +185,8 @@ export function buildOutcomeEvent(
     /** The verifier's DID — the signer, so the event's `issuer` (v0.3 §2). */
     issuer: string;
     reason?: string;
+    /** v0.4 §13.3 — on a call Humanos made: the provider's reference for the transaction. */
+    providerRef?: string;
     targetVerifier?: string;
     previousEvent?: string | null;
     eventId?: string;

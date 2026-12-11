@@ -41,6 +41,8 @@ export const TYPE_VIA_RECEIPT = "VIAReceipt";
 export const TYPE_VP = "VerifiablePresentation";
 
 export const DEFAULT_SCOPE = "humanos.credential.request";
+/** v0.4 §15.2 — the label Humanos writes on a mandate that binds an agent, whatever its request said. Nothing is decided from it. */
+export const AGENT_TOOLS_SCOPE = "humanos.agent.tools";
 
 export type CredentialStatus = "DRAFT" | "ACTIVE" | "REJECTED" | "CANCELED" | "REVOKED" | "EXPIRED";
 
@@ -115,6 +117,19 @@ export interface MandateInitiator {
   actor: string;
   role?: "execution" | "grantor";
   at?: string;
+}
+
+/**
+ * v0.4 §15.2 — an agent as a mandate of limits names it: the actor, and the key of it the mandate pins. No copy of
+ * the key's facts (`cnf`, `assurance`, `binding`, `root`, `verifiedAt`): every call reads them from the agent's
+ * record. The re-attest window is a term of the mandate, not a fact of the key, and stays. Read a v0.4 mandate's
+ * entries as this (`agentRefsOf`): `Mandate.context.authorizedAgents` keeps v0.3's type, whose other fields such an
+ * entry does not carry.
+ */
+export interface AgentRef {
+  did: string;
+  keyId?: string;
+  maxAttestationStaleness?: number;
 }
 
 export interface Mandate {

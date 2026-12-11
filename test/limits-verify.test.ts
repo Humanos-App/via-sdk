@@ -4,6 +4,8 @@ import {
   actionHash,
   buildLimitsMandate,
   buildLimitsVerificationEvent,
+  buildOutcomeEvent,
+  limitsPolicyPublishIssues,
   buildMandate,
   buildPoP,
   buildRule,
@@ -52,7 +54,6 @@ const DEFS: Record<string, ToolDefinition> = { [TOOL]: REFUND, "stripe/list_refu
 const policyOf = (over: Partial<LimitsPolicy["tools"][string]> = {}): LimitsPolicy => ({
   $id: POLICY_URN,
   type: "VIAPolicy",
-  specVersion: "0.4",
   version: 5,
   default: "deny",
   tools: {
@@ -93,7 +94,7 @@ const deps = (over: Partial<LimitsCallDeps> = {}, presented: ViaMandateCredentia
   candidates: [keyOf(supportKey)],
   policy: versionOf(policyOf()),
   validateNonce: () => "ok",
-  agentVersion: "0.4",
+  isMember: () => true,
   toolDefinition: (tool) => DEFS[tool] ?? null,
   loadMandate: (id) => (loads.push(id), id === presented.id ? { mandate: presented, record: { status: "ACTIVE", validFrom: "2026-01-01T00:00:00.000Z" }, candidates: [keyOf(supportKey)] } : null),
   now,
@@ -420,5 +421,95 @@ describe("the reviewer before a mandate is issued (§15.2)", () => {
     const outcome = await reviewMandateRequest(policyOf(), limits(), { reviewLimits: reviewLimits("entailed") });
     if (!outcome.ok) throw new Error("refused");
     expect(issue({ reviewed: outcome.reviewed }).credentialSubject.mandate.reviewed).toBe("agreed");
+  });
+});
+
+// Decided 2026-12-10 — asking first for a routed tool, and a grantor who left.
+describe("a tool Humanos routes, asked for first (§13.0)", () => {
+  const LIST_TOOL = "stripe/list_refunds";
+  const params = { limit: 5 };
+  const gateway = { mode: "router" as const, proposed: false, filled: {}, route: "gateway" as const };
+  const asked = { mode: "none" as const, proposed: false, filled: {}, route: "agent" as const };
+  const selfCalling = (): LimitsPolicy => ({ ...policyOf(), tools: { ...policyOf().tools, [LIST_TOOL]: { effect: "allow", hash: toolDefinitionHash(LIST), selfCall: true } } });
+
+  // @refusal
+  it("is refused when the agent would make the call itself, in words that say where the tool is reached", async () => {
+    const refused = await underPolicy(LIST_TOOL, params, { routed: true, context: asked });
+    expect(refused).toMatchObject({ decision: "deny", reason: "policy_denied", tool: LIST_TOOL });
+    expect(refused.detail).toMatch(/reached through Humanos/);
+  });
+
+  // @refusal
+  it("is refused the same way where nothing says who makes the call: only the gateway is enforced", async () => {
+    expect(await underPolicy(LIST_TOOL, params, { routed: true })).toMatchObject({ decision: "deny", reason: "policy_denied" });
+  });
+
+  it("passes where Humanos makes the call", async () => {
+    expect(await underPolicy(LIST_TOOL, params, { routed: true, context: gateway })).toMatchObject({ decision: "allow" });
+  });
+
+  it("passes asked first where a member said the agent may call it itself", async () => {
+    expect(await underPolicy(LIST_TOOL, params, { routed: true, context: asked, policy: versionOf(selfCalling()) })).toMatchObject({ decision: "allow" });
+  });
+
+  it("leaves an agent's own function alone: nothing routes it, so asking first is all there is", async () => {
+    expect(await underPolicy(LIST_TOOL, params, { context: asked })).toMatchObject({ decision: "allow" });
+  });
+
+  // @refusal
+  it("publishes `selfCall` only as true, and never on a denied tool", () => {
+    const ctx = { definition: (tool: string) => DEFS[tool] ?? null, isMember: () => true };
+    expect(limitsPolicyPublishIssues(selfCalling(), ctx)).toEqual([]);
+    const wrong = { ...policyOf(), tools: { ...policyOf().tools, [LIST_TOOL]: { effect: "allow", hash: toolDefinitionHash(LIST), selfCall: false } } } as never;
+    expect(limitsPolicyPublishIssues(wrong, ctx).join("; ")).toContain("`selfCall` is true, or absent");
+    const denied = { ...policyOf(), tools: { ...policyOf().tools, [LIST_TOOL]: { effect: "deny", selfCall: true } } } as never;
+    expect(limitsPolicyPublishIssues(denied, ctx).join("; ")).toContain("a denied tool carries no");
+  });
+});
+
+describe("a grantor who left the organization (§15.5)", () => {
+  const within = { amount: 100, order: "1182" };
+
+  it("counts while the person is a member", async () => {
+    expect(await underMandate(within, { isMember: (did) => did === ANA })).toMatchObject({ decision: "allow" });
+  });
+
+  // @refusal
+  it("stops counting at the next call, with no edit of the policy, and the mandate is not revoked", async () => {
+    const refused = await underMandate(within, { isMember: () => false });
+    expect(refused).toMatchObject({ decision: "deny", reason: "grantor_not_allowed", credentialId: mandate.id, tool: TOOL, grantors: [ANA] });
+    expect(refused.detail).toMatch(/no longer a member/);
+  });
+
+  it("asks nothing under `any`: there the organization said anyone may grant", async () => {
+    let asked = 0;
+    const result = await underMandate(within, { policy: versionOf(policyOf({ grantors: "any" })), isMember: () => (asked++, false) });
+    expect(result).toMatchObject({ decision: "allow" });
+    expect(asked).toBe(0);
+  });
+
+  // @refusal
+  it("decides no call under a mandate for a verifier that cannot say who is a member", async () => {
+    await expect(underMandate(within, { isMember: undefined })).rejects.toThrow(/isMember is required/);
+  });
+});
+
+describe("what a decision and an outcome keep (§15.8, §13.3)", () => {
+  it("keeps the agent's own token and the app that served the call, in the decision's event", async () => {
+    const params = { limit: 5 };
+    const result = await underPolicy("stripe/list_refunds", params);
+    const ev = buildLimitsVerificationEvent(
+      { result, tool: "stripe/list_refunds", toolHash: held("stripe/list_refunds"), params, issuer: VERIFIER, popNonceRef: "n-1", pop: "eyJ.agent.token", app: "urn:via:app:stripe", digestSRI: "sha256-app-3" },
+      { privateKey: HUMANOS.privateKey, verificationMethod: HUMANOS_VM },
+    );
+    expect(ev.credentialSubject).toMatchObject({ event: "VERIFICATION_APPROVED", pop: "eyJ.agent.token", app: "urn:via:app:stripe", digestSRI: "sha256-app-3", executionParams: params });
+  });
+
+  it("names the provider's reference on an outcome Humanos recorded", () => {
+    const ev = buildOutcomeEvent(
+      { policy: { id: POLICY_URN, agentDid: SUPPORT }, outcome: "completed", decision: "urn:via:event:d-1", issuer: VERIFIER, providerRef: "re_3Nx81" },
+      { privateKey: HUMANOS.privateKey, verificationMethod: HUMANOS_VM },
+    );
+    expect(ev.credentialSubject).toMatchObject({ event: "ACTION_COMPLETED", decision: "urn:via:event:d-1", providerRef: "re_3Nx81" });
   });
 });

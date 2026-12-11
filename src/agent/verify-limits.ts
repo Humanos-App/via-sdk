@@ -5,7 +5,6 @@
 import { jwkThumbprint } from "../crypto/p256.js";
 import { MAX_EXECUTIONS_REACHED, unsupportedCriticalExtension, verifyStamp } from "../mandate/build.js";
 import { isSupportedSpecVersion } from "../version.js";
-import { isProtocolVersion, type ProtocolVersion } from "../actor/model.js";
 import { decideLimits, type LimitsDecision } from "../limits/decide.js";
 import { limitsPolicyAgentRuleIssues, limitsPolicyUnknownFields } from "../limits/policy.js";
 import { isLimitsMandate, limitsOf } from "../limits/mandate.js";
@@ -18,7 +17,6 @@ import {
   agentEnvOf,
   attestationStale,
   projectAccreditation,
-  specVersionRefusal,
   verifyAgentBinding,
   withSignedWindow,
   type AccreditationLoad,
@@ -77,12 +75,13 @@ export interface LimitsCallDeps extends Pick<AgentDirectDeps, "resolvePublicKey"
   context?: CallLayerContext;
   /** §13.2 — each check's answer, by its capability's name. */
   checks?: Record<string, Record<string, unknown>>;
+  /** §13.0 — the tool is one Humanos routes, by the verifier's record ({@link LimitsDeps.routed}). */
+  routed?: boolean;
   /**
-   * §15.7.1 — the protocol version the agent is under, by its record ({@link actorSpecVersion}). Required: an agent
-   * under v0.3 is refused `spec_version_mismatch` before its proof or the policy is read, and a verifier that does
-   * not say which the agent is under decides nothing.
+   * §15.5 — is this person a member of the organization now ({@link LimitsDeps.isMember})? Required once a mandate
+   * is read: a verifier that cannot say decides no call under one.
    */
-  agentVersion: ProtocolVersion;
+  isMember?: (did: string) => boolean | Promise<boolean>;
   /**
    * §15.7.2 — the agent is one that proves no definition: a host that only speaks MCP, its key Humanos's to hold. Set
    * by the verifier from how the agent was registered, never from the call. Its call needs no `toolHash`, its proof
@@ -125,8 +124,6 @@ export interface LimitsCallResult {
   reviewer?: { id: string; version?: string };
   /** v0.3 §18.5 — with `accreditation_revoked`: why. */
   revocationReason?: AccreditationRevocationReason;
-  /** §15.7.1 — with `spec_version_mismatch`: the protocol version the agent is under. */
-  expected?: ProtocolVersion;
   /** §15.7.2 — `false` when the agent proved no definition of the tool: decided against the one on record. */
   toolProven?: false;
 }
@@ -161,10 +158,6 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
     policyDigest,
     ...extra,
   });
-  // §15.7.1 — first, and whatever the call carries: an agent under another version is never decided here.
-  if (!isProtocolVersion(deps.agentVersion)) throw new TypeError("VIA: a call is decided under the version its agent is under — deps.agentVersion is required (v0.4 §15.7.1)");
-  const other = specVersionRefusal(deps.agentVersion, "0.4");
-  if (other) return onLane("deny", other);
   // §15.7.3 — a version carrying a field this verifier does not know decides no call: a limit it cannot read is not skipped.
   const unknown = limitsPolicyUnknownFields(policy)[0];
   if (unknown) return onLane("deny", { reason: "policy_invalid", detail: `the policy carries a field this verifier does not know: ${unknown}` });
@@ -213,7 +206,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
       policy,
       { tool: req.tool, params: req.params, ...subject, agent: { ..._celAgent(deps.agentEnvExtras, agent), did: req.agentDid }, madeFrom: req.toolHash, ...(unproven ? { unproven: true as const } : {}) },
       mandate,
-      { ...(loadAccreditation ? { loadAccreditation } : {}), ...(deps.context ? { context: deps.context } : {}), ...(deps.checks ? { checks: deps.checks } : {}) },
+      { ...(loadAccreditation ? { loadAccreditation } : {}), ...(deps.context ? { context: deps.context } : {}), ...(deps.checks ? { checks: deps.checks } : {}), ...(deps.routed ? { routed: true } : {}), ...(deps.isMember ? { isMember: deps.isMember } : {}) },
     );
   const told = (d: LimitsDecision): Partial<LimitsCallResult> => ({
     ...(d.reason ? { reason: d.reason } : {}),
@@ -235,6 +228,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   if (!leftToAPerson || !req.mandateId) return onLane("deny", { ...told(first), agent: pop.agent, ...proof });
 
   if (!deps.loadMandate) throw new TypeError("VIA: the policy left a call to a mandate, and no loadMandate is wired (v0.4 §15)");
+  if (typeof deps.isMember !== "function") throw new TypeError("VIA: a mandate's grantor is checked against the organization's members — deps.isMember is required (v0.4 §15.5)");
   const held = await deps.loadMandate(req.mandateId);
   if (!held) return onLane("deny", { ...told(first), reason: "mandate_not_found", agent: pop.agent, ...proof });
   const mandate = held.mandate;

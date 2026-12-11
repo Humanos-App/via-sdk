@@ -1,0 +1,112 @@
+/**
+ * v0.4 §15 (2026-12-11) — a person's consent under v0.4: §15.2's mandate with no agent, no tool and no rule. It
+ * carries no `action`, `userParams`, `enforcement` or `stepUp`, and no `grantorBinding`: that is in its `ACCEPT`,
+ * with the passkey's result kept. Nothing in it is evaluated: what a verifier checks is who signed it, that it
+ * stands, who may read it, and how many times. One signed before keeps its shape and is read as its version says.
+ */
+import { randomUUID } from "node:crypto";
+import { EXT_MAX_EXECUTIONS } from "../mandate/build.js";
+import { validateDescription } from "../mandate/description.js";
+import { mandateBodyTermsDigest, type GrantorBinding } from "../grantor/binding.js";
+import { VIA_PLATFORM_DID } from "../did/web.js";
+import { TYPE_VC, TYPE_VIA_MANDATE, VIA_CONTEXTS, type BitstringStatusListEntry, type EvidenceEntry, type Mandate, type MandateDescription, type MandateInitiator, type ViaEvent, type ViaMandateCredential } from "../types.js";
+import { LIMITS_SPEC_VERSION } from "./types.js";
+
+export interface BuildConsentMandateInput {
+  credentialId?: string;
+  /** Always the platform; defaults to `did:web:humanos.tech`. */
+  issuer?: string;
+  /** The requesting organization's DID — `credentialSubject.id`. */
+  subjectOrg: string;
+  grantor: string;
+  /** A label (§15.2): no reader decides from it. */
+  scope: string;
+  /** Who may present and verify. The subject organization is added when the list does not name it (v0.3 §12). */
+  authorizedDIDs: string[];
+  /** Optional for a consent, as v0.3 has it. */
+  description?: MandateDescription;
+  maxExecutions?: number;
+  initiator?: MandateInitiator;
+  /** What the person signed: the documents. The only place a consent says what it covers. */
+  evidence?: EvidenceEntry[];
+  /** A consent keeps v0.3's optional entry (§15.2). */
+  credentialStatus?: BitstringStatusListEntry;
+  validFrom: string;
+  validUntil?: string;
+}
+
+/** §15 — build the **unsigned** consent (no `proof`); secure it with `stampMandate`. */
+export function buildConsentMandate(input: BuildConsentMandateInput): ViaMandateCredential {
+  if (input.authorizedDIDs.length === 0) throw new Error("mandate requires at least one authorizedDID");
+  if (typeof input.grantor !== "string" || !input.grantor) throw new Error("a consent has one grantor (v0.4 §15)");
+  if (typeof input.scope !== "string" || !input.scope) throw new Error("a consent names its scope (v0.4 §15.2)");
+  if (input.description) {
+    const shape = validateDescription(input.description);
+    if (!shape.ok) throw new Error(`mandate description invalid: ${shape.reason}`);
+  }
+  if (input.maxExecutions !== undefined && (!Number.isSafeInteger(input.maxExecutions) || input.maxExecutions < 1)) {
+    throw new Error("maxExecutions is a whole number of at least 1 (v0.3 §19.5)");
+  }
+  const authorizedDIDs = input.authorizedDIDs.includes(input.subjectOrg) ? input.authorizedDIDs : [...input.authorizedDIDs, input.subjectOrg];
+  const mandate: Mandate = {
+    grantor: input.grantor,
+    scope: input.scope,
+    context: { authorizedDIDs },
+    ...(input.description ? { description: input.description } : {}),
+    ...(input.initiator ? { initiator: input.initiator } : {}),
+    ...(input.maxExecutions !== undefined ? { maxExecutions: input.maxExecutions, extensions: [EXT_MAX_EXECUTIONS] } : {}),
+  };
+  return {
+    "@context": [...VIA_CONTEXTS],
+    id: input.credentialId ?? `urn:via:credential:${randomUUID()}`,
+    type: [TYPE_VC, TYPE_VIA_MANDATE],
+    specVersion: LIMITS_SPEC_VERSION,
+    issuer: input.issuer ?? VIA_PLATFORM_DID,
+    validFrom: input.validFrom,
+    ...(input.validUntil ? { validUntil: input.validUntil } : {}),
+    credentialSubject: { id: input.subjectOrg, mandate },
+    ...(input.evidence ? { evidence: input.evidence } : {}),
+    ...(input.credentialStatus ? { credentialStatus: input.credentialStatus } : {}),
+  };
+}
+
+/** What a v0.4 consent never carries: each is another kind of document, or a field v0.4 removed. */
+const NEVER = ["action", "userParams", "enforcement", "stepUp", "grantorBinding", "rules", "tools", "reviewed", "criticalExtensions"] as const;
+
+/**
+ * §15 — why a credential marked `0.4` is not a consent a verifier may accept as one; empty when it is. A mandate
+ * that binds an agent is not a consent: it is decided call by call (`verifyLimitsCall`), never presented.
+ */
+export function consentIssues(credential: ViaMandateCredential): string[] {
+  const issues: string[] = [];
+  if (credential.specVersion !== LIMITS_SPEC_VERSION) return ["not marked 0.4"];
+  const m = credential.credentialSubject?.mandate as (Mandate & Record<string, unknown>) | undefined;
+  if (!m || typeof m !== "object") return ["no mandate"];
+  if (typeof m.grantor !== "string" || !m.grantor) issues.push("no grantor");
+  if (!Array.isArray(m.context?.authorizedDIDs) || m.context.authorizedDIDs.length === 0) issues.push("no authorizedDIDs");
+  if (m.context?.authorizedAgents !== undefined) issues.push("it binds an agent");
+  for (const field of NEVER) if (m[field] !== undefined) issues.push(`it carries \`${field}\``);
+  return issues;
+}
+
+/** Is this credential a person's consent of v0.4's shape? */
+export function isConsentMandate(credential: ViaMandateCredential): boolean {
+  return consentIssues(credential).length === 0;
+}
+
+/**
+ * §15.2 — the grantor's binding of a v0.4 mandate, read from its `ACCEPT`: the event must be that credential's
+ * `ACCEPT`, name its grantor, and bind the terms as they were signed (`termsDigest`, over the whole body). Null
+ * otherwise. The event's own signature and its place in the chain are the caller's to check (`verifyEvent`), and
+ * the passkey's result, where one was kept, is checked with `verifyKeptAssertion`.
+ */
+export function acceptedBinding(accept: ViaEvent, credential: ViaMandateCredential): GrantorBinding | null {
+  const cs = accept?.credentialSubject as unknown as { id?: string; event?: string; grantorBinding?: GrantorBinding & { grantor?: string } } | undefined;
+  if (!cs || cs.event !== "ACCEPT" || cs.id !== credential.id) return null;
+  const binding = cs.grantorBinding;
+  if (!binding || typeof binding !== "object") return null;
+  if (binding.grantor !== undefined && binding.grantor !== credential.credentialSubject.mandate.grantor) return null;
+  // A passkey's binding names the terms it signed; a code's does not (v0.3 §17.3).
+  if ("termsDigest" in binding && binding.termsDigest !== mandateBodyTermsDigest(credential as never)) return null;
+  return binding;
+}

@@ -61,6 +61,18 @@ export interface LimitsDeps {
   context?: CallLayerContext;
   /** §13.2 — each check's answer, by its capability's name. */
   checks?: Record<string, Record<string, unknown>>;
+  /**
+   * §13.0 — the tool is one Humanos routes: an installed app's, or a connected server's. By the verifier's own
+   * record, never by what the call says. Such a tool is refused when the agent makes the call itself
+   * (`context.route` is not `gateway`), unless the policy says `selfCall` for it.
+   */
+  routed?: boolean;
+  /**
+   * §15.5 — is this person a member of the organization now, by Humanos's record? Asked for a mandate's grantor
+   * where the policy names its grantors: a person who left grants nothing from the next call. Not asked under
+   * `"any"`. Absent, nobody is asked: the caller that reads mandates wires it (`verifyLimitsCall` requires it).
+   */
+  isMember?: (did: string) => boolean | Promise<boolean>;
 }
 
 export interface LimitsDecision {
@@ -72,7 +84,7 @@ export interface LimitsDecision {
   on: "policy" | "mandate";
   /** No entry named the tool: the policy's `default` decided how it is read. */
   unset?: true;
-  /** With `mandate_required`: the tool, and who may grant a mandate for it (§15.5, §15.8). */
+  /** With `mandate_required`: the tool, and who may grant a mandate for it (§15.5, §15.8). The tool alone, with a `tool_not_covered` on the policy. */
   tool?: string;
   grantors?: string[] | "any";
   /** With `param_undeclared`: the input, as a path. */
@@ -93,7 +105,7 @@ const reads = (rules: LimitRule[] | undefined, word: string) => !!rules?.some((r
  * caller's hands (`tool_changed`); an
  * input the tool does not declare (`param_undeclared`); a token left in the arguments (`token_unfilled`, §14.5); the tool's rules (`policy_denied`, or, for a rule that
  * leaves its failure to a person, on to the mandate); a tool under the default, which nobody may grant
- * (`mandate_required`, naming no grantor); a tool that requires proof, for an agent that proves no definition
+ * (`tool_not_covered`, on the policy); a tool that requires proof, for an agent that proves no definition
  * (`tool_proof_required`); then the mandate — none (`mandate_required`), one that does
  * not list the tool (`tool_not_covered`), another definition (`tool_changed`), a grantor the policy does not allow
  * (`grantor_not_allowed`), more than one call where one is required (`one_call_required`), its rules
@@ -147,9 +159,15 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
 
   // 2. The tool's entry, its server's, or the default. A tool under `default: mandate` has no entry, so nobody to
   // grant it (§15.5): no mandate counts until a member names the tool in the policy, with its definition and its
-  // grantors. The answer names none, which says so.
+  // grantors. The call says so (`tool_not_covered`), as a request for it would: `mandate_required` would send the
+  // agent to ask a person for what nobody can grant.
   if (entry ? entry.effect === "deny" : policy.default === "deny") return deny("policy_denied");
-  if (!entry) return deny("mandate_required", "policy", { tool: call.tool, grantors: [] });
+  if (!entry) return deny("tool_not_covered", "policy", { tool: call.tool, detail: "the policy does not name this tool" });
+  // §13.0 — a tool Humanos routes is not asked for first: the agent's own code would make the call, and nothing
+  // would hold it to what it asked. Unless a member said so for this tool, in a published version.
+  if (deps.routed && (deps.context?.route ?? "agent") !== "gateway" && entry.selfCall !== true) {
+    return deny("policy_denied", "policy", { tool: call.tool, detail: "this tool is reached through Humanos: the agent may not call it itself" });
+  }
 
   // 3. The definition the call was made from, the one the policy pins, and the inputs the tool declares.
   const hash = nameOnly ? nameOnlyHash(call.tool)! : call.capability ? capabilityDigest(call.capability.approved) : toolDefinitionHash(call.definition!);
@@ -185,6 +203,10 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
   if (!mandateTool) return deny("tool_not_covered", "mandate");
   if (mandateTool.hash !== hash) return deny("tool_changed", "mandate");
   if (grantors !== "any" && !grantors?.includes(mandate.grantor)) return deny("grantor_not_allowed", "mandate", named);
+  // §15.5 — a named grantor's approval rests on their role: one who left the organization grants nothing.
+  if (grantors !== "any" && deps.isMember && !(await deps.isMember(mandate.grantor))) {
+    return deny("grantor_not_allowed", "mandate", { ...named, detail: "the person who granted it is no longer a member of the organization" });
+  }
   if ((entry.oneCall === true || settledByAPerson) && mandate.limits.maxExecutions !== 1) return deny("one_call_required", "mandate", named);
 
   // 6. The mandate's rules, frozen when it was signed.

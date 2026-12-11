@@ -54,6 +54,8 @@ export interface ViaApp {
     /** The only origin Humanos calls for this app. */
     endpoint?: string;
     processing?: string[];
+    /** §13.3 — Humanos attaches the call proof (v0.3 §16.16) to each call it makes to this provider. Absent: none. */
+    callProof?: boolean;
   };
   tools?: {
     implements: AppImplements[];
@@ -118,6 +120,7 @@ export function appManifestIssues(app: ViaApp, ctx: AppManifestContext): string[
       if (!["adapter", "mcp", "http"].includes(String(app.service.transport))) issues.push("`service.transport` is `adapter`, `mcp` or `http`");
       // Humanos calls only this origin, never one an agent or a call supplies.
       if (!httpsOrigin(app.service.endpoint)) issues.push("`service.endpoint` is not an https address");
+      if (app.service.callProof !== undefined && typeof app.service.callProof !== "boolean") issues.push("`service.callProof` is true or false");
     }
   }
   const capabilities = new Map<string, ViaCapability>();

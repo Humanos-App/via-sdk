@@ -131,12 +131,19 @@ describe("verify is forward-safe (fails closed on unsupported versions)", () => 
 
 
   it("denies a validly-signed VP whose credential declares a future spec version", async () => {
-    // sign a VP over a credential marked "0.3": the signature is valid, but the model is unknown.
-    const future = { ...newMandate(), specVersion: "0.4" } as unknown as ViaMandateCredential;
+    // The signature is valid, but the model is unknown.
+    const future = { ...newMandate(), specVersion: "0.5" } as unknown as ViaMandateCredential;
     const vp = buildPresentation({ credential: future, holder: VIA_PLATFORM_DID, privateKey: platform.privateKey, verificationMethod: vmPlatform });
     const r = await verify({ presentation: vp }, deps);
     expect(r.decision).toBe("deny");
     expect(r.reason).toBe("unsupported_spec_version");
     expect(r.specVersion).toBe("unknown");
+  });
+
+  // v0.4 §15 — the marker 0.4 is read for a consent of v0.4's shape alone: a v0.3 body under it is no such thing.
+  it("denies a v0.3 mandate's body marked 0.4: it is read as neither", async () => {
+    const mixed = { ...newMandate(), specVersion: "0.4" } as unknown as ViaMandateCredential;
+    const vp = buildPresentation({ credential: mixed, holder: VIA_PLATFORM_DID, privateKey: platform.privateKey, verificationMethod: vmPlatform });
+    expect(await verify({ presentation: vp }, deps)).toMatchObject({ decision: "deny", reason: "unsupported_spec_version", specVersion: "0.4" });
   });
 });

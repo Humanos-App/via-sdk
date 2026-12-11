@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import {
   buildLimitsVerificationEvent,
   buildPoP,
+  isLimitsPolicy,
   buildRule,
   generateEd25519Key,
   generateP256Key,
@@ -48,7 +49,6 @@ const policyOf = (entry: Partial<PolicyTool> = {}, over: Record<string, unknown>
   ({
     $id: POLICY_URN,
     type: "VIAPolicy",
-    specVersion: "0.4",
     version: 7,
     default: "deny",
     tools: { [TOOL]: { effect: "allow", hash: NOW, ...entry } },
@@ -70,7 +70,6 @@ const deps = (over: Partial<LimitsCallDeps> = {}, held: ToolDefinition | null = 
   candidates: [bound()],
   policy: versionOf(policyOf()),
   validateNonce: () => "ok",
-  agentVersion: "0.4",
   toolDefinition: () => held,
   now,
   ...over,
@@ -79,51 +78,39 @@ const deps = (over: Partial<LimitsCallDeps> = {}, held: ToolDefinition | null = 
 const call = async (named: string | undefined, d: LimitsCallDeps, params: Record<string, unknown> = { q: "ana" }) =>
   verifyLimitsCall({ agentDid: AGENT, policy: POLICY_URN, pop: await popFor(limitsActionHash({ policy: POLICY_URN }, TOOL, params, named ?? "none")), tool: TOOL, params, toolHash: named as string }, d);
 
-describe("a call made under the other version (§15.7.1)", () => {
-  // @refusal
-  it("refuses a call under v0.4 by an agent under v0.3, naming the version expected, before anything is read", async () => {
-    let read = 0;
-    const result = await call(NOW, deps({ agentVersion: "0.3", validateNonce: () => (read++, "ok"), toolDefinition: () => (read++, SEARCH) }));
-    expect(result).toEqual({ decision: "deny", reason: "spec_version_mismatch", expected: "0.3", evaluations: [], policy: POLICY_URN, agentDid: AGENT, policyDigest: versionOf(policyOf()).policyDigest });
-    expect(read).toBe(0);
+describe("one policy in force, with no marker (§15.7, §15.7.1)", () => {
+  const v03 = { $id: POLICY_URN, type: "VIAPolicy", version: 6, default: "allow", entries: [] };
+
+  it("tells a policy of v0.4's shape from a v0.3 version by what each holds, never by a marker", () => {
+    expect(isLimitsPolicy(policyOf())).toBe(true);
+    expect(isLimitsPolicy(v03)).toBe(false);
+    expect(isLimitsPolicy({ ...policyOf(), entries: [] })).toBe(false);
+    expect(isLimitsPolicy(null)).toBe(false);
+  });
+
+  it("decides a call with nothing said of a version the agent is under", async () => {
+    expect(await call(NOW, deps())).toMatchObject({ decision: "allow" });
   });
 
   // @refusal
-  it("refuses a call under v0.3 by an agent under v0.4 the same way, never deciding it under the v0.3 policy", async () => {
-    const content = { $id: POLICY_URN, type: "VIAPolicy", version: 6, default: "allow", entries: [] };
-    let read = 0;
-    const v03: AgentCallDeps = {
-      verifier: { did: ORG },
-      resolvePublicKey: () => HUMANOS.publicKey,
-      candidates: [bound()],
-      policy: { content, policyDigest: policyDigest(content as never) } as never,
-      validateNonce: () => (read++, "ok"),
-      loadActionVersion: () => null,
-      now,
-    };
+  it("does not decide a policy of v0.4's shape as a v0.3 policy", async () => {
+    const d: AgentCallDeps = { verifier: { did: ORG }, resolvePublicKey: () => HUMANOS.publicKey, candidates: [bound()], policy: versionOf(policyOf()) as never, validateNonce: () => "ok", loadActionVersion: () => null, now };
     const params = { tool: "search", q: "ana" };
-    const req = { agentDid: AGENT, policy: POLICY_URN, pop: await popFor(policyActionHash(POLICY_URN, "search", params)), action: "search", params };
+    await expect(verifyAgentCall({ agentDid: AGENT, policy: POLICY_URN, pop: await popFor(policyActionHash(POLICY_URN, "search", params)), action: "search", params }, d)).rejects.toThrow(/verifyLimitsCall/);
+  });
 
-    // The same call, the same policy whose default allows every tool: only the agent's version differs.
-    expect(await verifyAgentCall(req, { ...v03, agentVersion: "0.3" })).toMatchObject({ decision: "allow" });
-    read = 0;
-    const refused = await verifyAgentCall(req, { ...v03, agentVersion: "0.4" });
-    expect(refused).toMatchObject({ decision: "deny", reason: "spec_version_mismatch", expected: "0.4" });
-    expect(refused).not.toHaveProperty("agent");
-    expect(read).toBe(0);
+  it("still reads a version stored with the marker a policy had before 2026-12-10, and decides under it", async () => {
+    const stored = policyOf({}, { specVersion: "0.4" });
+    expect(isLimitsPolicy(stored)).toBe(true);
+    expect(limitsPolicyUnknownFields(stored)).toEqual([]);
+    expect(await call(NOW, deps({ policy: versionOf(stored) }))).toMatchObject({ decision: "allow" });
   });
 
   // @refusal
-  it("decides nothing for a verifier that does not say which version the agent is under", async () => {
-    await expect(call(NOW, deps({ agentVersion: undefined as never }))).rejects.toThrow(/agentVersion is required/);
-    await expect(call(NOW, deps({ agentVersion: "0.5" as never }))).rejects.toThrow(/agentVersion is required/);
-  });
-
-  it("records the refusal with the version expected, as one whose proof did not hold", async () => {
-    const result = await call(NOW, deps({ agentVersion: "0.3" }));
-    const ev = buildLimitsVerificationEvent({ result, tool: TOOL, toolHash: NOW, issuer: ORG }, { privateKey: HUMANOS.privateKey, verificationMethod: "did:web:humanos.tech#key-1" });
-    expect((await verifyEvent(ev, async () => HUMANOS.publicKey)).valid).toBe(true);
-    expect(ev.credentialSubject).toMatchObject({ event: "VERIFICATION_DENIED", reason: "spec_version_mismatch", expected: "0.3", proofHeld: false });
+  it("publishes no version that carries a marker, and reads no other marker than that one", () => {
+    const issues = limitsPolicyPublishIssues(policyOf({}, { specVersion: "0.4" }), { definition: () => SEARCH, isMember: () => true });
+    expect(issues.join("; ")).toContain("a policy carries no marker");
+    expect(limitsPolicyUnknownFields(policyOf({}, { specVersion: "0.5" }))).toEqual(["specVersion"]);
   });
 });
 

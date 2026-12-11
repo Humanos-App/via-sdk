@@ -281,7 +281,8 @@ function fieldsRead(expression: string, variable: string): string[] | null {
  */
 export function evaluateCel(expression: string, variables: Record<string, unknown>): { result: "pass" | "fail" | "error"; reason?: string } {
   try {
-    const value = CEL_ENVIRONMENT.evaluate(rewriteCelTimestamps(expression), variables);
+    // `prepare` also ranks a ladder's levels (§15.4): a level off the ladder throws, so the rule is an error.
+    const value = CEL_ENVIRONMENT.evaluate(prepare(expression, variables as unknown as CelContext), variables);
     if (typeof value !== "boolean") return { result: "error", reason: `rule did not return a boolean (got ${typeof value})` };
     return value ? { result: "pass" } : { result: "fail" };
   } catch (e) {

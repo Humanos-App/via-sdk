@@ -104,6 +104,11 @@ export interface CallLayerContext {
   proposed: boolean;
   /** The arguments filled from tokens, by kind: never the values. */
   filled: Record<string, string[]>;
+  /**
+   * §13.0 — who makes the call: the `agent`, which asked first and calls the tool itself, or Humanos (`gateway`).
+   * Set by Humanos, never by the agent. Absent is read as `agent`: only where Humanos makes the call is it enforced.
+   */
+  route?: "agent" | "gateway";
 }
 
 /** §14.8 — what a call with no layer carries: a rule over `context` always has a value to read. */

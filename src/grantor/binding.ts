@@ -9,6 +9,7 @@
 import { actionHash } from "../agent/pop.js";
 import { jwkThumbprint, type Jwk } from "../crypto/p256.js";
 import { verifyWebauthnAssertion, type WebauthnAssertionInput } from "../crypto/webauthn.js";
+import { fromBase64Url } from "../crypto/encoding.js";
 import type { AgentReasonCode } from "../agent/types.js";
 
 /** §17.5 fail-closed reasons. `action_hash_mismatch` (§16.7) is shared: same check, same code. */
@@ -45,6 +46,37 @@ export interface WebauthnGrantorBinding {
   origin?: string;
   /** The page around it, the signed `topOrigin` — present only when the ceremony ran in another page's frame. */
   topOrigin?: string;
+  /**
+   * v0.4 §15.2 — the passkey's own signature, kept. Without it the binding is the issuer's word that a passkey
+   * signed; with it a reader checks the person's key itself ({@link verifyKeptAssertion}).
+   */
+  assertion?: KeptAssertion;
+}
+
+/** v0.4 §15.2 — a WebAuthn assertion as it is kept in an entry: its three parts, each base64url. */
+export interface KeptAssertion {
+  authenticatorData: string;
+  clientDataJSON: string;
+  signature: string;
+}
+
+/** A verified assertion, in the shape an entry keeps it. */
+export const keptAssertion = (a: WebauthnAssertionInput): KeptAssertion => ({
+  authenticatorData: a.authenticatorDataB64,
+  clientDataJSON: a.clientDataJSONB64,
+  signature: a.signatureB64,
+});
+
+/**
+ * v0.4 §13.2 — a member's passkey result, kept on the entry of what they confirmed (`POLICY_PUBLISHED`, the five
+ * `APP_` kinds): the key, when it was verified, the digest it signed and the assertion itself. Only with a passkey;
+ * a confirmation by code carries no block.
+ */
+export interface Confirmation {
+  cnf: { jkt: string };
+  verifiedAt: string;
+  termsDigest: string;
+  assertion: KeptAssertion;
 }
 
 /** Where a passkey ceremony ran, as the assertion's client data signed it (§17.1–§17.2). */
@@ -197,7 +229,45 @@ export async function verifyGrantorAssertion(
 }
 
 /**
- * Build the signed-into-the-mandate `grantorBinding` after a successful passkey verify (§17.2).
+ * v0.4 §15.2 — check a kept assertion, as a reader does later: the passkey named by `cnf` signed a challenge that
+ * holds this `termsDigest`, on the relying party `rpId`, with the user present. The fresh number is read from the
+ * signed challenge (`nonce · termsDigest`); that it was fresh was the issuer's check at the time, not a reader's.
+ */
+export async function verifyKeptAssertion(
+  kept: { cnf: { jkt: string }; termsDigest?: string; origin?: string; assertion?: KeptAssertion },
+  publicJwk: Jwk,
+  expected: { rpId: string; origin?: string },
+): Promise<{ ok: boolean; reason?: AgentReasonCode | GrantorReasonCode | "assertion_not_kept" }> {
+  if (!kept.assertion) return { ok: false, reason: "assertion_not_kept" };
+  if (!kept.termsDigest || jwkThumbprint(publicJwk) !== kept.cnf.jkt) return { ok: false, reason: "grantor_assertion_invalid" };
+  let origin: unknown;
+  let challenge = "";
+  try {
+    const cd = JSON.parse(Buffer.from(fromBase64Url(kept.assertion.clientDataJSON)).toString("utf8")) as { origin?: unknown; challenge?: unknown };
+    origin = cd.origin;
+    challenge = Buffer.from(fromBase64Url(String(cd.challenge))).toString("utf8");
+  } catch {
+    return { ok: false, reason: "grantor_assertion_invalid" };
+  }
+  const want = expected.origin ?? kept.origin;
+  if (typeof origin !== "string" || (want !== undefined && origin !== want)) return { ok: false, reason: "grantor_assertion_invalid" };
+  const suffix = `.${kept.termsDigest}`;
+  if (!challenge.endsWith(suffix) || challenge.length === suffix.length) return { ok: false, reason: "action_hash_mismatch" };
+  return verifyGrantorAssertion(
+    { authenticatorDataB64: kept.assertion.authenticatorData, clientDataJSONB64: kept.assertion.clientDataJSON, signatureB64: kept.assertion.signature },
+    publicJwk,
+    { nonce: challenge.slice(0, -suffix.length), termsDigest: kept.termsDigest, rpId: expected.rpId, origin },
+  );
+}
+
+/** v0.4 §13.2 — a member's `confirmation` after a successful passkey verify of `termsDigest`. */
+export function buildConfirmation(thumbprint: string, verifiedAt: string, termsDigest: string, assertion: WebauthnAssertionInput): Confirmation {
+  return { cnf: { jkt: thumbprint }, verifiedAt, termsDigest, assertion: keptAssertion(assertion) };
+}
+
+/**
+ * Build the `grantorBinding` after a successful passkey verify (§17.2). Under v0.4 it is written in the mandate's
+ * `ACCEPT` entry, with the `assertion` kept (§15.2); a mandate of v0.3's shape carries it itself, without one.
  *
  * `termsDigest` is what turns "the person was present" into "the person approved THESE terms".
  * It is optional because a deployment whose ceremony binds only a session nonce (§17.3's status
@@ -210,6 +280,7 @@ export function buildGrantorBinding(
   verifiedAt: string,
   termsDigest?: string,
   page?: GrantorCeremonyPage,
+  assertion?: WebauthnAssertionInput,
 ): WebauthnGrantorBinding {
   return {
     grantor: grantorDid,
@@ -218,6 +289,7 @@ export function buildGrantorBinding(
     verifiedAt,
     ...(termsDigest ? { termsDigest } : {}),
     ...(page ? { origin: page.origin, ...(page.topOrigin ? { topOrigin: page.topOrigin } : {}) } : {}),
+    ...(assertion ? { assertion: keptAssertion(assertion) } : {}),
   };
 }
 

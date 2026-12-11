@@ -351,3 +351,54 @@ describe("what stops a rule being signed (§15.4)", () => {
     expect(issues([{ left: "lines[].price", operator: "every_in", value: [1] }]).join()).toMatch(/not an operator for the kind number/);
   });
 });
+
+describe("a ladder compared by its order (§15.4)", () => {
+  const floor = (left: string, value: string, operator: LimitCondition["operator"] = ">="): LimitCondition[] => [{ left, operator, value }];
+  const withLevel = (conditions: LimitCondition[], level: string) => run(conditions, {}, { accreditation: { level } });
+  const withAssurance = (conditions: LimitCondition[], assurance: string) => run(conditions, {}, { agent: { did: "did:a", assurance } });
+
+  it("writes an ordering of a ladder as a comparison of ranks, and an equality as it is", () => {
+    expect(ruleExpression(floor("accreditation.level", "domain"))).toBe('"level" in accreditation && accreditationRank(accreditation.level) >= accreditationRank("domain")');
+    expect(ruleExpression(floor("agent.assurance", "device", "<"))).toBe('"assurance" in agent && assuranceRank(agent.assurance) < assuranceRank("device")');
+    expect(ruleExpression(floor("accreditation.level", "domain", "=="))).toBe('"level" in accreditation && accreditation.level == "domain"');
+  });
+
+  // @invariant §15.4: a floor keeps out every level below it. As text, "unverified" sorts after "domain" and passed.
+  it("keeps every level below a floor out, and lets in the floor and every level above it", () => {
+    const atLeastDomain = floor("accreditation.level", "domain");
+    expect(["unverified", "domain", "verified"].map((level) => withLevel(atLeastDomain, level))).toEqual(["fail", "pass", "pass"]);
+    expect(["unverified", "domain", "verified"].map((level) => withLevel(floor("accreditation.level", "unverified"), level))).toEqual(["pass", "pass", "pass"]);
+    const atLeastDevice = floor("agent.assurance", "device");
+    expect(["pop", "device", "hardware"].map((a) => withAssurance(atLeastDevice, a))).toEqual(["fail", "pass", "pass"]);
+  });
+
+  it("orders each way", () => {
+    const below = floor("accreditation.level", "verified", "<");
+    expect(["unverified", "domain", "verified"].map((level) => withLevel(below, level))).toEqual(["pass", "pass", "fail"]);
+    const above = floor("agent.assurance", "pop", ">");
+    expect(["pop", "device", "hardware"].map((a) => withAssurance(above, a))).toEqual(["fail", "pass", "pass"]);
+  });
+
+  // @refusal a level that is not on the ladder, or none at all, never passes a floor.
+  it("answers `error`, never a pass, for a level off the ladder or absent", () => {
+    const atLeastDomain = floor("accreditation.level", "domain");
+    expect(withLevel(atLeastDomain, "gold")).toBe("error");
+    expect(run(atLeastDomain, {})).toBe("error");
+    expect(run(floor("agent.assurance", "device"), {})).toBe("error");
+  });
+
+  // @refusal
+  it("refuses, when it is written, a floor at a level the ladder does not have", () => {
+    const root: RulePlace = { document: "policy", root: true };
+    const typo = { conditions: floor("accreditation.level", "domian"), expression: "" };
+    expect(ruleIssues(typo, root)).toEqual([expect.stringContaining('unverified < domain < verified, and "domian" is not on it')]);
+    expect(ruleIssues(buildRule(floor("accreditation.level", "domain")), root)).toEqual([]);
+    expect(ruleIssues(buildRule(floor("agent.assurance", "hardware")), root)).toEqual([]);
+  });
+
+  // @refusal a policy signed with the text comparison is not what the conditions generate any more.
+  it("refuses the expression that compared the levels as text", () => {
+    const asText = { conditions: floor("accreditation.level", "domain"), expression: '"level" in accreditation && accreditation.level >= "domain"' };
+    expect(ruleIssues(asText, { document: "policy", root: true })).toEqual(["`expression` is not what the conditions generate"]);
+  });
+});

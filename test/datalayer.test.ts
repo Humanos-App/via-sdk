@@ -37,7 +37,6 @@ const CONTEXT: PolicyContext = {
 const policy = (): LimitsPolicy => ({
   $id: "urn:via:policy:acme",
   type: "VIAPolicy",
-  specVersion: "0.4",
   version: 3,
   default: "deny",
   context: CONTEXT,

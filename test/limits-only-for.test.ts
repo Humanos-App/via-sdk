@@ -35,7 +35,6 @@ const forIntern = buildRule([atMost(50)], REFUND.inputSchema, undefined, [INTERN
 const policy = (entry: Partial<PolicyTool> = {}, over: Partial<LimitsPolicy> = {}): LimitsPolicy => ({
   $id: "urn:via:policy:0b1c",
   type: "VIAPolicy",
-  specVersion: "0.4",
   version: 5,
   default: "deny",
   tools: { [TOOL]: { effect: "allow", hash: HASH, rules: [forAll, forIntern], ...entry } },

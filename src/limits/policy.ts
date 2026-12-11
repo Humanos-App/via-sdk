@@ -5,13 +5,19 @@
 import { validateDescription } from "../mandate/description.js";
 import { policyContextIssues, toolFillIssues } from "../datalayer/policy.js";
 import { capabilityDefinition, capabilityDigest, capabilityFillIssues, isCapabilityName, type ViaCapability } from "../apps/capability.js";
-import { agentConditionIssue, onlyForIssue, ruleAppliesTo, ruleIssues } from "./rule.js";
+import { agentConditionIssue, onlyForIssue, ruleAppliesTo, ruleExpression, ruleIssues } from "./rule.js";
 import { nameOnlyHash, parseToolKey, toolDefinitionHash, wholeServerKey } from "./tool.js";
 import { TOOL_EFFECTS, type LimitCondition, type LimitRule, type LimitsPolicy, type MandateLimits, type PolicyTool, type ToolDefinition } from "./types.js";
 
-/** Is this policy version of v0.4's shape? Read from its marker, never from which fields are present (§15.7). */
+/**
+ * Is this policy version of v0.4's shape? A policy carries no marker (§15.7, 2026-12-10): one policy is in force and
+ * Humanos alone reads it. What tells v0.4's from a v0.3 version kept from before the cut (§15.7.1) is what each
+ * cannot be without: v0.4's has `tools`, v0.3's has `entries`, and neither is a field of the other.
+ */
 export function isLimitsPolicy(policy: unknown): policy is LimitsPolicy {
-  return !!policy && typeof policy === "object" && (policy as { specVersion?: unknown }).specVersion === "0.4";
+  if (!policy || typeof policy !== "object" || Array.isArray(policy)) return false;
+  const { tools } = policy as { tools?: unknown };
+  return !!tools && typeof tools === "object" && !Array.isArray(tools) && !("entries" in policy);
 }
 
 /**
@@ -73,12 +79,13 @@ export function limitsPolicyPublishIssues(policy: LimitsPolicy, ctx: LimitsPubli
   const issues: string[] = [];
   if (policy.type !== "VIAPolicy") issues.push("`type` is not VIAPolicy");
   if (typeof policy.$id !== "string" || !policy.$id.startsWith("urn:via:policy:")) issues.push("`$id` is not a urn:via:policy URN");
-  if (policy.specVersion !== "0.4") issues.push("`specVersion` is not 0.4");
   if (!Number.isInteger(policy.version) || policy.version < 1) issues.push("`version` is not a whole number of at least 1");
   if (policy.default !== "mandate" && policy.default !== "deny") {
     issues.push("`default` is `mandate` or `deny`, never `allow`: a tool nobody reviewed has no pinned definition and no limits");
   }
   for (const field of GONE) if (field in policy) issues.push(`\`${field}\` is not in a v0.4 policy`);
+  // §15.7 — a policy carries no marker. One stored before 2026-12-10 is still read (`limitsPolicyUnknownFields`); none is published.
+  if ("specVersion" in policy) issues.push("`specVersion` is not a field of a v0.4 policy: a policy carries no marker");
   // §15.7.3 — a field no verifier knows is not published: read by older code, a new kind of limit would be skipped.
   for (const field of limitsPolicyUnknownFields(policy)) {
     if (!(GONE as readonly string[]).includes(field)) issues.push(`\`${field}\` is not a field of a v0.4 policy`);
@@ -90,6 +97,9 @@ export function limitsPolicyPublishIssues(policy: LimitsPolicy, ctx: LimitsPubli
   }
 
   if (policy.context !== undefined) issues.push(...policyContextIssues(policy.context));
+  for (const [i, app] of (Array.isArray(policy.apps) ? policy.apps : []).entries()) {
+    if (app && typeof app === "object" && app.autoUpdate !== undefined && typeof app.autoUpdate !== "boolean") issues.push(`app ${i + 1}: \`autoUpdate\` is true or false`);
+  }
 
   if (!policy.tools || typeof policy.tools !== "object" || Array.isArray(policy.tools)) return [...issues, "`tools` is missing"];
   for (const [key, entry] of Object.entries(policy.tools)) {
@@ -109,8 +119,8 @@ export function limitsPolicyPublishIssues(policy: LimitsPolicy, ctx: LimitsPubli
     }
     const personNeeded = leavesToAPerson(entry);
     if (entry.effect === "deny") {
-      if (entry.rules?.length || entry.grantors !== undefined || entry.oneCall !== undefined || entry.reviewer !== undefined || entry.fill !== undefined || entry.earlier !== undefined || entry.proof !== undefined) {
-        issues.push(`${at}: a denied tool carries no rules, grantors, \`oneCall\`, \`reviewer\`, \`fill\`, \`earlier\` or \`proof\``);
+      if (entry.rules?.length || entry.grantors !== undefined || entry.oneCall !== undefined || entry.reviewer !== undefined || entry.fill !== undefined || entry.earlier !== undefined || entry.proof !== undefined || entry.selfCall !== undefined) {
+        issues.push(`${at}: a denied tool carries no rules, grantors, \`oneCall\`, \`reviewer\`, \`fill\`, \`earlier\`, \`proof\` or \`selfCall\``);
       }
       continue;
     }
@@ -141,6 +151,7 @@ export function limitsPolicyPublishIssues(policy: LimitsPolicy, ctx: LimitsPubli
     if (entry.nameOnly && (entry.earlier !== undefined || entry.proof !== undefined)) issues.push(`${at}: a tool known by name only has no definition: it takes no \`earlier\` and no \`proof\``);
     else if (entry.earlier !== undefined) issues.push(...earlierIssues(key, entry, policy, ctx).map((issue) => `${at}: ${issue}`));
     if (entry.oneCall !== undefined && typeof entry.oneCall !== "boolean") issues.push(`${at}: \`oneCall\` is true or false`);
+    if (entry.selfCall !== undefined && entry.selfCall !== true) issues.push(`${at}: \`selfCall\` is true, or absent`);
     if (entry.reviewer !== undefined && entry.reviewer !== "required") issues.push(`${at}: \`reviewer\` is \`required\`, or absent`);
   }
   return issues;
@@ -172,13 +183,13 @@ function earlierIssues(key: string, entry: PolicyTool, policy: LimitsPolicy, ctx
 }
 
 /** §15.7.3 — the fields a v0.4 policy has, at each level: the closed lists a verifier reads. */
-const POLICY_FIELDS = ["$id", "type", "specVersion", "version", "default", "rules", "tools", "apps", "context"];
+const POLICY_FIELDS = ["$id", "type", "version", "default", "rules", "tools", "apps", "context"];
 /** §15.7.3 — the fields of a rule this verifier knows. `onlyFor` since 2026-11-20: a verifier before it refuses a version that carries one. */
 export const LIMITS_RULE_FIELDS: readonly string[] = ["conditions", "expression", "otherwise", "onlyFor"];
 const CONDITION_FIELDS = ["left", "operator", "value", "right", "measure"];
-const TOOL_FIELDS = ["effect", "hash", "version", "nameOnly", "rules", "grantors", "oneCall", "reviewer", "fill", "earlier", "proof"];
+const TOOL_FIELDS = ["effect", "hash", "version", "nameOnly", "rules", "grantors", "oneCall", "reviewer", "fill", "earlier", "proof", "selfCall"];
 const EARLIER_FIELDS = ["hash", "version"];
-const APP_FIELDS = ["app", "publisher", "version", "digestSRI"];
+const APP_FIELDS = ["app", "publisher", "version", "digestSRI", "autoUpdate"];
 const CONTEXT_FIELDS = ["tokens", "hints", "kinds", "remove", "unscanned", "retention", "modules"];
 const KIND_FIELDS = ["pattern"];
 
@@ -206,7 +217,9 @@ export function limitsPolicyUnknownFields(policy: unknown, known: { rule?: reado
   // `known.rule`: the fields of a rule as another verifier knows them — how a test reads a version as an older one would.
   const ruleFields = known.rule ?? LIMITS_RULE_FIELDS;
   return [
-    ...strangers(policy, POLICY_FIELDS, ""),
+    // A version stored before 2026-12-10 carries the marker a policy then had. It is read, and ignored: its digest is
+    // signed in its `POLICY_PUBLISHED`, so it cannot be rewritten. No version is published with one.
+    ...strangers(policy, POLICY_FIELDS, "").filter((field) => !(field === "specVersion" && policy.specVersion === "0.4")),
     ...unknownInRules(rules, "rules", ruleFields),
     ...(isRecord(tools)
       ? Object.entries(tools).flatMap(([key, entry]) => [
@@ -294,6 +307,53 @@ export function mandateLimitsIssues(limits: MandateLimits, ctx: MandateLimitsCon
     }
   }
   return issues;
+}
+
+/** §15.4 — a rule as a request carries one: its conditions. An `expression` beside them is not read. */
+export interface RequestedRule {
+  conditions: LimitCondition[];
+  expression?: unknown;
+}
+
+/** §15.2 — a mandate's limits as a requester writes them: every rule by its conditions alone. */
+export interface MandateLimitsRequest extends Omit<MandateLimits, "rules" | "tools"> {
+  rules?: RequestedRule[];
+  tools: Record<string, { hash: string; version?: number; rules: RequestedRule[] }>;
+}
+
+/**
+ * §15.4 (2026-12-10) — the issuer builds a requested mandate's rules: each rule's `expression` is generated here from
+ * its conditions, by `ruleExpression`, and whatever expression the request carried is dropped. The requester decides
+ * the limit; how a limit becomes CEL lives with the issuer, and changes without a release of any agent's SDK.
+ *
+ * Total: conditions no expression can be generated from are kept with an empty one, which `mandateLimitsIssues`
+ * then refuses in words. So the order is `limitsFromRequest`, then `mandateLimitsIssues`, then the policy.
+ */
+export function limitsFromRequest(request: MandateLimitsRequest, ctx: Pick<MandateLimitsContext, "definition" | "capability">): MandateLimits {
+  const built = (rule: RequestedRule, inputs?: ToolDefinition["inputSchema"]): LimitRule => {
+    const conditions = Array.isArray(rule?.conditions) ? rule.conditions : [];
+    try {
+      return { conditions, expression: ruleExpression(conditions, inputs) };
+    } catch {
+      return { conditions, expression: "" };
+    }
+  };
+  const tools: MandateLimits["tools"] = {};
+  for (const [key, tool] of Object.entries(request.tools ?? {})) {
+    const inputs = parseToolKey(key) ? pinnedFor(key, tool?.version, ctx).definition?.inputSchema : undefined;
+    tools[key] = {
+      ...(tool?.version !== undefined ? { version: tool.version } : {}),
+      hash: tool?.hash,
+      // Not a list: left as it came, for `mandateLimitsIssues` to refuse ("`rules` is missing").
+      rules: Array.isArray(tool?.rules) ? tool.rules.map((r) => built(r, inputs)) : (tool?.rules as never),
+    };
+  }
+  return {
+    description: request.description,
+    maxExecutions: request.maxExecutions,
+    ...(request.rules ? { rules: request.rules.map((r) => built(r)) } : {}),
+    tools,
+  };
 }
 
 /** One reason a request is refused under the policy, with §15.8's code. */
