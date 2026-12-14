@@ -114,6 +114,78 @@ describe("a tool's key and definition (§15.3)", () => {
     expect(inputAt(REFUND, "lines[].price")).toEqual({ kind: "number" });
     for (const none of ["nope", "amount[].x", "recipient.bic", "lines.price"]) expect(inputAt(REFUND, none)).toBeNull();
   });
+
+  // As Pydantic (the Python MCP SDK) writes it: an optional input is `anyOf` with `null`, a nested model a `$ref`.
+  const RECIPIENT: JsonSchema = { type: "object", properties: { iban: { type: "string" }, country: { type: "string", default: "PT" } } };
+  const PYDANTIC: JsonSchema = {
+    type: "object",
+    properties: {
+      amount: { anyOf: [{ type: "number" }, { type: "null" }], default: null, description: "In euros" },
+      currency: { oneOf: [{ type: "string" }, { type: "null" }], default: "EUR" },
+      recipient: { $ref: "#/$defs/Recipient" },
+      lines: { type: "array", items: { $ref: "#/$defs/Line" } },
+      note: { allOf: [{ $ref: "#/$defs/Note" }], description: "Free text" },
+      either: { anyOf: [{ type: "string" }, { type: "number" }] },
+      far: { $ref: "https://example.com/schema.json" },
+      loop: { $ref: "#/$defs/Loop" },
+    },
+    $defs: {
+      Recipient: RECIPIENT,
+      Line: { type: "object", properties: { price: { type: "number" } } },
+      Note: { type: "string" },
+      Loop: { $ref: "#/$defs/Loop" },
+    },
+  };
+
+  // @invariant §15.3: a `$ref`, a one-member `allOf` and a nullable union are read through; nothing else is guessed.
+  it("reads an input through a `$ref` and a union with `null`, as a limit names it", () => {
+    expect(inputAt(PYDANTIC, "amount")).toEqual({ kind: "number" });
+    expect(inputAt(PYDANTIC, "currency")).toEqual({ kind: "text" });
+    expect(inputAt(PYDANTIC, "recipient")).toEqual({ kind: "object" });
+    expect(inputAt(PYDANTIC, "recipient.iban")).toEqual({ kind: "text" });
+    expect(inputAt(PYDANTIC, "lines")).toEqual({ kind: "list", items: "object" });
+    expect(inputAt(PYDANTIC, "lines[].price")).toEqual({ kind: "number" });
+    expect(inputAt(PYDANTIC, "note")).toEqual({ kind: "text" });
+    // Two schemas, a document elsewhere, a loop: no kind, so no limit is written on them.
+    for (const unknown of ["either", "far", "loop"]) expect(inputAt(PYDANTIC, unknown)).toEqual({ kind: "unknown" });
+    expect(inputAt(PYDANTIC, "recipient.bic")).toBeNull();
+  });
+
+  it("finds an undeclared input inside an object or a list item declared by `$ref`", () => {
+    expect(undeclaredInput(PYDANTIC, { amount: 5, recipient: { iban: "PT50" }, lines: [{ price: 1 }] })).toBeNull();
+    expect(undeclaredInput(PYDANTIC, { recipient: { iban: "PT50", smuggled: "x" } })).toBe("recipient.smuggled");
+    expect(undeclaredInput(PYDANTIC, { lines: [{ price: 1, note: "x" }] })).toBe("lines[].note");
+    expect(undeclaredInput(PYDANTIC, { amount: null })).toBeNull();
+  });
+
+  it("fills defaults written beside a union and inside a `$ref`", () => {
+    expect(inputsWithDefaults(PYDANTIC, { recipient: { iban: "PT50" } })).toEqual({
+      amount: null,
+      currency: "EUR",
+      recipient: { iban: "PT50", country: "PT" },
+    });
+  });
+
+  it("writes and runs a limit on an optional input and a nested model's input", () => {
+    const place: RulePlace = { document: "policy", root: false, inputs: PYDANTIC };
+    const amount = buildRule([{ left: "amount", operator: "<=", value: 100 }], PYDANTIC);
+    const iban = buildRule([{ left: "recipient.iban", operator: "starts_with", value: "PT" }], PYDANTIC);
+    expect(ruleIssues(amount, place)).toEqual([]);
+    expect(ruleIssues(iban, place)).toEqual([]);
+    const env = (params: Record<string, unknown>) => ({ params: inputsWithDefaults(PYDANTIC, params), agent: { did: "did:a" } });
+    expect(evaluateLimitRule(amount, env({ amount: 50 }), AT).result).toBe("pass");
+    expect(evaluateLimitRule(amount, env({ amount: 500 }), AT).result).not.toBe("pass");
+    // Left out, it is filled with its `null` default, and a limit on it does not pass.
+    expect(evaluateLimitRule(amount, env({}), AT).result).not.toBe("pass");
+    expect(evaluateLimitRule(iban, env({ recipient: { iban: "PT50" } }), AT).result).toBe("pass");
+    expect(evaluateLimitRule(iban, env({ recipient: { iban: "ES91" } }), AT).result).not.toBe("pass");
+  });
+
+  it("leaves the hash as the schema is written: reading through a `$ref` is not hashing through it", () => {
+    const inline: JsonSchema = { type: "object", properties: { recipient: RECIPIENT } };
+    const byRef: JsonSchema = { type: "object", properties: { recipient: { $ref: "#/$defs/R" } }, $defs: { R: RECIPIENT } };
+    expect(toolDefinitionHash({ name: "t", inputSchema: inline })).not.toBe(toolDefinitionHash({ name: "t", inputSchema: byRef }));
+  });
 });
 
 describe("a rule's expression (§15.4)", () => {

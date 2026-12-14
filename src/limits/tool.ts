@@ -114,32 +114,81 @@ export function nameOnlyHash(key: string): string | null {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** How many `$ref`s and wrappers one schema is read through: past it, a chain that loops reads as no schema. */
+const RESOLVE_STEPS = 16;
+
+/**
+ * §15.3 — a schema as its inputs are read, never as it is hashed: through a `$ref` into the same document
+ * (`#/$defs/Recipient`), a one-member `allOf`, and an `anyOf` or `oneOf` whose members are one schema and `null`
+ * (Pydantic writes an optional input so). The keywords written beside the wrapper (`description`, `default`) stay.
+ * A union of two or more schemas, or a `$ref` outside the document or to nothing, is read as declaring nothing,
+ * as an object with no `properties` already is. Undefined for undefined.
+ */
+export function resolveSchema(root: JsonSchema | undefined, schema: JsonSchema | undefined): JsonSchema | undefined {
+  let at = schema;
+  for (let step = 0; at && step < RESOLVE_STEPS; step++) {
+    const next = unwrapped(root, at);
+    if (next === at) return at;
+    at = next;
+  }
+  return at && {};
+}
+
+/** One step of {@link resolveSchema}; the schema itself when there is nothing to read through. */
+function unwrapped(root: JsonSchema | undefined, schema: JsonSchema): JsonSchema {
+  const { $ref, allOf, anyOf, oneOf, ...beside } = schema;
+  if (typeof $ref === "string") return { ...(pointed(root, $ref) ?? {}), ...beside };
+  if (Array.isArray(allOf) && allOf.length === 1 && isObject(allOf[0])) return { ...(allOf[0] as JsonSchema), ...beside };
+  const union = Array.isArray(anyOf) ? anyOf : Array.isArray(oneOf) ? oneOf : null;
+  if (!union) return schema;
+  const members = union.filter((m) => !(isObject(m) && m.type === "null"));
+  return members.length === 1 && isObject(members[0]) ? { ...(members[0] as JsonSchema), ...beside } : beside;
+}
+
+/** The schema a `$ref` points to inside the document (`#/$defs/Recipient`); null for any other. */
+function pointed(root: JsonSchema | undefined, ref: string): JsonSchema | null {
+  if (!root || !ref.startsWith("#/")) return null;
+  let at: unknown = root;
+  for (const raw of ref.slice(2).split("/")) {
+    const part = raw.replace(/~1/g, "/").replace(/~0/g, "~");
+    if (!isObject(at) || !Object.prototype.hasOwnProperty.call(at, part)) return null;
+    at = at[part];
+  }
+  return isObject(at) ? (at as JsonSchema) : null;
+}
+
+/** A schema's declared input of that name, read through: undefined when it declares none. */
+const propertyOf = (root: JsonSchema | undefined, schema: JsonSchema | undefined, name: string) =>
+  schema?.properties && Object.prototype.hasOwnProperty.call(schema.properties, name) ? resolveSchema(root, schema.properties[name]) : undefined;
+
 /**
  * §15.3 — the first input a call carries that its tool does not declare, as a path (`recipient.note`,
  * `lines[].sku`); null when every one is declared. Checked inside an object, and inside each item of a list,
- * wherever the schema declares the properties. A tool that declares none takes no inputs.
+ * wherever the schema declares the properties, read through {@link resolveSchema}. A tool that declares none takes
+ * no inputs.
  */
 export function undeclaredInput(schema: JsonSchema | undefined, params: Record<string, unknown>): string | null {
-  return undeclaredIn(schema ?? {}, params, "", true);
+  return undeclaredIn(schema ?? {}, schema ?? {}, params, "", true);
 }
 
-function undeclaredIn(schema: JsonSchema, value: unknown, at: string, root: boolean): string | null {
+function undeclaredIn(root: JsonSchema, written: JsonSchema, value: unknown, at: string, top: boolean): string | null {
+  const schema = resolveSchema(root, written) ?? {};
   if (Array.isArray(value)) {
     if (!schema.items) return null;
     for (const item of value) {
-      const found = undeclaredIn(schema.items, item, `${at}[]`, false);
+      const found = undeclaredIn(root, schema.items, item, `${at}[]`, false);
       if (found) return found;
     }
     return null;
   }
   if (!isObject(value)) return null;
   // Below the root, an object whose properties the schema does not declare is opaque: nothing to check against.
-  if (!schema.properties && !root) return null;
+  if (!schema.properties && !top) return null;
   const declared = schema.properties ?? {};
   for (const [name, inner] of Object.entries(value)) {
     const path = at ? `${at}.${name}` : name;
     if (!Object.prototype.hasOwnProperty.call(declared, name)) return path;
-    const found = undeclaredIn(declared[name]!, inner, path, false);
+    const found = undeclaredIn(root, declared[name]!, inner, path, false);
     if (found) return found;
   }
   return null;
@@ -151,18 +200,20 @@ function undeclaredIn(schema: JsonSchema, value: unknown, at: string, root: bool
  * condition over it fails.
  */
 export function inputsWithDefaults(schema: JsonSchema | undefined, params: Record<string, unknown>): Record<string, unknown> {
-  return fill(schema ?? {}, params) as Record<string, unknown>;
+  return fill(schema ?? {}, schema ?? {}, params) as Record<string, unknown>;
 }
 
-function fill(schema: JsonSchema, value: unknown): unknown {
-  if (Array.isArray(value)) return schema.items ? value.map((item) => fill(schema.items!, item)) : value;
+function fill(root: JsonSchema, written: JsonSchema, value: unknown): unknown {
+  const schema = resolveSchema(root, written) ?? {};
+  if (Array.isArray(value)) return schema.items ? value.map((item) => fill(root, schema.items!, item)) : value;
   if (!isObject(value) || !schema.properties) return value;
   const out: Record<string, unknown> = { ...value };
-  for (const [name, inner] of Object.entries(schema.properties)) {
+  for (const name of Object.keys(schema.properties)) {
+    const inner = propertyOf(root, schema, name)!;
     if (out[name] === undefined) {
       if (inner.default !== undefined) out[name] = structuredClone(inner.default);
     } else {
-      out[name] = fill(inner, out[name]);
+      out[name] = fill(root, inner, out[name]);
     }
   }
   return out;
@@ -208,21 +259,22 @@ export function kindOf(schema: JsonSchema | undefined): InputKind {
 }
 
 /**
- * §15.4 — what an input's path names in the tool's schema: its kind, and, for a list, its items' kind. Null when
- * the tool declares no such input, or the path reads items of something that is not a list.
+ * §15.4 — what an input's path names in the tool's schema, read through {@link resolveSchema}: its kind, and, for a
+ * list, its items' kind. Null when the tool declares no such input, or the path reads items of something that is
+ * not a list.
  */
 export function inputAt(schema: JsonSchema | undefined, path: string): { kind: InputKind; items?: InputKind } | null {
   const steps = parseInputPath(path);
   if (!steps) return null;
-  let at: JsonSchema | undefined = schema;
+  let at: JsonSchema | undefined = resolveSchema(schema, schema);
   for (const step of steps) {
-    at = at?.properties?.[step.name];
+    at = propertyOf(schema, at, step.name);
     if (!at) return null;
     if (step.each) {
       if (kindOf(at) !== "list" || !at.items) return null;
-      at = at.items;
+      at = resolveSchema(schema, at.items);
     }
   }
   const kind = kindOf(at);
-  return kind === "list" ? { kind, items: kindOf(at?.items) } : { kind };
+  return kind === "list" ? { kind, items: kindOf(resolveSchema(schema, at?.items)) } : { kind };
 }
