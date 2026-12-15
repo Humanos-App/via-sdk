@@ -148,6 +148,8 @@ export interface EventFields {
   providerRef?: string;
   // ── an app installed, updated, uninstalled; given to an agent, taken from it (§13.2) ──
   app?: string;
+  /** The installation's own URN (`urn:via:installation:…`), named by all five. */
+  installation?: string;
   publisher?: string;
   digestSRI?: string;
   installedBy?: string;

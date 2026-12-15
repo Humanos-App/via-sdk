@@ -220,16 +220,17 @@ export interface ViaActorSubject {
    */
   policy?: { id: string; version: number; policyDigest: string; publishedBy: string; event: string };
   /**
-   * ORGANIZATIONS only (v0.4 §13.2) — the apps it has installed, by the app's URN: the version installed, as the
-   * last `APP_INSTALLED` or `APP_UPDATED` names it, `event` pointing at that event. An uninstalled app is not here.
+   * ORGANIZATIONS only (v0.4 §13.2) — its installations, by each one's own URN (`urn:via:installation:…`): the app
+   * and the version installed, as the last `APP_INSTALLED` or `APP_UPDATED` names it, `event` pointing at that
+   * event. An uninstalled one is not here.
    */
   apps?: Record<string, InstalledApp>;
   /**
-   * AGENTS only (v0.4 §13.2) — the apps its organization gave it, by URN, each with the `APP_ASSIGNED` that did. An
-   * assignment counts only while the organization has the app installed, which is read from ITS record: this chain
-   * says nothing of that, and an uninstall writes nothing here.
+   * AGENTS only (v0.4 §13.2) — the installations its organization gave it, by installation URN, each with its app
+   * and the `APP_ASSIGNED` that did. An assignment counts only while the organization has that installation, which
+   * is read from ITS record: this chain says nothing of that, and an uninstall writes nothing here.
    */
-  assignedApps?: Record<string, { assignedBy: string; event: string }>;
+  assignedApps?: Record<string, { app: string; assignedBy: string; event: string }>;
   /**
    * Prior identifiers that resolve to this actor (v0.3 §3.6). `merge` — an actor retired INTO this
    * one (its chain ends pointing here); `inherited` — an alias such an actor held, which came with
@@ -520,17 +521,20 @@ export function actorSummaryFloor(
  * nothing. A `specVersion` on a `POLICY_PUBLISHED` is an unknown field, ignored. Also 19: the five `APP_` kinds
  * (v0.4 §13.2) folded into an organization's `apps` and an agent's `assignedApps`, refused on another actor,
  * `app_on_non_organization` / `app_on_non_agent`, or when not the organization's to sign, out of order or
- * misshapen, `app_invalid`.
+ * misshapen, `app_invalid`; 20 = an installation's environment and features (v0.4 §13.2, 2026-12-14); 21 = its account
+ * (`credentials`), and both lists keyed by the installation's own URN, which every `APP_` event names.
  *
  * A stored record (a checkpoint) is only as current as the fold that wrote it. Seeding a fold from
  * one written by an older version would silently omit whatever the newer fold adds, so a
  * checkpointed read MUST seed only from a record written by this version and replay the whole
  * chain otherwise.
  */
-export const ACTOR_FOLD_VERSION = 19;
+export const ACTOR_FOLD_VERSION = 21;
 
 /** v0.4 §13.2 — an app as an organization's record holds it: the manifest version installed, and who took it. */
 export interface InstalledApp {
+  /** The app's URN. The record lists installations by their own identifier: one app may be installed twice. */
+  app: string;
   publisher: string;
   version: number;
   digestSRI: string;
@@ -539,9 +543,20 @@ export interface InstalledApp {
   /** `webauthn` | `otp`, or `vetted` for an update Humanos applied. */
   with: string;
   event: string;
+  /** `test` or `production`, set by the install and never moved. */
+  environment?: string;
+  /** `customer` or `humanos`: whose account at the provider, set by the install and never moved. */
+  credentials?: string;
+  /** The capability families switched on: named at install, then by each member's switch. One list (2026-12-14). */
+  features?: string[];
 }
 
+const isFeatures = (v: unknown, min: number): v is string[] =>
+  Array.isArray(v) && v.length >= min && v.every((f) => typeof f === "string" && /^[a-z][a-z0-9_]*$/.test(f)) && new Set(v).size === v.length;
+const sameSet = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x) => b.includes(x));
+
 const isAppUrn = (v: unknown): v is string => typeof v === "string" && v.startsWith("urn:via:app:");
+const isInstallationUrn = (v: unknown): v is string => typeof v === "string" && v.startsWith("urn:via:installation:") && v.length > "urn:via:installation:".length;
 const isText = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 const isMemberConfirmation = (v: unknown): v is string => v === "webauthn" || v === "otp";
 
@@ -831,15 +846,22 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         if (subject.actorType !== "organization") return fail("app_on_non_organization", i);
         const d = detail as Record<string, unknown>;
         const ownSigner = e.issuer === subject.id || (subject.aliases ?? []).some((a) => a.did === e.issuer);
-        const held = isAppUrn(d.app) ? subject.apps?.[d.app] : undefined;
-        if (!isAppUrn(d.app) || !ownSigner) return fail("app_invalid", i);
+        // Each installation has an identifier of its own, minted by its install (decided 2026-12-14): every later
+        // event names it, with the app it is of. One app may be installed twice, in another environment or on
+        // another account.
+        if (!isInstallationUrn(d.installation) || !isAppUrn(d.app) || !ownSigner) return fail("app_invalid", i);
+        const held = subject.apps?.[d.installation];
+        if (held !== undefined && held.app !== d.app) return fail("app_invalid", i);
         if (kind === "APP_UNINSTALLED") {
           if (!held || !isText(d.uninstalledBy) || !isMemberConfirmation(d.uninstalledWith)) return fail("app_invalid", i);
-          const { [d.app]: _gone, ...rest } = subject.apps!;
+          const { [d.installation]: _gone, ...rest } = subject.apps!;
           subject.apps = rest;
           break;
         }
         const installing = kind === "APP_INSTALLED";
+        // A second installation of an app is in another environment or on another account, never a twin.
+        const twin = installing && Object.values(subject.apps ?? {}).some((a) => a.app === d.app && a.environment === d.environment && a.credentials === d.credentials);
+        if (twin) return fail("app_invalid", i);
         const by = installing ? d.installedBy : d.updatedBy;
         const how = installing ? d.installedWith : d.updatedWith;
         // An update Humanos applied under the policy's `autoUpdate` says so: `vetted`, by the platform.
@@ -850,12 +872,35 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
           !isText(publisher) || !isText(by) || !confirmed ||
           typeof d.version !== "number" || !Number.isInteger(d.version) || d.version < 1 ||
           !isText(d.digestSRI) ||
-          // A manifest's versions only go up; the same version again is no update.
-          (held !== undefined && d.version <= held.version)
+          // A manifest's versions never go down.
+          (held !== undefined && d.version < held.version)
         ) {
           return fail("app_invalid", i);
         }
-        subject.apps = { ...subject.apps, [d.app]: { publisher, version: d.version, digestSRI: d.digestSRI, by, with: how as string, event: eventChainLink(e) } };
+        // The install says where the installation is, for good, and which features are switched on.
+        if (installing && d.environment !== undefined && d.environment !== "test" && d.environment !== "production") return fail("app_invalid", i);
+        // A member's switch names the features on after it; Humanos switches none. Whether the installed version
+        // offers each is the platform's check, with the manifest in hand: the chain does not hold it.
+        if (d.features !== undefined && (!isMemberConfirmation(how) || !isFeatures(d.features, installing ? 1 : 0))) return fail("app_invalid", i);
+        const features = (d.features as string[] | undefined) ?? held?.features;
+        if (held !== undefined && d.version === held.version) {
+          // The same version again is only a switch: the same manifest, and features that differ from those on.
+          if (d.digestSRI !== held.digestSRI || d.features === undefined || sameSet(d.features, held.features ?? [])) return fail("app_invalid", i);
+        }
+        if (installing && d.credentials !== undefined && d.credentials !== "customer" && d.credentials !== "humanos") return fail("app_invalid", i);
+        // Where the installation is and whose account it runs on are the install's, and no update moves them.
+        if (!installing && (d.environment !== undefined || d.credentials !== undefined)) return fail("app_invalid", i);
+        const environment = installing ? d.environment : held?.environment;
+        const credentials = installing ? d.credentials : held?.credentials;
+        subject.apps = {
+          ...subject.apps,
+          [d.installation]: {
+            app: d.app, publisher, version: d.version, digestSRI: d.digestSRI, by, with: how as string, event: eventChainLink(e),
+            ...(environment ? { environment: environment as string } : {}),
+            ...(credentials ? { credentials: credentials as string } : {}),
+            ...(features ? { features } : {}),
+          },
+        };
         break;
       }
       case "APP_ASSIGNED":
@@ -863,14 +908,15 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         // v0.4 §13.2 — only an agent is given an app, and only by the organization it acts for.
         if (subject.actorType !== "agent") return fail("app_on_non_agent", i);
         const d = detail as Record<string, unknown>;
-        if (!isAppUrn(d.app) || !subject.operator?.org || e.issuer !== subject.operator.org) return fail("app_invalid", i);
-        const assigned = subject.assignedApps?.[d.app];
+        if (!isInstallationUrn(d.installation) || !isAppUrn(d.app) || !subject.operator?.org || e.issuer !== subject.operator.org) return fail("app_invalid", i);
+        // An agent is given one installation: the test one is never read as the production one.
+        const assigned = subject.assignedApps?.[d.installation];
         if (kind === "APP_ASSIGNED") {
           if (assigned || !isText(d.assignedBy) || !isMemberConfirmation(d.assignedWith)) return fail("app_invalid", i);
-          subject.assignedApps = { ...subject.assignedApps, [d.app]: { assignedBy: d.assignedBy, event: eventChainLink(e) } };
+          subject.assignedApps = { ...subject.assignedApps, [d.installation]: { app: d.app, assignedBy: d.assignedBy, event: eventChainLink(e) } };
         } else {
-          if (!assigned || !isText(d.unassignedBy) || !isMemberConfirmation(d.unassignedWith)) return fail("app_invalid", i);
-          const { [d.app]: _gone, ...rest } = subject.assignedApps!;
+          if (!assigned || assigned.app !== d.app || !isText(d.unassignedBy) || !isMemberConfirmation(d.unassignedWith)) return fail("app_invalid", i);
+          const { [d.installation]: _gone, ...rest } = subject.assignedApps!;
           subject.assignedApps = rest;
         }
         break;

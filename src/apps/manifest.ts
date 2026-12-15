@@ -11,6 +11,7 @@ import { ruleIssues } from "../limits/rule.js";
 import type { LimitRule } from "../limits/types.js";
 import type { ResolvePublicKey } from "../mandate/build.js";
 import { capabilityDigest, capabilityInputSchema, isCapabilityName, type ViaCapability } from "./capability.js";
+import { APP_ENVIRONMENTS, appOfferIssues, type AppCredentialMode, type AppCustomerStep, type AppEnvironment, type AppListing, type AppOffer } from "./offers.js";
 
 /** The manifest's JWS `typ`. */
 export const APP_MANIFEST_TYP = "via-app+jwt";
@@ -20,7 +21,7 @@ export interface AppImplements {
   capability: string;
   version: number;
   digestSRI: string;
-  /** Where it is available: ISO 3166 alpha-2 codes, or `EU`. The shape is *proposed* in §13.2. */
+  /** Where it is available, when narrower than its family's (`offers`): ISO 3166 alpha-2 codes, or `EU`. */
   regions?: string[];
   /** Over `mcp`: the publisher's tool, and the digest of its definition as reviewed. */
   mcpTool?: string;
@@ -51,9 +52,14 @@ export interface ViaApp {
     id: string;
     /** How Humanos reaches it; absent when the app is called, not calling. */
     transport?: "adapter" | "mcp" | "http";
-    /** The only origin Humanos calls for this app. */
-    endpoint?: string;
+    /** The only origins Humanos calls for this app: one for each environment it has. */
+    environments?: Partial<Record<AppEnvironment, { endpoint: string }>>;
     processing?: string[];
+    /**
+     * Whose account at the provider a call may run on (the modes the provider allows: the organization's own key,
+     * Humanos's own integration), and how many secrets an installation holds.
+     */
+    credentials?: { holders: AppCredentialMode[]; per: "organization" | "agent" };
     /** §13.3 — Humanos attaches the call proof (v0.3 §16.16) to each call it makes to this provider. Absent: none. */
     callProof?: boolean;
   };
@@ -61,11 +67,11 @@ export interface ViaApp {
     implements: AppImplements[];
     /** The provider's own tools, not normalized: denied unless a policy names them. */
     own?: { name: string; params?: Record<string, unknown> }[];
-    chains?: string[];
-    /** Who can sign for the wallets it creates. */
-    custody?: string;
-    credentials?: ("humanos" | "customer")[];
   } | null;
+  /** By capability family: required for every family whose capability the app implements as a tool. */
+  offers?: Record<string, AppOffer>;
+  customerSteps?: AppCustomerStep[];
+  listing?: AppListing;
   checks?: AppImplements[];
   /** §14 — the models an agent's calls through Humanos may use: the APIs it speaks and the models it serves. */
   models?: { api: string[]; models: string[]; routing?: Record<string, unknown> } | null;
@@ -118,8 +124,13 @@ export function appManifestIssues(app: ViaApp, ctx: AppManifestContext): string[
     else {
       if (!app.service.name || !app.service.id) issues.push("`service` has no name or no id");
       if (!["adapter", "mcp", "http"].includes(String(app.service.transport))) issues.push("`service.transport` is `adapter`, `mcp` or `http`");
-      // Humanos calls only this origin, never one an agent or a call supplies.
-      if (!httpsOrigin(app.service.endpoint)) issues.push("`service.endpoint` is not an https address");
+      // Humanos calls only these origins, never one an agent or a call supplies.
+      const environments = Object.entries(app.service.environments ?? {});
+      if (!environments.length) issues.push("`service.environments` names test, production or both");
+      for (const [name, of] of environments) {
+        if (!APP_ENVIRONMENTS.includes(name as AppEnvironment)) issues.push(`\`service.environments.${name}\` is not test or production`);
+        else if (!httpsOrigin(of?.endpoint)) issues.push(`\`service.environments.${name}.endpoint\` is not an https address`);
+      }
       if (app.service.callProof !== undefined && typeof app.service.callProof !== "boolean") issues.push("`service.callProof` is true or false");
     }
   }
@@ -149,6 +160,7 @@ export function appManifestIssues(app: ViaApp, ctx: AppManifestContext): string[
     }
   }
   if (app.outcomes && !httpsOrigin(app.outcomes.webhook)) issues.push("`outcomes.webhook` is not an https address");
+  issues.push(...appOfferIssues(app));
   return issues;
 }
 

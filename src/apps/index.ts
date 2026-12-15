@@ -3,5 +3,7 @@ export { capabilityDigest, capabilityIssues, capabilityVersionIssues, capability
 export type { ViaCapability, CapabilityParam } from "./capability.js";
 export { APP_MANIFEST_TYP, appDigest, appManifestIssues, signAppManifest, readAppManifest } from "./manifest.js";
 export type { ViaApp, AppImplements, AppRules, AppManifestContext } from "./manifest.js";
-export { buildAppEvent, VETTED } from "./events.js";
+export { APP_CREDENTIAL_MODES, APP_DESCRIPTION_MAX, APP_ENVIRONMENTS, APP_REQUIREMENTS, appAllowsCredentials, appOfferIssues, capabilityFamily, featuresNotOffered, isFamilyName, notOffered } from "./offers.js";
+export type { AppCredentialMode, AppEnvironment, AppRequirement, AppOffer, AppCustomerStep, AppListing, OfferedCall, NotOffered } from "./offers.js";
+export { buildAppEvent, isInstallationUrn, VETTED } from "./events.js";
 export type { BuildAppEventInput, MemberConfirmation } from "./events.js";
