@@ -173,7 +173,7 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
   const hash = nameOnly ? nameOnlyHash(call.tool)! : call.capability ? capabilityDigest(call.capability.approved) : toolDefinitionHash(call.definition!);
   if (call.unproven) {
     // §15.7.2 — nothing names the definition: a tool that asks for proof is refused until Humanos makes the call.
-    if (entry.proof === "required") return deny("tool_proof_required", "policy", { tool: call.tool });
+    if (entry.proofRequired === true) return deny("tool_proof_required", "policy", { tool: call.tool });
   } else {
     if (typeof call.madeFrom !== "string" || !call.madeFrom) return deny("tool_changed", "policy", { detail: "the call names no definition of the tool" });
     const known = !nameOnly && call.capability ? call.capability.published.includes(call.madeFrom) : call.madeFrom === hash;
@@ -197,7 +197,7 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
 
   // 5. A person's mandate. Under a v0.4 policy only one of §15.2's shape that lists the tool counts (§15.7).
   const grantors = leavesToAPerson(entry) ? entry.grantors : undefined;
-  const asks = entry.reviewer === "required" ? ({ reviewerRequired: true } as const) : {};
+  const asks = entry.reviewerRequired === true ? ({ reviewerRequired: true } as const) : {};
   const named = { tool: call.tool, ...(grantors !== undefined ? { grantors } : {}) };
   if (!mandate) return deny("mandate_required", "policy", named);
   if (!mandateTool) return deny("tool_not_covered", "mandate");

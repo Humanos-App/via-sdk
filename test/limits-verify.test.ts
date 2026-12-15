@@ -274,9 +274,9 @@ describe("the reviewer over a call (§15.2)", () => {
     }
   });
 
-  // @invariant §15.2: a tool the policy marks `reviewer: "required"` passes only with the reviewer's agreement.
+  // @invariant §15.2: a tool the policy marks `reviewerRequired: true` passes only with the reviewer's agreement.
   it("holds a tool marked `reviewer: required` to the reviewer's agreement", async () => {
-    const required = { policy: versionOf(policyOf({ reviewer: "required" })) };
+    const required = { policy: versionOf(policyOf({ reviewerRequired: true })) };
     expect(await underMandate({ amount: 100 }, { ...required, review: reviewer("entailed") })).toMatchObject({ decision: "allow", reviewed: "agreed" });
     expect(await underMandate({ amount: 100 }, required)).toMatchObject({ decision: "deny", reason: "reviewer_unavailable", reviewed: "unavailable" });
     expect(await underMandate({ amount: 100 }, { ...required, review: reviewer("unavailable") })).toMatchObject({ decision: "deny", reason: "reviewer_unavailable" });
@@ -411,7 +411,7 @@ describe("the reviewer before a mandate is issued (§15.2)", () => {
 
   // @invariant §15.2: no mandate is issued for a tool marked `reviewer: required` unless the reviewer agreed.
   it("issues no mandate for a tool marked `reviewer: required` without the reviewer's agreement", async () => {
-    const required = policyOf({ reviewer: "required" });
+    const required = policyOf({ reviewerRequired: true });
     expect(await reviewMandateRequest(required, limits())).toEqual({ ok: false, reason: "reviewer_unavailable", reviewed: "unavailable" });
     expect(await reviewMandateRequest(required, limits(), { reviewLimits: reviewLimits("not_entailed"), reviewEnforces: false })).toMatchObject({ ok: false, reason: "semantic_denied" });
     expect(await reviewMandateRequest(required, limits(), { reviewLimits: reviewLimits("entailed") })).toMatchObject({ ok: true, reviewed: "agreed" });

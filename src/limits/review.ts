@@ -50,9 +50,9 @@ export function settleReview(answer: ReviewAnswer | undefined, mode: { enforces:
   return { ok: true, reviewed, ...named };
 }
 
-/** §15.2 — does the policy mark any tool this mandate would cover `reviewer: "required"`? */
+/** §15.2 — does the policy mark any tool this mandate would cover `reviewerRequired: true`? */
 export function reviewerRequiredFor(policy: Pick<LimitsPolicy, "tools">, limits: Pick<MandateLimits, "tools">): boolean {
-  return Object.keys(limits.tools ?? {}).some((tool) => policyToolFor(policy, tool)?.entry.reviewer === "required");
+  return Object.keys(limits.tools ?? {}).some((tool) => policyToolFor(policy, tool)?.entry.reviewerRequired === true);
 }
 
 export interface IssueReviewDeps {
@@ -66,7 +66,7 @@ export interface IssueReviewDeps {
  * §15.2 — the reviewer before a mandate is issued: it compares the rules the requester wrote with the words the
  * person will read, and a mismatch refuses the request before the person sees it ("pay my phone bill" over "any
  * payment up to 5,000"). What it answers `reviewed` is what the mandate is then signed with
- * (`buildLimitsMandate`). A tool the policy marks `reviewer: "required"` gets no mandate without its agreement.
+ * (`buildLimitsMandate`). A tool the policy marks `reviewerRequired: true` gets no mandate without its agreement.
  */
 export async function reviewMandateRequest(policy: Pick<LimitsPolicy, "tools">, limits: MandateLimits, deps: IssueReviewDeps = {}): Promise<ReviewOutcome> {
   const answer = deps.reviewLimits

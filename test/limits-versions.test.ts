@@ -200,7 +200,7 @@ describe("an agent that proves no definition (§15.7.2)", () => {
 
   // @refusal
   it("refuses a tool that requires proof, until Humanos makes the call itself", async () => {
-    const policy = versionOf(policyOf({ proof: "required" }));
+    const policy = versionOf(policyOf({ proofRequired: true }));
     expect(await callUnproven(unproven({ policy }))).toMatchObject({ decision: "deny", reason: "tool_proof_required", tool: TOOL, toolProven: false });
     // An agent that names its definition is allowed the same tool.
     expect(await call(NOW, deps({ policy }))).toMatchObject({ decision: "allow" });
@@ -232,10 +232,21 @@ describe("an agent that proves no definition (§15.7.2)", () => {
   });
 
   // @refusal
-  it("refuses to publish `proof` that is not `required`, or on a tool known by name only", () => {
+  it("refuses to publish `proofRequired` that is not true, the earlier spelling `proof`, or on a tool known by name only", () => {
     const ctx = { definition: () => SEARCH, isMember: () => true };
-    expect(limitsPolicyPublishIssues(policyOf({ proof: "optional" as never }), ctx).join()).toMatch(/`proof` is `required`, or absent/);
-    expect(limitsPolicyPublishIssues(policyOf({ proof: "required" }), ctx)).toEqual([]);
+    expect(limitsPolicyPublishIssues(policyOf({ proofRequired: false as never }), ctx).join()).toMatch(/`proofRequired` is true, or absent/);
+    expect(limitsPolicyPublishIssues(policyOf({ proofRequired: true }), ctx)).toEqual([]);
+    expect(limitsPolicyPublishIssues(policyOf({ proof: "required" } as never), ctx).join()).toMatch(/proof` is not a field of a v0.4 policy/);
+  });
+
+  // @refusal
+  it("refuses to publish a switch written `false`, or `reviewer` in its earlier spelling (§15.1)", () => {
+    const ctx = { definition: () => SEARCH, isMember: () => true };
+    const asked = { effect: "mandate" as const, grantors: "any" as const };
+    expect(limitsPolicyPublishIssues(policyOf({ ...asked, oneCall: false as never }), ctx).join()).toMatch(/`oneCall` is true, or absent/);
+    expect(limitsPolicyPublishIssues(policyOf({ ...asked, reviewerRequired: false as never }), ctx).join()).toMatch(/`reviewerRequired` is true, or absent/);
+    expect(limitsPolicyPublishIssues(policyOf({ ...asked, reviewer: "required" } as never), ctx).join()).toMatch(/reviewer` is not a field of a v0.4 policy/);
+    expect(limitsPolicyPublishIssues(policyOf({ ...asked, reviewerRequired: true, oneCall: true }), ctx)).toEqual([]);
   });
 });
 
@@ -243,6 +254,9 @@ describe("a policy carrying a field its verifier does not know (§15.7.3)", () =
   const strange: [string, LimitsPolicy, string][] = [
     ["at the root", policyOf({}, { ceiling: 5 }), "ceiling"],
     ["on a tool", policyOf({ quota: 3 } as never), `tools.${TOOL}.quota`],
+    // §15.1 — a version stored with a switch's earlier spelling decides no call: it is never read as the switch being off.
+    ["in `reviewer`, the earlier spelling of `reviewerRequired`", policyOf({ reviewer: "required" } as never), `tools.${TOOL}.reviewer`],
+    ["in `proof`, the earlier spelling of `proofRequired`", policyOf({ proof: "required" } as never), `tools.${TOOL}.proof`],
     ["on a tool's rule", policyOf({ rules: [{ ...onQ, unless: "x" } as never] }), `tools.${TOOL}.rules[0].unless`],
     ["on a condition", policyOf({ rules: [{ ...onQ, conditions: [{ ...onQ.conditions[0]!, negate: true } as never] }] }), `tools.${TOOL}.rules[0].conditions[0].negate`],
     ["on a root rule", policyOf({}, { rules: [{ conditions: [], expression: "true", scope: "x" }] }), "rules[0].scope"],
@@ -254,7 +268,7 @@ describe("a policy carrying a field its verifier does not know (§15.7.3)", () =
 
   it("knows every field the specification gives a policy, and what an organization names itself", () => {
     const whole = policyOf(
-      { rules: [onQ], earlier: { hash: BEFORE, version: 1 }, proof: "required", fill: { anything_the_tool_declares: "person.email" } },
+      { rules: [onQ], earlier: { hash: BEFORE, version: 1 }, proofRequired: true, fill: { anything_the_tool_declares: "person.email" } },
       { rules: [], apps: [{ app: "urn:via:app:1", publisher: ORG, version: 1, digestSRI: "sha256-a" }], context: { tokens: [], hints: { "person.name": ["first"] }, kinds: { "org.x": { pattern: "x" } }, remove: [], unscanned: "refuse", retention: "P1D", modules: { anything: "on" } } },
     );
     expect(limitsPolicyUnknownFields(whole)).toEqual([]);

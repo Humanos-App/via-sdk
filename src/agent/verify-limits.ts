@@ -68,7 +68,7 @@ export interface LimitsCallDeps extends Pick<AgentDirectDeps, "resolvePublicKey"
   loadMandate?: (mandateId: string) => HeldMandate | null | Promise<HeldMandate | null>;
   /**
    * §15.2 — does the reviewer enforce? `false` is v0.3 §20.6's shadow phase: its answer is recorded and refuses
-   * nothing, except on a tool the policy marks `reviewer: "required"`. Default `true`.
+   * nothing, except on a tool the policy marks `reviewerRequired: true`. Default `true`.
    */
   reviewEnforces?: boolean;
   /** §14.8 — the call's context, as Humanos established it: never what the agent reports of itself. Absent, none. */
@@ -137,7 +137,7 @@ export interface LimitsCallResult {
  *
  * The reviewer (§15.2) reads a call that passed under a mandate. Its finding refuses where it enforces. With no
  * reviewer, or one out of service or not enforcing, the call is decided without it and the result says so — unless
- * the policy marks the tool `reviewer: "required"`. A reviewer that cannot read this request refuses it: only an
+ * the policy marks the tool `reviewerRequired: true`. A reviewer that cannot read this request refuses it: only an
  * outage passes.
  */
 export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallDeps): Promise<LimitsCallResult> {

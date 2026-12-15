@@ -77,9 +77,9 @@ export interface PolicyTool {
   earlier?: { hash: string; version?: number };
   /**
    * §15.7.2 — the tool is refused for an agent that proves no definition (a host that only speaks MCP), until
-   * Humanos makes the call itself (§13.0). The name is *proposed*.
+   * Humanos makes the call itself (§13.0). `true` or absent (§15.1).
    */
-  proof?: "required";
+  proofRequired?: true;
   /** §13.1, §15.3 — a capability's entry: the version a member approved, whose digest is `hash`. */
   version?: number;
   /**
@@ -91,15 +91,15 @@ export interface PolicyTool {
   rules?: LimitRule[];
   /** §15.5 — who may grant a mandate for it: DIDs, or `"any"` written out. */
   grantors?: string[] | "any";
-  /** §15.6 — a mandate covers it only with `maxExecutions: 1`. */
-  oneCall?: boolean;
+  /** §15.6 — a mandate covers it only with `maxExecutions: 1`. `true` or absent (§15.1); in no release yet. */
+  oneCall?: true;
   /**
    * §13.0 — on a tool Humanos routes: the agent may ask first and call it itself. Absent, such a call is refused.
    * It loosens how an agent is held ("asked, not enforced"), so it changes only by a member's confirmed publish.
    */
   selfCall?: true;
-  /** §15.2 — no mandate and no call under one without the reviewer's agreement. The name is *proposed*. */
-  reviewer?: "required";
+  /** §15.2 — no mandate and no call under one without the reviewer's agreement. `true` or absent (§15.1). */
+  reviewerRequired?: true;
   /** §14.3 — per parameter, the kinds of personal data that may be filled into it. For every agent. */
   fill?: ToolFill;
 }

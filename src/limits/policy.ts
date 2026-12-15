@@ -119,8 +119,8 @@ export function limitsPolicyPublishIssues(policy: LimitsPolicy, ctx: LimitsPubli
     }
     const personNeeded = leavesToAPerson(entry);
     if (entry.effect === "deny") {
-      if (entry.rules?.length || entry.grantors !== undefined || entry.oneCall !== undefined || entry.reviewer !== undefined || entry.fill !== undefined || entry.earlier !== undefined || entry.proof !== undefined || entry.selfCall !== undefined) {
-        issues.push(`${at}: a denied tool carries no rules, grantors, \`oneCall\`, \`reviewer\`, \`fill\`, \`earlier\`, \`proof\` or \`selfCall\``);
+      if (entry.rules?.length || entry.grantors !== undefined || entry.oneCall !== undefined || entry.reviewerRequired !== undefined || entry.fill !== undefined || entry.earlier !== undefined || entry.proofRequired !== undefined || entry.selfCall !== undefined) {
+        issues.push(`${at}: a denied tool carries no rules, grantors, \`oneCall\`, \`reviewerRequired\`, \`fill\`, \`earlier\`, \`proofRequired\` or \`selfCall\``);
       }
       continue;
     }
@@ -143,16 +143,16 @@ export function limitsPolicyPublishIssues(policy: LimitsPolicy, ctx: LimitsPubli
       if (g === undefined) issues.push(`${at}: it leaves calls to a person and names no \`grantors\`; \`"any"\` is written out, never assumed`);
       else if (g !== "any" && (!Array.isArray(g) || g.length === 0 || g.some((did) => typeof did !== "string"))) issues.push(`${at}: \`grantors\` is a list of DIDs or \`"any"\``);
       else if (g !== "any") for (const did of g) if (!ctx.isMember(did)) issues.push(`${at}: grantor ${did} is not a member of the organization`);
-    } else if (entry.grantors !== undefined || entry.oneCall !== undefined || entry.reviewer !== undefined) {
-      issues.push(`${at}: \`grantors\`, \`oneCall\` and \`reviewer\` are for a tool that leaves calls to a person`);
+    } else if (entry.grantors !== undefined || entry.oneCall !== undefined || entry.reviewerRequired !== undefined) {
+      issues.push(`${at}: \`grantors\`, \`oneCall\` and \`reviewerRequired\` are for a tool that leaves calls to a person`);
     }
     if (entry.fill !== undefined) for (const issue of toolFillIssues(entry.fill, definition?.inputSchema, policy.context)) issues.push(`${at}: ${issue}`);
-    if (entry.proof !== undefined && entry.proof !== "required") issues.push(`${at}: \`proof\` is \`required\`, or absent`);
-    if (entry.nameOnly && (entry.earlier !== undefined || entry.proof !== undefined)) issues.push(`${at}: a tool known by name only has no definition: it takes no \`earlier\` and no \`proof\``);
+    if (entry.proofRequired !== undefined && entry.proofRequired !== true) issues.push(`${at}: \`proofRequired\` is true, or absent`);
+    if (entry.nameOnly && (entry.earlier !== undefined || entry.proofRequired !== undefined)) issues.push(`${at}: a tool known by name only has no definition: it takes no \`earlier\` and no \`proofRequired\``);
     else if (entry.earlier !== undefined) issues.push(...earlierIssues(key, entry, policy, ctx).map((issue) => `${at}: ${issue}`));
-    if (entry.oneCall !== undefined && typeof entry.oneCall !== "boolean") issues.push(`${at}: \`oneCall\` is true or false`);
+    if (entry.oneCall !== undefined && entry.oneCall !== true) issues.push(`${at}: \`oneCall\` is true, or absent`);
     if (entry.selfCall !== undefined && entry.selfCall !== true) issues.push(`${at}: \`selfCall\` is true, or absent`);
-    if (entry.reviewer !== undefined && entry.reviewer !== "required") issues.push(`${at}: \`reviewer\` is \`required\`, or absent`);
+    if (entry.reviewerRequired !== undefined && entry.reviewerRequired !== true) issues.push(`${at}: \`reviewerRequired\` is true, or absent`);
   }
   return issues;
 }
@@ -187,7 +187,7 @@ const POLICY_FIELDS = ["$id", "type", "version", "default", "rules", "tools", "a
 /** §15.7.3 — the fields of a rule this verifier knows. `onlyFor` since 2026-11-20: a verifier before it refuses a version that carries one. */
 export const LIMITS_RULE_FIELDS: readonly string[] = ["conditions", "expression", "otherwise", "onlyFor"];
 const CONDITION_FIELDS = ["left", "operator", "value", "right", "measure"];
-const TOOL_FIELDS = ["effect", "hash", "version", "nameOnly", "rules", "grantors", "oneCall", "reviewer", "fill", "earlier", "proof", "selfCall"];
+const TOOL_FIELDS = ["effect", "hash", "version", "nameOnly", "rules", "grantors", "oneCall", "reviewerRequired", "fill", "earlier", "proofRequired", "selfCall"];
 const EARLIER_FIELDS = ["hash", "version"];
 const APP_FIELDS = ["app", "publisher", "version", "digestSRI", "autoUpdate"];
 const CONTEXT_FIELDS = ["tokens", "hints", "kinds", "remove", "unscanned", "retention", "modules"];

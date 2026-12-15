@@ -325,7 +325,7 @@ describe("a call decided (§15.4–§15.8)", () => {
 
   it("says when the policy asks for the reviewer on the tool", async () => {
     const p = policy();
-    p.tools["stripe/create_refund"]!.reviewer = "required";
+    p.tools["stripe/create_refund"]!.reviewerRequired = true;
     expect(await refund({ amount: 100, order: "1182" }, presented(), p)).toMatchObject({ outcome: "allow", reviewerRequired: true });
     expect(await refund({ amount: 100, order: "1182" }, presented())).not.toHaveProperty("reviewerRequired");
   });
@@ -371,7 +371,7 @@ describe("a tool known by name only (§13.0, §15.3)", () => {
   it("is decided on its effect and a mandate, whatever its inputs", async () => {
     expect(await bash({ command: "rm -rf /tmp/x" })).toMatchObject({ outcome: "deny", reason: "mandate_required", tool: BASH, grantors: [ANA] });
     expect(await bash({ command: "rm -rf /tmp/x", anything: 1 }, grant)).toMatchObject({ outcome: "allow", on: "mandate" });
-    expect(await bash({ command: "ls" }, grant, named({ reviewer: "required" }))).toMatchObject({ outcome: "allow", reviewerRequired: true });
+    expect(await bash({ command: "ls" }, grant, named({ reviewerRequired: true }))).toMatchObject({ outcome: "allow", reviewerRequired: true });
     expect(await bash({ command: "ls" }, undefined, named({ effect: "allow", grantors: undefined }))).toMatchObject({ outcome: "allow", on: "policy" });
   });
 
