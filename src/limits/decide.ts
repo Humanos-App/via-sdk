@@ -208,6 +208,8 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
   const named = { tool: call.tool, ...(grantors !== undefined ? { grantors } : {}) };
   // §15.5.1 — a tool only the session's person may grant is not reached outside a session.
   if (grantors === "session" && !deps.madeFor?.session) return deny("session_required", "policy", { tool: call.tool });
+  // §15.5.1 — a tool the person served may grant is not reached by an agent working for nobody: it would choose who is asked.
+  if (grantors === "any" && !deps.madeFor) return deny("person_required", "policy", { tool: call.tool });
   if (!mandate) return deny("mandate_required", "policy", named);
   if (!mandateTool) return deny("tool_not_covered", "mandate");
   if (mandateTool.hash !== hash) return deny("tool_changed", "mandate");

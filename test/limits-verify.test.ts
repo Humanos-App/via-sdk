@@ -481,9 +481,9 @@ describe("a grantor who left the organization (§15.5)", () => {
     expect(refused.detail).toMatch(/no longer a member/);
   });
 
-  it("asks nothing under `any`: there the organization said anyone may grant", async () => {
+  it("asks nothing under `any`: there the person the call is made for grants, member or not", async () => {
     let asked = 0;
-    const result = await underMandate(within, { policy: versionOf(policyOf({ grantors: "any" })), isMember: () => (asked++, false) });
+    const result = await underMandate(within, { policy: versionOf(policyOf({ grantors: "any" })), isMember: () => (asked++, false), madeFor: { person: ANA } });
     expect(result).toMatchObject({ decision: "allow" });
     expect(asked).toBe(0);
   });

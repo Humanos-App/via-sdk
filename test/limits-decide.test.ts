@@ -290,11 +290,23 @@ describe("a call decided (§15.4–§15.8)", () => {
   });
 
   // @invariant §15.5: the grantor is compared with the policy as it stands at the call.
-  it("refuses a mandate from a person the policy does not let grant it, and takes anyone under `any`", async () => {
+  it("refuses a mandate from a person the policy does not let grant it, and under `any` takes the person the call is made for", async () => {
     expect(await refund({ amount: 100, order: "1182" }, presented({ grantor: RUI }))).toMatchObject({ outcome: "deny", reason: "grantor_not_allowed", grantors: [ANA] });
     const anyone = policy();
     anyone.tools["stripe/create_refund"]!.grantors = "any";
-    expect(await refund({ amount: 100, order: "1182" }, presented({ grantor: RUI }), anyone)).toMatchObject({ outcome: "allow" });
+    const call = { tool: "stripe/create_refund", params: { amount: 100, order: "1182" }, definition: REFUND, agent, madeFrom: toolDefinitionHash(REFUND) };
+    expect(await decideLimits(anyone, call, presented({ grantor: RUI }), { madeFor: { person: RUI } })).toMatchObject({ outcome: "allow" });
+  });
+
+  // @refusal §15.5.1 (2026-12-15): under `any` the person served grants. An agent working for nobody would choose who is asked.
+  it("refuses `person_required` under `any` a call and a request made for nobody", async () => {
+    const anyone = policy();
+    anyone.tools["stripe/create_refund"]!.grantors = "any";
+    expect(await refund({ amount: 100, order: "1182" }, presented({ grantor: RUI }), anyone)).toMatchObject({ outcome: "deny", reason: "person_required", tool: "stripe/create_refund" });
+    expect(await refund({ amount: 100, order: "1182" }, undefined, anyone)).toMatchObject({ outcome: "deny", reason: "person_required" });
+    expect(mandateRequestRefusals(anyone, { grantor: RUI, limits: limits() })).toMatchObject([{ reason: "person_required" }]);
+    expect(mandateRequestRefusals(anyone, { grantor: RUI, limits: limits(), person: true })).toEqual([]);
+    expect(mandateRequestRefusals(anyone, { grantor: RUI, limits: limits(), session: true })).toEqual([]);
   });
 
   // @invariant §15.6: a tool marked one call per approval takes only a mandate good for one.

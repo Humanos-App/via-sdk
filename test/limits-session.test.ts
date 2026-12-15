@@ -110,8 +110,10 @@ describe("whose approval counts, by what the policy says of the tool (§15.5, §
     expect(await send(BIG, pinning(BIG), { madeFor: { person: PEDRO } }, any)).toMatchObject({ outcome: "deny", reason: "grantor_not_allowed" });
   });
 
-  it("counts under `any` an approval for an agent that works for nobody, as before", async () => {
-    expect(await send(BIG, pinning(BIG), {}, policy({ grantors: "any" }))).toMatchObject({ outcome: "allow", on: "mandate" });
+  // @refusal an agent working for nobody would choose who is asked: under `any` it is not asked for.
+  it("refuses `person_required` under `any` a call made for nobody", async () => {
+    expect(await send(BIG, pinning(BIG), {}, policy({ grantors: "any" }))).toMatchObject({ outcome: "deny", reason: "person_required" });
+    expect(await send({ amount: 80, to: "João" }, undefined, {}, policy({ grantors: "any" }))).toMatchObject({ outcome: "allow", on: "policy" });
   });
 
   it("counts a named approver's approval for a call made for someone else: it rests on their role", async () => {

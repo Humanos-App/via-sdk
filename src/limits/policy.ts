@@ -359,7 +359,7 @@ export function limitsFromRequest(request: MandateLimitsRequest, ctx: Pick<Manda
 /** One reason a request is refused under the policy, with §15.8's code. */
 export interface RequestRefusal {
   tool: string;
-  reason: "tool_not_covered" | "tool_changed" | "grantor_not_allowed" | "session_required" | "one_call_required" | "policy_denied";
+  reason: "tool_not_covered" | "tool_changed" | "grantor_not_allowed" | "session_required" | "person_required" | "one_call_required" | "policy_denied";
   detail: string;
 }
 
@@ -399,7 +399,7 @@ function looserThan(asked: { operator: string; value?: unknown }, bound: { opera
  * differently, a grantor the policy does not allow, more than one call where one is required, and a limit looser
  * than the policy's where the two compare. The rest is left to verify, where the policy is read live.
  */
-export function mandateRequestRefusals(policy: LimitsPolicy, request: { grantor: string; limits: MandateLimits; agents?: string[]; session?: boolean }): RequestRefusal[] {
+export function mandateRequestRefusals(policy: LimitsPolicy, request: { grantor: string; limits: MandateLimits; agents?: string[]; session?: boolean; person?: boolean }): RequestRefusal[] {
   const refusals: RequestRefusal[] = [];
   // §15.4 — a rule that names its agents (`onlyFor`) binds a request only for an agent it names: `agents` are the
   // ones the mandate would bind. A request that names none is bound by no such rule here; verify reads it live.
@@ -420,7 +420,10 @@ export function mandateRequestRefusals(policy: LimitsPolicy, request: { grantor:
     // §15.5.1 — a tool only the session's person may grant: the request is made in a session, and goes to its person.
     if (grantors === "session") {
       if (!request.session) refusals.push({ tool, reason: "session_required", detail: "only the person the agent is working for may grant it: the request is made in a session" });
-    } else if (grantors !== "any" && !grantors?.includes(request.grantor)) {
+    } else if (grantors === "any") {
+      // §15.5.1 — the person the agent works for grants it: a member signed in, or a session's person. For nobody, the agent would choose.
+      if (!request.person && !request.session) refusals.push({ tool, reason: "person_required", detail: "the person the agent is working for grants it, and this request is made for nobody: name the members who may approve in the policy" });
+    } else if (!grantors?.includes(request.grantor)) {
       refusals.push({ tool, reason: "grantor_not_allowed", detail: "the policy does not let this person grant it" });
     }
     const oneCall = entry?.oneCall === true || (entry?.effect !== "mandate" && !!entry?.rules?.some((r) => r.otherwise === "mandate" && binds(r)));
