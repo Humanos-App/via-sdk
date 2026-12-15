@@ -89,8 +89,8 @@ export interface PolicyTool {
    */
   nameOnly?: true;
   rules?: LimitRule[];
-  /** §15.5 — who may grant a mandate for it: DIDs, or `"any"` written out. */
-  grantors?: string[] | "any";
+  /** §15.5 — who may grant a mandate for it: DIDs, `"any"` written out, or `"session"`: the person the call is made for (§15.5.1). */
+  grantors?: string[] | "any" | "session";
   /** §15.6 — a mandate covers it only with `maxExecutions: 1`. `true` or absent (§15.1); in no release yet. */
   oneCall?: true;
   /**

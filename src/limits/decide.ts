@@ -6,6 +6,7 @@
 import { NO_LAYER_CONTEXT, unfilledTokens, type CallLayerContext } from "../datalayer/policy.js";
 import { capabilityDigest, capabilityInputSchema, type ViaCapability } from "../apps/capability.js";
 import { leavesToAPerson, policyToolFor } from "./policy.js";
+import { unpinnedInput } from "./exact.js";
 import { ONLY_FOR_SKIPPED, evaluateLimitRule, ruleAppliesTo, type RuleEnv } from "./rule.js";
 import { inputsWithDefaults, nameOnlyHash, toolDefinitionHash, undeclaredInput } from "./tool.js";
 import type { LimitEvaluation, LimitRule, LimitsPolicy, MandateLimits, ToolDefinition } from "./types.js";
@@ -73,6 +74,12 @@ export interface LimitsDeps {
    * `"any"`. Absent, nobody is asked: the caller that reads mandates wires it (`verifyLimitsCall` requires it).
    */
   isMember?: (did: string) => boolean | Promise<boolean>;
+  /**
+   * §15.5.1 — the person the call is made for, as the verifier established it and never as the call says: a
+   * session's person (`session` is its id), or the member signed in with the host. `person` is their DID, absent
+   * while Humanos knows none for their address. Absent altogether: the agent works for nobody.
+   */
+  madeFor?: { session?: string; person?: string };
 }
 
 export interface LimitsDecision {
@@ -86,7 +93,7 @@ export interface LimitsDecision {
   unset?: true;
   /** With `mandate_required`: the tool, and who may grant a mandate for it (§15.5, §15.8). The tool alone, with a `tool_not_covered` on the policy. */
   tool?: string;
-  grantors?: string[] | "any";
+  grantors?: string[] | "any" | "session";
   /** With `param_undeclared`: the input, as a path. */
   input?: string;
   /** In words, where the code alone would mislead: a `tool_changed` for a call that named no definition. */
@@ -199,15 +206,26 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
   const grantors = leavesToAPerson(entry) ? entry.grantors : undefined;
   const asks = entry.reviewerRequired === true ? ({ reviewerRequired: true } as const) : {};
   const named = { tool: call.tool, ...(grantors !== undefined ? { grantors } : {}) };
+  // §15.5.1 — a tool only the session's person may grant is not reached outside a session.
+  if (grantors === "session" && !deps.madeFor?.session) return deny("session_required", "policy", { tool: call.tool });
   if (!mandate) return deny("mandate_required", "policy", named);
   if (!mandateTool) return deny("tool_not_covered", "mandate");
   if (mandateTool.hash !== hash) return deny("tool_changed", "mandate");
-  if (grantors !== "any" && !grantors?.includes(mandate.grantor)) return deny("grantor_not_allowed", "mandate", named);
+  const byPerson = grantors === "any" || grantors === "session";
+  if (!byPerson && !grantors?.includes(mandate.grantor)) return deny("grantor_not_allowed", "mandate", named);
   // §15.5 — a named grantor's approval rests on their role: one who left the organization grants nothing.
-  if (grantors !== "any" && deps.isMember && !(await deps.isMember(mandate.grantor))) {
+  if (!byPerson && deps.isMember && !(await deps.isMember(mandate.grantor))) {
     return deny("grantor_not_allowed", "mandate", { ...named, detail: "the person who granted it is no longer a member of the organization" });
   }
+  // §15.5.1 — where the approval rests on who the person is, and not on a role the organization named, it opens a
+  // call only when made for that person. A person Humanos knows no DID for has granted nothing.
+  if (byPerson && deps.madeFor && deps.madeFor.person !== mandate.grantor) {
+    return deny("grantor_not_allowed", "mandate", { ...named, detail: "the mandate was granted by another person than the one this call is made for" });
+  }
   if ((entry.oneCall === true || settledByAPerson) && mandate.limits.maxExecutions !== 1) return deny("one_call_required", "mandate", named);
+  // §15.6 — an approval asked because a rule failed is for that call: the mandate pins each input it carries.
+  const unpinned = settledByAPerson ? unpinnedInput(mandateTool.rules, call.params) : null;
+  if (unpinned) return deny("exact_call_required", "mandate", { ...named, input: unpinned });
 
   // 6. The mandate's rules, frozen when it was signed.
   const own = [...run(mandate.limits.rules, { in: mandate.id }, "mandate"), ...run(mandateTool.rules, { in: mandate.id, tool: call.tool }, "mandate")];

@@ -145,6 +145,7 @@ export function buildLimitsVerificationEvent(
     ...(result.input ? { input: result.input } : {}),
     ...(result.detail ? { detail: result.detail } : {}),
     ...(result.context ? { context: { ...result.context } } : {}),
+    ...(result.madeFor ? { madeFor: { ...result.madeFor } } : {}),
     ...(result.revocationReason ? { revocationReason: result.revocationReason } : {}),
     ...(result.toolProven === false ? { toolProven: false as const } : {}),
     ...proven,

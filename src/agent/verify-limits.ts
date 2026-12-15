@@ -83,6 +83,11 @@ export interface LimitsCallDeps extends Pick<AgentDirectDeps, "resolvePublicKey"
    */
   isMember?: (did: string) => boolean | Promise<boolean>;
   /**
+   * §15.5.1 — the person the call is made for, as the verifier established it ({@link LimitsDeps.madeFor}).
+   * `digest` is the keyed digest of their address, which the record names while Humanos knows no DID for it.
+   */
+  madeFor?: { session?: string; person?: string; digest?: string };
+  /**
    * §15.7.2 — the agent is one that proves no definition: a host that only speaks MCP, its key Humanos's to hold. Set
    * by the verifier from how the agent was registered, never from the call. Its call needs no `toolHash`, its proof
    * is over {@link limitsUnprovenActionHash}, it is decided against the definition on record, and the result says
@@ -111,13 +116,15 @@ export interface LimitsCallResult {
   unset?: true;
   /** With `mandate_required`, `grantor_not_allowed`, `one_call_required`: the tool and who may grant it (§15.8). */
   tool?: string;
-  grantors?: string[] | "any";
+  grantors?: string[] | "any" | "session";
   /** With `param_undeclared`: the input, as a path. */
   input?: string;
   /** In words, where the code alone would mislead; with `token_unfilled`, the reason the model reads (§14.5). */
   detail?: string;
   /** §14.8 — the call's context its rules read, as Humanos established it. On every result that reached the policy. */
   context?: CallLayerContext;
+  /** §15.5.1 — whom the call was made for: the session, and the person by their DID or their address's digest. */
+  madeFor?: { session?: string; person?: string };
   /** §15.8 — on a decision under a mandate: what the reviewer did. */
   reviewed?: ReviewerPart;
   /** v0.3 §20.6 — the reviewer that took part, for the audit record. */
@@ -206,8 +213,11 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
       policy,
       { tool: req.tool, params: req.params, ...subject, agent: { ..._celAgent(deps.agentEnvExtras, agent), did: req.agentDid }, madeFrom: req.toolHash, ...(unproven ? { unproven: true as const } : {}) },
       mandate,
-      { ...(loadAccreditation ? { loadAccreditation } : {}), ...(deps.context ? { context: deps.context } : {}), ...(deps.checks ? { checks: deps.checks } : {}), ...(deps.routed ? { routed: true } : {}), ...(deps.isMember ? { isMember: deps.isMember } : {}) },
+      { ...(loadAccreditation ? { loadAccreditation } : {}), ...(deps.context ? { context: deps.context } : {}), ...(deps.checks ? { checks: deps.checks } : {}), ...(deps.routed ? { routed: true } : {}), ...(deps.isMember ? { isMember: deps.isMember } : {}), ...(deps.madeFor ? { madeFor: { ...(deps.madeFor.session ? { session: deps.madeFor.session } : {}), ...(deps.madeFor.person ? { person: deps.madeFor.person } : {}) } } : {}) },
     );
+  // §15.5.1 — what the record names: the session, and the person by their DID or, until one exists, their address's digest.
+  const named = deps.madeFor?.person ?? deps.madeFor?.digest;
+  const madeFor = deps.madeFor ? { ...(deps.madeFor.session ? { session: deps.madeFor.session } : {}), ...(named ? { person: named } : {}) } : undefined;
   const told = (d: LimitsDecision): Partial<LimitsCallResult> => ({
     ...(d.reason ? { reason: d.reason } : {}),
     evaluations: d.evaluations,
@@ -217,6 +227,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
     ...(d.input ? { input: d.input } : {}),
     ...(d.detail ? { detail: d.detail } : {}),
     context: deps.context ?? NO_LAYER_CONTEXT,
+    ...(madeFor ? { madeFor } : {}),
     ...(revocationReason ? { revocationReason } : {}),
     ...notProven,
   });

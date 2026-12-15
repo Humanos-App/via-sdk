@@ -74,7 +74,7 @@ export interface EventFields {
    */
   proofHeld?: false;
   /** §15.8 — with `mandate_required`, `grantor_not_allowed`, `one_call_required`: who may grant a mandate for the tool. */
-  grantors?: string[] | "any";
+  grantors?: string[] | "any" | "session";
   /** §15.8 — with `param_undeclared`: the input the tool does not declare, as a path. */
   input?: string;
   /** In words, where a code alone would mislead: a `tool_changed` for a call that named no definition. */
@@ -84,6 +84,8 @@ export interface EventFields {
    * the call by parameter, never the values.
    */
   context?: Record<string, unknown>;
+  /** v0.4 §15.5.1 — whom the call was made for: the session's id, and the person by their DID or their address's digest. */
+  madeFor?: { session?: string; person?: string };
   /** v0.4 §14.8 — the entry of the model call that proposed this one: its conversation and its `seq`. */
   contextEntry?: { conversation: string; seq: number };
   // ── about an organization's policy (`POLICY_PUBLISHED`, §21.2) ──

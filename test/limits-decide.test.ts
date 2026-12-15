@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildRule,
   decideLimits,
+  exactCallConditions,
   isLimitsPolicy,
   limitsPolicyPublishIssues,
   mandateLimitsIssues,
@@ -304,7 +305,7 @@ describe("a call decided (§15.4–§15.8)", () => {
     expect(await refund({ amount: 100, order: "1182" }, presented(), p)).toMatchObject({ outcome: "allow" });
   });
 
-  // @invariant §15.6: a rule may leave its failure to a person — a one-call mandate from a grantor passes it.
+  // @invariant §15.6: a rule may leave its failure to a person — and the approval is for that exact call.
   it("sends a call to a person when a rule that says so fails, on an allowed tool", async () => {
     const p = policy();
     p.tools["stripe/create_refund"] = {
@@ -316,11 +317,40 @@ describe("a call decided (§15.4–§15.8)", () => {
     expect(limitsPolicyPublishIssues(p, ctx)).toEqual([]);
     expect(await refund({ amount: 100 }, undefined, p)).toMatchObject({ outcome: "allow", on: "policy" });
     expect(await refund({ amount: 900 }, undefined, p)).toMatchObject({ outcome: "deny", reason: "mandate_required", tool: "stripe/create_refund", grantors: [ANA] });
-    const wide = (maxExecutions: number) => presented({ limits: limits({ maxExecutions, tools: { "stripe/create_refund": { hash: toolDefinitionHash(REFUND), rules: [] } } }) });
-    expect(await refund({ amount: 900 }, wide(1), p)).toMatchObject({ outcome: "allow", on: "mandate" });
-    expect(await refund({ amount: 900 }, wide(3), p)).toMatchObject({ outcome: "deny", reason: "one_call_required" });
+    const pinning = (params: Record<string, unknown>, maxExecutions = 1) => {
+      const pinned = exactCallConditions(params);
+      if ("issue" in pinned) throw new Error(pinned.issue);
+      return presented({ limits: limits({ maxExecutions, tools: { "stripe/create_refund": { hash: toolDefinitionHash(REFUND), rules: pinned.rules.map((c) => rule(c)) } } }) });
+    };
+    const call = { amount: 900, order: "1182" };
+    expect(await refund(call, pinning(call), p)).toMatchObject({ outcome: "allow", on: "mandate" });
+    expect(await refund(call, pinning(call, 3), p)).toMatchObject({ outcome: "deny", reason: "one_call_required" });
     // Every other rule still runs: the mandate does not pass the rule a person does not settle.
-    expect(await refund({ amount: 9000 }, wide(1), p)).toMatchObject({ outcome: "deny", reason: "policy_denied" });
+    expect(await refund({ amount: 9000 }, pinning({ amount: 9000 }), p)).toMatchObject({ outcome: "deny", reason: "policy_denied" });
+  });
+
+  // @refusal §15.6 (2026-12-15): what the person approved was that call. A mandate that pins less lifts no rule.
+  it.each([
+    ["no input at all", {}, "amount"],
+    ["one input of two", { amount: 900 }, "order"],
+  ])("refuses `exact_call_required` an approval that pins %s of the call it would lift a rule for", async (_case, pinnedParams, input) => {
+    const p = policy();
+    p.tools["stripe/create_refund"] = { effect: "allow", hash: toolDefinitionHash(REFUND), rules: [rule([{ left: "amount", operator: "<=", value: 500 }], REFUND, "mandate")], grantors: [ANA] };
+    const pinned = exactCallConditions(pinnedParams) as { rules: LimitCondition[][] };
+    const mandate = presented({ limits: limits({ tools: { "stripe/create_refund": { hash: toolDefinitionHash(REFUND), rules: pinned.rules.map((c) => rule(c)) } } }) });
+    expect(await refund({ amount: 900, order: "1182" }, mandate, p)).toMatchObject({ outcome: "deny", reason: "exact_call_required", input });
+  });
+
+  // @refusal §15.6: the approval of one call opens no other, by a rule and not by anyone's reading of words.
+  it.each([
+    ["another amount", { amount: 950, order: "1182" }],
+    ["another order", { amount: 900, order: "2000" }],
+  ])("refuses `rule_failed` a call with %s than the one approved", async (_case, other) => {
+    const p = policy();
+    p.tools["stripe/create_refund"] = { effect: "allow", hash: toolDefinitionHash(REFUND), rules: [rule([{ left: "amount", operator: "<=", value: 500 }], REFUND, "mandate")], grantors: [ANA] };
+    const pinned = exactCallConditions({ amount: 900, order: "1182" }) as { rules: LimitCondition[][] };
+    const mandate = presented({ limits: limits({ tools: { "stripe/create_refund": { hash: toolDefinitionHash(REFUND), rules: pinned.rules.map((c) => rule(c)) } } }) });
+    expect(await refund(other, mandate, p)).toMatchObject({ outcome: "deny", reason: "rule_failed" });
   });
 
   it("says when the policy asks for the reviewer on the tool", async () => {

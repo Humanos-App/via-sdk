@@ -7,6 +7,7 @@ export type { RulePlace, RuleEnv, RuleScope, LeftOperand } from "./rule.js";
 export { isLimitsPolicy, limitsPolicyUnknownFields, LIMITS_RULE_FIELDS, limitsPolicyAgentRuleIssues, policyToolFor, leavesToAPerson, limitsPolicyPublishIssues, mandateLimitsIssues, mandateRequestRefusals, limitsFromRequest } from "./policy.js";
 export type { LimitsPublishContext, MandateLimitsContext, RequestRefusal, RequestedRule, MandateLimitsRequest } from "./policy.js";
 export { decideLimits } from "./decide.js";
+export { exactCallConditions, unpinnedInput } from "./exact.js";
 export type { LimitsCall, PresentedLimits, LimitsDeps, LimitsDecision } from "./decide.js";
 export { agentRefsOf, buildLimitsMandate, isLimitsMandate, limitsOf } from "./mandate.js";
 export type { BuildLimitsMandateInput } from "./mandate.js";

@@ -386,6 +386,8 @@ export {
   type AgentRecordClaims,
   type AgentRecordSummary,
 } from "./agent/call-proof.js";
+export { SESSION_TYP, SESSION_URN_PREFIX, SESSION_LIFETIME, SESSION_KEYED_LIFETIME, buildSession, looksLikeSession, verifySession } from "./agent/session.js";
+export type { SessionClaims, SessionReason } from "./agent/session.js";
 
 // Operator Verification (§18 proposal) — the identity axis
 export {
