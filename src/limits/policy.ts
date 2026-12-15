@@ -119,8 +119,8 @@ export function limitsPolicyPublishIssues(policy: LimitsPolicy, ctx: LimitsPubli
     }
     const personNeeded = leavesToAPerson(entry);
     if (entry.effect === "deny") {
-      if (entry.rules?.length || entry.grantors !== undefined || entry.oneCall !== undefined || entry.reviewerRequired !== undefined || entry.fill !== undefined || entry.earlier !== undefined || entry.proofRequired !== undefined || entry.selfCall !== undefined) {
-        issues.push(`${at}: a denied tool carries no rules, grantors, \`oneCall\`, \`reviewerRequired\`, \`fill\`, \`earlier\`, \`proofRequired\` or \`selfCall\``);
+      if (entry.rules?.length || entry.consent !== undefined || entry.approvers !== undefined || entry.oneCall !== undefined || entry.reviewerRequired !== undefined || entry.fill !== undefined || entry.earlier !== undefined || entry.proofRequired !== undefined || entry.selfCall !== undefined) {
+        issues.push(`${at}: a denied tool carries no rules, \`consent\`, \`approvers\`, \`oneCall\`, \`reviewerRequired\`, \`fill\`, \`earlier\`, \`proofRequired\` or \`selfCall\``);
       }
       continue;
     }
@@ -139,12 +139,15 @@ export function limitsPolicyPublishIssues(policy: LimitsPolicy, ctx: LimitsPubli
       for (const issue of ruleIssues(rule, { document: "policy", root: false, inputs: definition?.inputSchema })) issues.push(`${at}, rule ${i + 1}: ${issue}`);
     }
     if (personNeeded) {
-      const g = entry.grantors;
-      if (g === undefined) issues.push(`${at}: it leaves calls to a person and names no \`grantors\`; \`"any"\` is written out, never assumed`);
-      else if (g !== "any" && g !== "session" && (!Array.isArray(g) || g.length === 0 || g.some((did) => typeof did !== "string"))) issues.push(`${at}: \`grantors\` is a list of DIDs, \`"any"\` or \`"session"\``);
-      else if (g !== "any" && g !== "session") for (const did of g) if (!ctx.isMember(did)) issues.push(`${at}: grantor ${did} is not a member of the organization`);
-    } else if (entry.grantors !== undefined || entry.oneCall !== undefined || entry.reviewerRequired !== undefined) {
-      issues.push(`${at}: \`grantors\`, \`oneCall\` and \`reviewerRequired\` are for a tool that leaves calls to a person`);
+      // §15.5.3 — the end user's consent or the organization's permission: exactly one, written out.
+      const { consent, approvers } = entry;
+      if (consent === undefined && approvers === undefined) issues.push(`${at}: it leaves calls to a person and says neither \`consent\` nor \`approvers\``);
+      else if (consent !== undefined && approvers !== undefined) issues.push(`${at}: it carries \`consent\` and \`approvers\`; a tool carries one of them`);
+      else if (consent !== undefined && consent !== "session" && consent !== "person") issues.push(`${at}: \`consent\` is \`"session"\` or \`"person"\``);
+      else if (approvers !== undefined && (!Array.isArray(approvers) || approvers.length === 0 || approvers.some((did) => typeof did !== "string"))) issues.push(`${at}: \`approvers\` is a list of DIDs`);
+      else for (const did of approvers ?? []) if (!ctx.isMember(did)) issues.push(`${at}: approver ${did} is not a member of the organization`);
+    } else if (entry.consent !== undefined || entry.approvers !== undefined || entry.oneCall !== undefined || entry.reviewerRequired !== undefined) {
+      issues.push(`${at}: \`consent\`, \`approvers\`, \`oneCall\` and \`reviewerRequired\` are for a tool that leaves calls to a person`);
     }
     if (entry.fill !== undefined) for (const issue of toolFillIssues(entry.fill, definition?.inputSchema, policy.context)) issues.push(`${at}: ${issue}`);
     if (entry.proofRequired !== undefined && entry.proofRequired !== true) issues.push(`${at}: \`proofRequired\` is true, or absent`);
@@ -187,7 +190,7 @@ const POLICY_FIELDS = ["$id", "type", "version", "default", "rules", "tools", "a
 /** §15.7.3 — the fields of a rule this verifier knows. `onlyFor` since 2026-11-20: a verifier before it refuses a version that carries one. */
 export const LIMITS_RULE_FIELDS: readonly string[] = ["conditions", "expression", "otherwise", "onlyFor"];
 const CONDITION_FIELDS = ["left", "operator", "value", "right", "measure"];
-const TOOL_FIELDS = ["effect", "hash", "version", "nameOnly", "rules", "grantors", "oneCall", "reviewerRequired", "fill", "earlier", "proofRequired", "selfCall"];
+const TOOL_FIELDS = ["effect", "hash", "version", "nameOnly", "rules", "consent", "approvers", "oneCall", "reviewerRequired", "fill", "earlier", "proofRequired", "selfCall"];
 const EARLIER_FIELDS = ["hash", "version"];
 const APP_FIELDS = ["app", "publisher", "version", "digestSRI", "autoUpdate"];
 const CONTEXT_FIELDS = ["tokens", "hints", "kinds", "remove", "unscanned", "retention", "modules"];
@@ -416,14 +419,14 @@ export function mandateRequestRefusals(policy: LimitsPolicy, request: { grantor:
     if (entry?.hash !== undefined && entry.hash !== asked.hash && entry.earlier?.hash !== asked.hash) {
       refusals.push({ tool, reason: "tool_changed", detail: "the policy pins another definition of this tool" });
     }
-    const grantors = entry?.grantors;
+    const consent = entry?.consent;
     // §15.5.1 — a tool only the session's person may grant: the request is made in a session, and goes to its person.
-    if (grantors === "session") {
+    if (consent === "session") {
       if (!request.session) refusals.push({ tool, reason: "session_required", detail: "only the person the agent is working for may grant it: the request is made in a session" });
-    } else if (grantors === "any") {
+    } else if (consent === "person") {
       // §15.5.1 — the person the agent works for grants it: a member signed in, or a session's person. For nobody, the agent would choose.
       if (!request.person && !request.session) refusals.push({ tool, reason: "person_required", detail: "the person the agent is working for grants it, and this request is made for nobody: name the members who may approve in the policy" });
-    } else if (!grantors?.includes(request.grantor)) {
+    } else if (!entry?.approvers?.includes(request.grantor)) {
       refusals.push({ tool, reason: "grantor_not_allowed", detail: "the policy does not let this person grant it" });
     }
     const oneCall = entry?.oneCall === true || (entry?.effect !== "mandate" && !!entry?.rules?.some((r) => r.otherwise === "mandate" && binds(r)));

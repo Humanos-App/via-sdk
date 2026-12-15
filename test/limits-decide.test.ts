@@ -42,7 +42,7 @@ const policy = (over: Partial<LimitsPolicy> = {}): LimitsPolicy => ({
       effect: "mandate",
       hash: toolDefinitionHash(REFUND),
       rules: [rule([{ left: "amount", operator: "<=", value: 5000 }])],
-      grantors: [ANA],
+      approvers: [ANA],
     },
     "stripe/list_refunds": { effect: "allow", hash: toolDefinitionHash(LIST) },
     "slack/*": { effect: "deny" },
@@ -100,19 +100,24 @@ describe("publishing a v0.4 policy (§15.1, §15.5, §15.6)", () => {
     expect(mandateLimitsIssues(limits(), cut).join()).toMatch(/cannot be shown it whole/);
   });
 
-  // @invariant §15.5: a `mandate` tool names who may grant it, each a member; `"any"` is written out.
-  it("requires `grantors` where a call is left to a person", () => {
+  // @invariant §15.5.3: a tool that leaves calls to a person says whose approval it is, exactly one of the two.
+  it("requires `consent` or `approvers`, and not both, where a call is left to a person", () => {
     const p = policy();
-    delete p.tools["stripe/create_refund"]!.grantors;
-    expect(limitsPolicyPublishIssues(p, ctx).join()).toMatch(/names no `grantors`/);
-    p.tools["stripe/create_refund"]!.grantors = [RUI];
-    expect(limitsPolicyPublishIssues(p, ctx).join()).toMatch(/grantor did:web:humanos\.tech:user:rui is not a member/);
-    p.tools["stripe/create_refund"]!.grantors = "any";
+    delete p.tools["stripe/create_refund"]!.approvers;
+    expect(limitsPolicyPublishIssues(p, ctx).join()).toMatch(/says neither `consent` nor `approvers`/);
+    p.tools["stripe/create_refund"]!.approvers = [RUI];
+    expect(limitsPolicyPublishIssues(p, ctx).join()).toMatch(/approver did:web:humanos\.tech:user:rui is not a member/);
+    p.tools["stripe/create_refund"]!.consent = "person";
+    expect(limitsPolicyPublishIssues(p, ctx).join()).toMatch(/carries `consent` and `approvers`; a tool carries one of them/);
+    delete p.tools["stripe/create_refund"]!.approvers;
     expect(limitsPolicyPublishIssues(p, ctx)).toEqual([]);
-    // §15.6: an `allow` tool whose rule leaves its failure to a person names its grantors too.
+    p.tools["stripe/create_refund"]!.consent = "anyone" as never;
+    expect(limitsPolicyPublishIssues(p, ctx).join()).toMatch(/`consent` is `"session"` or `"person"`/);
+    p.tools["stripe/create_refund"]!.consent = "session";
+    // §15.6: an `allow` tool whose rule leaves its failure to a person says so too.
     p.tools["stripe/list_refunds"] = { effect: "allow", hash: toolDefinitionHash(LIST), rules: [rule([{ left: "limit", operator: "<=", value: 100 }], LIST, "mandate")] };
-    expect(limitsPolicyPublishIssues(p, ctx).join()).toMatch(/tool stripe\/list_refunds: it leaves calls to a person and names no `grantors`/);
-    p.tools["stripe/list_refunds"]!.grantors = [ANA];
+    expect(limitsPolicyPublishIssues(p, ctx).join()).toMatch(/tool stripe\/list_refunds: it leaves calls to a person and says neither/);
+    p.tools["stripe/list_refunds"]!.approvers = [ANA];
     expect(limitsPolicyPublishIssues(p, ctx)).toEqual([]);
   });
 
@@ -223,14 +228,15 @@ describe("a call decided (§15.4–§15.8)", () => {
       const decision = await decideLimits(p, call, mandate);
       expect(decision).toMatchObject({ outcome: "deny", reason: "tool_not_covered", on: "policy", unset: true, tool: "crm/update" });
       // Nobody to ask: the answer names no grantor, so an agent asks no person for it.
-      expect(decision.grantors).toBeUndefined();
+      expect(decision.approvers).toBeUndefined();
+      expect(decision.consent).toBeUndefined();
     }
     expect(mandateRequestRefusals(p, { grantor: ANA, limits: held.limits }).map((r) => r.reason)).toEqual(["tool_not_covered"]);
   });
 
   // @invariant §15.8: `mandate_required` names the tool and who may grant it.
-  it("asks for a mandate, naming the tool and its grantors", async () => {
-    expect(await refund({ amount: 100, order: "1182" })).toMatchObject({ outcome: "deny", reason: "mandate_required", on: "policy", tool: "stripe/create_refund", grantors: [ANA] });
+  it("asks for a mandate, naming the tool and who approves it", async () => {
+    expect(await refund({ amount: 100, order: "1182" })).toMatchObject({ outcome: "deny", reason: "mandate_required", on: "policy", tool: "stripe/create_refund", approvers: [ANA] });
   });
 
   it("allows a call within the policy's and the mandate's limits, on the mandate", async () => {
@@ -291,9 +297,10 @@ describe("a call decided (§15.4–§15.8)", () => {
 
   // @invariant §15.5: the grantor is compared with the policy as it stands at the call.
   it("refuses a mandate from a person the policy does not let grant it, and under `any` takes the person the call is made for", async () => {
-    expect(await refund({ amount: 100, order: "1182" }, presented({ grantor: RUI }))).toMatchObject({ outcome: "deny", reason: "grantor_not_allowed", grantors: [ANA] });
+    expect(await refund({ amount: 100, order: "1182" }, presented({ grantor: RUI }))).toMatchObject({ outcome: "deny", reason: "grantor_not_allowed", approvers: [ANA] });
     const anyone = policy();
-    anyone.tools["stripe/create_refund"]!.grantors = "any";
+    delete anyone.tools["stripe/create_refund"]!.approvers;
+    anyone.tools["stripe/create_refund"]!.consent = "person";
     const call = { tool: "stripe/create_refund", params: { amount: 100, order: "1182" }, definition: REFUND, agent, madeFrom: toolDefinitionHash(REFUND) };
     expect(await decideLimits(anyone, call, presented({ grantor: RUI }), { madeFor: { person: RUI } })).toMatchObject({ outcome: "allow" });
   });
@@ -301,7 +308,8 @@ describe("a call decided (§15.4–§15.8)", () => {
   // @refusal §15.5.1 (2026-12-15): under `any` the person served grants. An agent working for nobody would choose who is asked.
   it("refuses `person_required` under `any` a call and a request made for nobody", async () => {
     const anyone = policy();
-    anyone.tools["stripe/create_refund"]!.grantors = "any";
+    delete anyone.tools["stripe/create_refund"]!.approvers;
+    anyone.tools["stripe/create_refund"]!.consent = "person";
     expect(await refund({ amount: 100, order: "1182" }, presented({ grantor: RUI }), anyone)).toMatchObject({ outcome: "deny", reason: "person_required", tool: "stripe/create_refund" });
     expect(await refund({ amount: 100, order: "1182" }, undefined, anyone)).toMatchObject({ outcome: "deny", reason: "person_required" });
     expect(mandateRequestRefusals(anyone, { grantor: RUI, limits: limits() })).toMatchObject([{ reason: "person_required" }]);
@@ -324,11 +332,11 @@ describe("a call decided (§15.4–§15.8)", () => {
       effect: "allow",
       hash: toolDefinitionHash(REFUND),
       rules: [rule([{ left: "amount", operator: "<=", value: 5000 }]), rule([{ left: "amount", operator: "<=", value: 500 }], REFUND, "mandate")],
-      grantors: [ANA],
+      approvers: [ANA],
     };
     expect(limitsPolicyPublishIssues(p, ctx)).toEqual([]);
     expect(await refund({ amount: 100 }, undefined, p)).toMatchObject({ outcome: "allow", on: "policy" });
-    expect(await refund({ amount: 900 }, undefined, p)).toMatchObject({ outcome: "deny", reason: "mandate_required", tool: "stripe/create_refund", grantors: [ANA] });
+    expect(await refund({ amount: 900 }, undefined, p)).toMatchObject({ outcome: "deny", reason: "mandate_required", tool: "stripe/create_refund", approvers: [ANA] });
     const pinning = (params: Record<string, unknown>, maxExecutions = 1) => {
       const pinned = exactCallConditions(params);
       if ("issue" in pinned) throw new Error(pinned.issue);
@@ -347,7 +355,7 @@ describe("a call decided (§15.4–§15.8)", () => {
     ["one input of two", { amount: 900 }, "order"],
   ])("refuses `exact_call_required` an approval that pins %s of the call it would lift a rule for", async (_case, pinnedParams, input) => {
     const p = policy();
-    p.tools["stripe/create_refund"] = { effect: "allow", hash: toolDefinitionHash(REFUND), rules: [rule([{ left: "amount", operator: "<=", value: 500 }], REFUND, "mandate")], grantors: [ANA] };
+    p.tools["stripe/create_refund"] = { effect: "allow", hash: toolDefinitionHash(REFUND), rules: [rule([{ left: "amount", operator: "<=", value: 500 }], REFUND, "mandate")], approvers: [ANA] };
     const pinned = exactCallConditions(pinnedParams) as { rules: LimitCondition[][] };
     const mandate = presented({ limits: limits({ tools: { "stripe/create_refund": { hash: toolDefinitionHash(REFUND), rules: pinned.rules.map((c) => rule(c)) } } }) });
     expect(await refund({ amount: 900, order: "1182" }, mandate, p)).toMatchObject({ outcome: "deny", reason: "exact_call_required", input });
@@ -359,7 +367,7 @@ describe("a call decided (§15.4–§15.8)", () => {
     ["another order", { amount: 900, order: "2000" }],
   ])("refuses `rule_failed` a call with %s than the one approved", async (_case, other) => {
     const p = policy();
-    p.tools["stripe/create_refund"] = { effect: "allow", hash: toolDefinitionHash(REFUND), rules: [rule([{ left: "amount", operator: "<=", value: 500 }], REFUND, "mandate")], grantors: [ANA] };
+    p.tools["stripe/create_refund"] = { effect: "allow", hash: toolDefinitionHash(REFUND), rules: [rule([{ left: "amount", operator: "<=", value: 500 }], REFUND, "mandate")], approvers: [ANA] };
     const pinned = exactCallConditions({ amount: 900, order: "1182" }) as { rules: LimitCondition[][] };
     const mandate = presented({ limits: limits({ tools: { "stripe/create_refund": { hash: toolDefinitionHash(REFUND), rules: pinned.rules.map((c) => rule(c)) } } }) });
     expect(await refund(other, mandate, p)).toMatchObject({ outcome: "deny", reason: "rule_failed" });
@@ -388,7 +396,7 @@ describe("a tool known by name only (§13.0, §15.3)", () => {
   const BASH = "claude-agent-sdk/Bash";
   const named = (over: Partial<LimitsPolicy["tools"][string]> = {}) => {
     const p = policy();
-    p.tools[BASH] = { effect: "mandate", nameOnly: true, hash: nameOnlyHash(BASH)!, grantors: [ANA], ...over };
+    p.tools[BASH] = { effect: "mandate", nameOnly: true, hash: nameOnlyHash(BASH)!, approvers: [ANA], ...over };
     return p;
   };
   const bash = (params: Record<string, unknown>, mandate?: PresentedLimits, p = named(), madeFrom = nameOnlyHash(BASH)!) => decideLimits(p, { tool: BASH, params, agent, madeFrom }, mandate);
@@ -411,10 +419,10 @@ describe("a tool known by name only (§13.0, §15.3)", () => {
   });
 
   it("is decided on its effect and a mandate, whatever its inputs", async () => {
-    expect(await bash({ command: "rm -rf /tmp/x" })).toMatchObject({ outcome: "deny", reason: "mandate_required", tool: BASH, grantors: [ANA] });
+    expect(await bash({ command: "rm -rf /tmp/x" })).toMatchObject({ outcome: "deny", reason: "mandate_required", tool: BASH, approvers: [ANA] });
     expect(await bash({ command: "rm -rf /tmp/x", anything: 1 }, grant)).toMatchObject({ outcome: "allow", on: "mandate" });
     expect(await bash({ command: "ls" }, grant, named({ reviewerRequired: true }))).toMatchObject({ outcome: "allow", reviewerRequired: true });
-    expect(await bash({ command: "ls" }, undefined, named({ effect: "allow", grantors: undefined }))).toMatchObject({ outcome: "allow", on: "policy" });
+    expect(await bash({ command: "ls" }, undefined, named({ effect: "allow", approvers: undefined }))).toMatchObject({ outcome: "allow", on: "policy" });
   });
 
   it("still refuses a call that names another definition, and one that carries a token", async () => {

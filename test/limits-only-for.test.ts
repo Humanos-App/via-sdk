@@ -144,9 +144,9 @@ describe("deciding a call under a rule only for named agents (§15.4)", () => {
 
   it("leaves to a person only a named agent's call, when the rule says `otherwise: mandate`", async () => {
     const asks = buildRule([atMost(50)], REFUND.inputSchema, "mandate", [INTERN]);
-    const p = policy({ rules: [forAll, asks], grantors: [ANA] });
+    const p = policy({ rules: [forAll, asks], approvers: [ANA] });
     expect(limitsPolicyPublishIssues(p, ctx)).toEqual([]);
-    expect(await call(INTERN, 60, p)).toMatchObject({ outcome: "deny", reason: "mandate_required", tool: TOOL, grantors: [ANA] });
+    expect(await call(INTERN, 60, p)).toMatchObject({ outcome: "deny", reason: "mandate_required", tool: TOOL, approvers: [ANA] });
     expect(await call(SUPPORT, 60, p)).toMatchObject({ outcome: "allow", on: "policy" });
   });
 
@@ -159,7 +159,7 @@ describe("deciding a call under a rule only for named agents (§15.4)", () => {
 
   // @refusal A mandate's rule names no agents: a stored one that does is never run as if it applied to someone else.
   it("fails a mandate's rule that carries `onlyFor`, whoever calls", async () => {
-    const p = policy({ effect: "mandate", rules: [forAll], grantors: [ANA] });
+    const p = policy({ effect: "mandate", rules: [forAll], approvers: [ANA] });
     const limits: MandateLimits = { description: { text: "Refunds up to 50 EUR", lang: "en", author: "agent" }, maxExecutions: 1, tools: { [TOOL]: { hash: HASH, rules: [forIntern] } } };
     const decided = await call(SUPPORT, 10, p, { id: "urn:via:credential:m1", grantor: ANA, limits });
     expect(decided).toMatchObject({ outcome: "deny", reason: "rule_failed", on: "mandate" });
@@ -168,7 +168,7 @@ describe("deciding a call under a rule only for named agents (§15.4)", () => {
 });
 
 describe("a mandate request under a rule only for named agents (§15.2)", () => {
-  const p = policy({ effect: "mandate", grantors: [ANA] });
+  const p = policy({ effect: "mandate", approvers: [ANA] });
   const asking = (amount: number): MandateLimits => ({
     description: { text: `Refunds up to ${amount} EUR`, lang: "en", author: "agent" },
     maxExecutions: 1,
@@ -192,7 +192,7 @@ describe("a mandate request under a rule only for named agents (§15.2)", () => 
 
   it("asks one call per approval only of an agent a rule that leaves its failure to a person names", () => {
     const asks = buildRule([atMost(50)], REFUND.inputSchema, "mandate", [INTERN]);
-    const allow = policy({ rules: [forAll, asks], grantors: [ANA] });
+    const allow = policy({ rules: [forAll, asks], approvers: [ANA] });
     const many = { ...asking(40), maxExecutions: 3 };
     expect(mandateRequestRefusals(allow, { grantor: ANA, limits: many, agents: [INTERN] })).toEqual([expect.objectContaining({ reason: "one_call_required" })]);
     expect(mandateRequestRefusals(allow, { grantor: ANA, limits: many, agents: [SUPPORT] }).map((r) => r.reason)).not.toContain("one_call_required");
@@ -202,7 +202,7 @@ describe("a mandate request under a rule only for named agents (§15.2)", () => 
 // §15.7.2 — a tool being upgraded has two approved definitions, and a mandate names one of them.
 describe("a mandate request for a tool with an earlier definition still approved", () => {
   const BEFORE: ToolDefinition = { ...REFUND, description: "Refund a charge, in full." };
-  const p = policy({ effect: "mandate", grantors: [ANA], rules: [], earlier: { hash: toolDefinitionHash(BEFORE) } });
+  const p = policy({ effect: "mandate", approvers: [ANA], rules: [], earlier: { hash: toolDefinitionHash(BEFORE) } });
   const asking = (hash: string): MandateLimits => ({ description: { text: "Refund order 1182", lang: "en", author: "agent" }, maxExecutions: 1, tools: { [TOOL]: { hash, rules: [] } } });
 
   it("accepts the definition the policy pins and the earlier one it still approves", () => {

@@ -93,7 +93,8 @@ export interface LimitsDecision {
   unset?: true;
   /** With `mandate_required`: the tool, and who may grant a mandate for it (§15.5, §15.8). The tool alone, with a `tool_not_covered` on the policy. */
   tool?: string;
-  grantors?: string[] | "any" | "session";
+  consent?: "session" | "person";
+  approvers?: string[];
   /** With `param_undeclared`: the input, as a path. */
   input?: string;
   /** In words, where the code alone would mislead: a `tool_changed` for a call that named no definition. */
@@ -203,18 +204,19 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
   if (entry.effect === "allow" && !settledByAPerson) return { outcome: "allow", evaluations, on: "policy" };
 
   // 5. A person's mandate. Under a v0.4 policy only one of §15.2's shape that lists the tool counts (§15.7).
-  const grantors = leavesToAPerson(entry) ? entry.grantors : undefined;
+  const consent = leavesToAPerson(entry) ? entry.consent : undefined;
+  const approvers = leavesToAPerson(entry) && !consent ? entry.approvers : undefined;
   const asks = entry.reviewerRequired === true ? ({ reviewerRequired: true } as const) : {};
-  const named = { tool: call.tool, ...(grantors !== undefined ? { grantors } : {}) };
+  const named = { tool: call.tool, ...(consent ? { consent } : {}), ...(approvers !== undefined ? { approvers } : {}) };
   // §15.5.1 — a tool only the session's person may grant is not reached outside a session.
-  if (grantors === "session" && !deps.madeFor?.session) return deny("session_required", "policy", { tool: call.tool });
+  if (consent === "session" && !deps.madeFor?.session) return deny("session_required", "policy", { tool: call.tool });
   // §15.5.1 — a tool the person served may grant is not reached by an agent working for nobody: it would choose who is asked.
-  if (grantors === "any" && !deps.madeFor) return deny("person_required", "policy", { tool: call.tool });
+  if (consent === "person" && !deps.madeFor) return deny("person_required", "policy", { tool: call.tool });
   if (!mandate) return deny("mandate_required", "policy", named);
   if (!mandateTool) return deny("tool_not_covered", "mandate");
   if (mandateTool.hash !== hash) return deny("tool_changed", "mandate");
-  const byPerson = grantors === "any" || grantors === "session";
-  if (!byPerson && !grantors?.includes(mandate.grantor)) return deny("grantor_not_allowed", "mandate", named);
+  const byPerson = consent !== undefined;
+  if (!byPerson && !approvers?.includes(mandate.grantor)) return deny("grantor_not_allowed", "mandate", named);
   // §15.5 — a named grantor's approval rests on their role: one who left the organization grants nothing.
   if (!byPerson && deps.isMember && !(await deps.isMember(mandate.grantor))) {
     return deny("grantor_not_allowed", "mandate", { ...named, detail: "the person who granted it is no longer a member of the organization" });

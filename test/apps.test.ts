@@ -120,7 +120,7 @@ describe("a capability in a policy and a mandate (§15.3)", () => {
     expect(capabilityFillIssues({ borrower_contact: "person.phone" }, ACCEPT).join()).toMatch(/does not carry person\.phone/);
     expect(capabilityFillIssues({ offer_id: "person.email" }, ACCEPT).join()).toMatch(/offer_id does not carry/);
     const p = policy();
-    p.tools["credit.accept"] = { effect: "mandate", version: 1, hash: capabilityDigest(ACCEPT), grantors: "any", fill: { note: "person.email" } };
+    p.tools["credit.accept"] = { effect: "mandate", version: 1, hash: capabilityDigest(ACCEPT), consent: "person", fill: { note: "person.email" } };
     expect(limitsPolicyPublishIssues(p, ctx).join()).toMatch(/credit\.accept's note does not carry person\.email/);
   });
 

@@ -57,7 +57,7 @@ const policyOf = (over: Partial<LimitsPolicy["tools"][string]> = {}): LimitsPoli
   version: 5,
   default: "deny",
   tools: {
-    [TOOL]: { effect: "mandate", hash: toolDefinitionHash(REFUND), rules: [buildRule([{ left: "amount", operator: "<=", value: 5000 }], REFUND.inputSchema)], grantors: [ANA], ...over },
+    [TOOL]: { effect: "mandate", hash: toolDefinitionHash(REFUND), rules: [buildRule([{ left: "amount", operator: "<=", value: 5000 }], REFUND.inputSchema)], approvers: [ANA], ...over },
     "stripe/list_refunds": { effect: "allow", hash: toolDefinitionHash(LIST) },
   },
 });
@@ -165,8 +165,8 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     expect(loads).toEqual([]);
   });
 
-  it("answers `mandate_required` with the tool and its grantors, and `mandate_not_found` for one it does not hold", async () => {
-    expect(await underPolicy(TOOL, { amount: 100 })).toMatchObject({ decision: "deny", reason: "mandate_required", tool: TOOL, grantors: [ANA], policy: POLICY_URN });
+  it("answers `mandate_required` with the tool and who approves it, and `mandate_not_found` for one it does not hold", async () => {
+    expect(await underPolicy(TOOL, { amount: 100 })).toMatchObject({ decision: "deny", reason: "mandate_required", tool: TOOL, approvers: [ANA], policy: POLICY_URN });
     loads = [];
     const unknown = "urn:via:credential:unknown";
     const r = await verifyLimitsCall({ agentDid: SUPPORT, mandateId: unknown, pop: await popFor(limitsActionHash({ mandateId: unknown }, TOOL, { amount: 1 }, held(TOOL))), tool: TOOL, params: { amount: 1 }, toolHash: held(TOOL) }, deps());
@@ -221,7 +221,7 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
 
   // @invariant §15.5, §15.6: the grantor and the number of calls are read against the policy as it stands.
   it("refuses a grantor the policy no longer allows, and several calls where one is now required", async () => {
-    expect(await underMandate({ amount: 100 }, { policy: versionOf(policyOf({ grantors: [RUI] })) })).toMatchObject({ decision: "deny", reason: "grantor_not_allowed", credentialId: mandate.id, grantors: [RUI] });
+    expect(await underMandate({ amount: 100 }, { policy: versionOf(policyOf({ approvers: [RUI] })) })).toMatchObject({ decision: "deny", reason: "grantor_not_allowed", credentialId: mandate.id, approvers: [RUI] });
     const three = issue({ limits: limits({ maxExecutions: 3 }) });
     expect(await underMandate({ amount: 100 }, { policy: versionOf(policyOf({ oneCall: true })) }, three)).toMatchObject({ decision: "deny", reason: "one_call_required" });
     expect(await underMandate({ amount: 100 }, {}, three)).toMatchObject({ decision: "allow" });
@@ -232,7 +232,7 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     const plain = sign(
       buildMandate({ subjectOrg: ORG, grantor: ANA, authorizedDIDs: [VERIFIER], authorizedAgents: [keyOf(supportKey)], validFrom: "2026-01-01T00:00:00.000Z", description: { text: "Do refunds.", lang: "en", author: "issuer" }, enforcement: "none" }),
     );
-    expect(await underMandate({ amount: 100 }, {}, plain)).toMatchObject({ decision: "deny", reason: "mandate_required", credentialId: plain.id, tool: TOOL, grantors: [ANA] });
+    expect(await underMandate({ amount: 100 }, {}, plain)).toMatchObject({ decision: "deny", reason: "mandate_required", credentialId: plain.id, tool: TOOL, approvers: [ANA] });
     const edited = structuredClone(mandate);
     edited.credentialSubject.mandate.maxExecutions = 500;
     expect(await underMandate({ amount: 100 }, {}, edited)).toMatchObject({ decision: "deny", reason: "credential_stamp_invalid" });
@@ -327,7 +327,7 @@ describe("the decision's signed event (§15.8)", () => {
   it("records a refusal on the agent's lane, with the tool and who may grant it", async () => {
     const result = await underPolicy(TOOL, { amount: 100 });
     const ev = record(result, { amount: 100 });
-    expect(ev.credentialSubject).toMatchObject({ id: POLICY_URN, agentDid: SUPPORT, event: "VERIFICATION_DENIED", reason: "mandate_required", tool: TOOL, grantors: [ANA] });
+    expect(ev.credentialSubject).toMatchObject({ id: POLICY_URN, agentDid: SUPPORT, event: "VERIFICATION_DENIED", reason: "mandate_required", tool: TOOL, approvers: [ANA] });
     expect(ev.credentialSubject).not.toHaveProperty("reviewed");
   });
 
@@ -477,13 +477,13 @@ describe("a grantor who left the organization (§15.5)", () => {
   // @refusal
   it("stops counting at the next call, with no edit of the policy, and the mandate is not revoked", async () => {
     const refused = await underMandate(within, { isMember: () => false });
-    expect(refused).toMatchObject({ decision: "deny", reason: "grantor_not_allowed", credentialId: mandate.id, tool: TOOL, grantors: [ANA] });
+    expect(refused).toMatchObject({ decision: "deny", reason: "grantor_not_allowed", credentialId: mandate.id, tool: TOOL, approvers: [ANA] });
     expect(refused.detail).toMatch(/no longer a member/);
   });
 
   it("asks nothing under `any`: there the person the call is made for grants, member or not", async () => {
     let asked = 0;
-    const result = await underMandate(within, { policy: versionOf(policyOf({ grantors: "any" })), isMember: () => (asked++, false), madeFor: { person: ANA } });
+    const result = await underMandate(within, { policy: versionOf(policyOf({ consent: "person" })), isMember: () => (asked++, false), madeFor: { person: ANA } });
     expect(result).toMatchObject({ decision: "allow" });
     expect(asked).toBe(0);
   });

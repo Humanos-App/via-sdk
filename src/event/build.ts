@@ -74,7 +74,8 @@ export interface EventFields {
    */
   proofHeld?: false;
   /** §15.8 — with `mandate_required`, `grantor_not_allowed`, `one_call_required`: who may grant a mandate for the tool. */
-  grantors?: string[] | "any" | "session";
+  consent?: "session" | "person";
+  approvers?: string[];
   /** §15.8 — with `param_undeclared`: the input the tool does not declare, as a path. */
   input?: string;
   /** In words, where a code alone would mislead: a `tool_changed` for a call that named no definition. */

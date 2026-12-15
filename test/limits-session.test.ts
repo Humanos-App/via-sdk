@@ -45,7 +45,7 @@ const policy = (entry: Partial<PolicyTool> = {}): LimitsPolicy => ({
   type: "VIAPolicy",
   version: 4,
   default: "deny",
-  tools: { [TOOL]: { effect: "allow", hash: HASH, grantors: "session", rules: [rule([{ left: "amount", operator: "<=", value: 100 }], "mandate")], ...entry } },
+  tools: { [TOOL]: { effect: "allow", hash: HASH, consent: "session", rules: [rule([{ left: "amount", operator: "<=", value: 100 }], "mandate")], ...entry } },
 });
 const pinning = (params: Record<string, unknown>, grantor = MARIA): PresentedLimits => {
   const pinned = exactCallConditions(params);
@@ -63,7 +63,7 @@ const forMaria = { madeFor: { session: SESSION, person: MARIA } };
 const BIG = { amount: 250, to: "João" };
 
 describe("a tool only the session's person may grant (§15.5.1)", () => {
-  it("is published with `grantors: \"session\"`, which names no member", () => {
+  it("is published with `consent: \"session\"`, which names no member", () => {
     expect(limitsPolicyPublishIssues(policy(), { definition: () => SEND, isMember: () => false })).toEqual([]);
   });
 
@@ -81,7 +81,7 @@ describe("a tool only the session's person may grant (§15.5.1)", () => {
   });
 
   it("asks for the person's approval in a session, then passes the exact call they approved", async () => {
-    expect(await send(BIG, undefined, forMaria)).toMatchObject({ outcome: "deny", reason: "mandate_required", grantors: "session" });
+    expect(await send(BIG, undefined, forMaria)).toMatchObject({ outcome: "deny", reason: "mandate_required", consent: "session" });
     expect(await send(BIG, pinning(BIG), forMaria)).toMatchObject({ outcome: "allow", on: "mandate" });
   });
 
@@ -104,7 +104,7 @@ describe("a tool only the session's person may grant (§15.5.1)", () => {
 describe("whose approval counts, by what the policy says of the tool (§15.5, §15.5.1)", () => {
   // @refusal under `"any"` the approval rests on who the person is, so it follows the person.
   it("refuses under `any` an approval given by another person than the one the call is made for", async () => {
-    const any = policy({ grantors: "any" });
+    const any = policy({ consent: "person" });
     expect(await send(BIG, pinning(BIG), forMaria, any)).toMatchObject({ outcome: "allow" });
     expect(await send(BIG, pinning(BIG), { madeFor: { session: SESSION, person: PEDRO } }, any)).toMatchObject({ outcome: "deny", reason: "grantor_not_allowed" });
     expect(await send(BIG, pinning(BIG), { madeFor: { person: PEDRO } }, any)).toMatchObject({ outcome: "deny", reason: "grantor_not_allowed" });
@@ -112,12 +112,12 @@ describe("whose approval counts, by what the policy says of the tool (§15.5, §
 
   // @refusal an agent working for nobody would choose who is asked: under `any` it is not asked for.
   it("refuses `person_required` under `any` a call made for nobody", async () => {
-    expect(await send(BIG, pinning(BIG), {}, policy({ grantors: "any" }))).toMatchObject({ outcome: "deny", reason: "person_required" });
-    expect(await send({ amount: 80, to: "João" }, undefined, {}, policy({ grantors: "any" }))).toMatchObject({ outcome: "allow", on: "policy" });
+    expect(await send(BIG, pinning(BIG), {}, policy({ consent: "person" }))).toMatchObject({ outcome: "deny", reason: "person_required" });
+    expect(await send({ amount: 80, to: "João" }, undefined, {}, policy({ consent: "person" }))).toMatchObject({ outcome: "allow", on: "policy" });
   });
 
   it("counts a named approver's approval for a call made for someone else: it rests on their role", async () => {
-    const finance = policy({ grantors: [RUI] });
+    const finance = policy({ consent: undefined, approvers: [RUI] });
     expect(await send(BIG, pinning(BIG, RUI), { madeFor: { person: MARIA } }, finance)).toMatchObject({ outcome: "allow", on: "mandate" });
     expect(await send(BIG, pinning(BIG, MARIA), { madeFor: { person: MARIA } }, finance)).toMatchObject({ outcome: "deny", reason: "grantor_not_allowed" });
   });

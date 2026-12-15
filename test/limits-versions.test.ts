@@ -242,7 +242,7 @@ describe("an agent that proves no definition (§15.7.2)", () => {
   // @refusal
   it("refuses to publish a switch written `false`, or `reviewer` in its earlier spelling (§15.1)", () => {
     const ctx = { definition: () => SEARCH, isMember: () => true };
-    const asked = { effect: "mandate" as const, grantors: "any" as const };
+    const asked = { effect: "mandate" as const, consent: "person" as const };
     expect(limitsPolicyPublishIssues(policyOf({ ...asked, oneCall: false as never }), ctx).join()).toMatch(/`oneCall` is true, or absent/);
     expect(limitsPolicyPublishIssues(policyOf({ ...asked, reviewerRequired: false as never }), ctx).join()).toMatch(/`reviewerRequired` is true, or absent/);
     expect(limitsPolicyPublishIssues(policyOf({ ...asked, reviewer: "required" } as never), ctx).join()).toMatch(/reviewer` is not a field of a v0.4 policy/);
@@ -257,6 +257,8 @@ describe("a policy carrying a field its verifier does not know (§15.7.3)", () =
     // §15.1 — a version stored with a switch's earlier spelling decides no call: it is never read as the switch being off.
     ["in `reviewer`, the earlier spelling of `reviewerRequired`", policyOf({ reviewer: "required" } as never), `tools.${TOOL}.reviewer`],
     ["in `proof`, the earlier spelling of `proofRequired`", policyOf({ proof: "required" } as never), `tools.${TOOL}.proof`],
+    // §15.5.3 — `grantors` became `consent` and `approvers`: a version that still says it is never read as either.
+    ["in `grantors`, which `consent` and `approvers` replaced", policyOf({ grantors: "any" } as never), `tools.${TOOL}.grantors`],
     ["on a tool's rule", policyOf({ rules: [{ ...onQ, unless: "x" } as never] }), `tools.${TOOL}.rules[0].unless`],
     ["on a condition", policyOf({ rules: [{ ...onQ, conditions: [{ ...onQ.conditions[0]!, negate: true } as never] }] }), `tools.${TOOL}.rules[0].conditions[0].negate`],
     ["on a root rule", policyOf({}, { rules: [{ conditions: [], expression: "true", scope: "x" }] }), "rules[0].scope"],

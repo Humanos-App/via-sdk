@@ -89,8 +89,14 @@ export interface PolicyTool {
    */
   nameOnly?: true;
   rules?: LimitRule[];
-  /** §15.5 — who may grant a mandate for it: DIDs, `"any"` written out, or `"session"`: the person the call is made for (§15.5.1). */
-  grantors?: string[] | "any" | "session";
+  /**
+   * §15.5.3 — the end user's consent: the person the agent is working for must agree. `"session"`: the person the
+   * organization's code named in a session; `"person"`: that person, or a member signed in with a host.
+   * A tool that leaves calls to a person carries this or `approvers`, never both.
+   */
+  consent?: "session" | "person";
+  /** §15.5.3 — the organization's permission: the members, by person DID, who may authorize a call, whoever it is for. */
+  approvers?: string[];
   /** §15.6 — a mandate covers it only with `maxExecutions: 1`. `true` or absent (§15.1); in no release yet. */
   oneCall?: true;
   /**

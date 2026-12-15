@@ -116,7 +116,8 @@ export interface LimitsCallResult {
   unset?: true;
   /** With `mandate_required`, `grantor_not_allowed`, `one_call_required`: the tool and who may grant it (§15.8). */
   tool?: string;
-  grantors?: string[] | "any" | "session";
+  consent?: "session" | "person";
+  approvers?: string[];
   /** With `param_undeclared`: the input, as a path. */
   input?: string;
   /** In words, where the code alone would mislead; with `token_unfilled`, the reason the model reads (§14.5). */
@@ -223,7 +224,8 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
     evaluations: d.evaluations,
     ...(d.unset ? { unset: true as const } : {}),
     ...(d.tool ? { tool: d.tool } : {}),
-    ...(d.grantors !== undefined ? { grantors: d.grantors } : {}),
+    ...(d.consent ? { consent: d.consent } : {}),
+    ...(d.approvers !== undefined ? { approvers: d.approvers } : {}),
     ...(d.input ? { input: d.input } : {}),
     ...(d.detail ? { detail: d.detail } : {}),
     context: deps.context ?? NO_LAYER_CONTEXT,
@@ -235,7 +237,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   // The policy decides first, with no mandate: one presented for a call the policy settles itself is never loaded.
   const first = await decide(pop.agent);
   if (first.outcome === "allow") return onLane("allow", { ...told(first), agent: pop.agent, ...proof });
-  const leftToAPerson = first.reason === "mandate_required" && !(Array.isArray(first.grantors) && first.grantors.length === 0);
+  const leftToAPerson = first.reason === "mandate_required" && !(Array.isArray(first.approvers) && first.approvers.length === 0);
   if (!leftToAPerson || !req.mandateId) return onLane("deny", { ...told(first), agent: pop.agent, ...proof });
 
   if (!deps.loadMandate) throw new TypeError("VIA: the policy left a call to a mandate, and no loadMandate is wired (v0.4 §15)");
@@ -261,7 +263,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   // §15.7 — under a v0.4 policy only a mandate of §15.2's shape opens a tool. v0.3's has no list of tools, and its
   // plain authorization would open them all: it does not count, and the agent is told what to ask for.
   if (!isLimitsMandate(mandate)) {
-    if (isSupportedSpecVersion(mandate.specVersion)) return refuse("mandate_required", { tool: req.tool, ...(first.grantors !== undefined ? { grantors: first.grantors } : {}) });
+    if (isSupportedSpecVersion(mandate.specVersion)) return refuse("mandate_required", { tool: req.tool, ...(first.consent ? { consent: first.consent } : {}), ...(first.approvers !== undefined ? { approvers: first.approvers } : {}) });
     return refuse("unsupported_spec_version");
   }
   const limits = limitsOf(mandate);
