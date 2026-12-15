@@ -1,6 +1,7 @@
 /** v0.4 §13 — capabilities and apps: a capability's versions, a call of one, and an app's signed manifest. */
 import { describe, expect, it } from "vitest";
 import {
+  appAllowsCredentials,
   appDigest,
   appManifestIssues,
   buildRule,
@@ -11,7 +12,9 @@ import {
   capabilityIssues,
   capabilityVersionIssues,
   decideLimits,
+  featuresNotOffered,
   generateEd25519Key,
+  notOffered,
   limitsPolicyPublishIssues,
   mandateLimitsIssues,
   readAppManifest,
@@ -145,8 +148,20 @@ describe("an app's manifest (§13.2)", () => {
     name: "crossmint-wallets",
     version: 3,
     publisher: VETTER,
-    service: { name: "Crossmint", id: "https://www.crossmint.com", transport: "adapter", endpoint: "https://www.crossmint.com/api", processing: ["US"] },
-    tools: { implements: [{ capability: "wallet.send", version: 1, digestSRI: capabilityDigest(SEND_V1), regions: ["US", "EU"] }], custody: "developer_secret", credentials: ["humanos", "customer"] },
+    service: {
+      name: "Crossmint", id: "https://www.crossmint.com", transport: "adapter", processing: ["US"],
+      credentials: { holders: ["humanos", "customer"], per: "organization" },
+      environments: { test: { endpoint: "https://staging.crossmint.com/api" }, production: { endpoint: "https://www.crossmint.com/api" } },
+    },
+    tools: { implements: [{ capability: "wallet.send", version: 1, digestSRI: capabilityDigest(SEND_V1) }] },
+    offers: {
+      wallet: {
+        regions: ["US", "EU"], customers: ["US"], environments: ["test", "production"], assets: ["usdc"], chains: ["eip155:8453"],
+        custody: ["developer_secret", "customer_key"], requires: [],
+      },
+    },
+    customerSteps: [{ step: "top_up", regions: ["US"], requires: ["customer_identity"] }],
+    listing: { summary: "Wallets for agents.", settlement: "seconds, on chain", terms: "https://www.crossmint.com/legal" },
     suggestedRules: { tools: { "wallet.send": { rules: [buildRule([{ left: "amount", operator: "<=", value: "500" }], capabilityInputSchema(SEND_V1))] } } },
     domains: ["crossmint.com"],
     vettedBy: VETTER,
@@ -158,7 +173,7 @@ describe("an app's manifest (§13.2)", () => {
     name: "openrouter",
     version: 1,
     publisher: VETTER,
-    service: { name: "OpenRouter", id: "https://openrouter.ai", transport: "http", endpoint: "https://openrouter.ai/api/v1" },
+    service: { name: "OpenRouter", id: "https://openrouter.ai", transport: "http", environments: { production: { endpoint: "https://openrouter.ai/api/v1" } }, credentials: { holders: ["customer"], per: "organization" } },
     models: { api: ["openai-chat"], models: ["anthropic/*", "openai/*"] },
     vettedBy: VETTER,
     iat: 1793491200,
@@ -173,7 +188,7 @@ describe("an app's manifest (§13.2)", () => {
 
   it("refuses an endpoint that is not https, a capability it pins wrongly, and tools with no suggested rules", () => {
     const http = wallets();
-    http.service!.endpoint = "http://crossmint.example/api";
+    http.service!.environments!.test!.endpoint = "http://crossmint.example/api";
     expect(appManifestIssues(http, mctx).join()).toMatch(/not an https address/);
     const wrong = wallets();
     wrong.tools!.implements[0]!.digestSRI = capabilityDigest(SEND_V2);
@@ -187,6 +202,77 @@ describe("an app's manifest (§13.2)", () => {
     expect(appManifestIssues(loose, mctx).join()).toMatch(/declares no such input/);
   });
 
+  // v0.4 §13.2, What an app offers, and where (proposed 2026-12-14).
+  it("offers a feature only for a family it implements, and says where for every family it does", () => {
+    const issues = (change: (app: ViaApp) => void): string => {
+      const app = wallets();
+      change(app);
+      return appManifestIssues(app, mctx).join("; ");
+    };
+    expect(issues((a) => { a.offers!.card = { regions: ["US"], environments: ["test"] }; })).toMatch(/offers\.card: the app implements no card tool/);
+    expect(issues((a) => { delete a.offers; })).toMatch(/offers\.wallet: an app that implements a wallet tool says where/);
+    expect(issues((a) => { a.offers!.wallet!.regions = ["usa"]; })).toMatch(/`regions` lists country codes/);
+    expect(issues((a) => { a.offers!.wallet!.requires = ["a_lawyer" as never]; })).toMatch(/`requires` names organization_profile/);
+    expect(issues((a) => { a.tools!.implements[0]!.regions = ["US", "BR"]; })).toMatch(/narrow its family's, never widen/);
+    expect(issues((a) => { a.service!.credentials = { holders: ["humanos"], per: "wallet" as never }; })).toMatch(/`service.credentials.per` is organization or agent/);
+    expect(issues((a) => { delete a.service!.credentials; })).toMatch(/`service.credentials` says whose account/);
+    expect(issues((a) => { a.listing!.terms = "https://crossmint.com.evil.example/terms"; })).toMatch(/`listing.terms` is not an https address under the app's `domains`/);
+    expect(issues((a) => { a.listing!.pricing = "https://prices.example/crossmint"; })).toMatch(/`listing.pricing` is not an https address under the app's `domains`/);
+    expect(issues((a) => { a.listing!.description = "x".repeat(4001); })).toMatch(/`listing.description` is text of at most 4000 characters/);
+  });
+
+  it("takes a listing with a description and the provider's own page of prices", () => {
+    const app = wallets();
+    app.listing = { ...app.listing!, description: "Wallets for agents.\n\nEach agent gets its own.", pricing: "https://www.crossmint.com/pricing" };
+    expect(appManifestIssues(app, mctx)).toEqual([]);
+  });
+
+  // @invariant §13.2: an installation never reaches an environment its feature does not offer.
+  it("names an environment only when the service has it", () => {
+    const app = wallets();
+    delete app.service!.environments!.production;
+    expect(appManifestIssues(app, mctx).join("; ")).toMatch(/offers\.wallet: `environments` lists environments the service has/);
+    const none = wallets();
+    none.service!.environments = {};
+    expect(appManifestIssues(none, mctx).join("; ")).toMatch(/`service.environments` names test, production or both/);
+  });
+
+  // @invariant §13.3, stage 4: a call an app does not offer is refused before anything is decided.
+  it("says what a call asks that the app does not offer", () => {
+    const call = { capability: "wallet.send", environment: "test" as const, region: "US", asset: "usdc", chain: "eip155:8453" };
+    expect(notOffered(wallets(), call)).toBeNull();
+    expect(notOffered(wallets(), { ...call, capability: "card.create" })).toBe("capability");
+    expect(notOffered(wallets(), { ...call, region: "BR" })).toBe("region");
+    expect(notOffered(wallets(), { ...call, asset: "usdt" })).toBe("asset");
+    expect(notOffered(wallets(), { ...call, chain: "solana:mainnet" })).toBe("chain");
+    const testOnly = wallets();
+    testOnly.offers!.wallet!.environments = ["test"];
+    expect(notOffered(testOnly, { ...call, environment: "production" })).toBe("environment");
+    // The person's country is compared only when the caller knows it (decided 2026-12-14).
+    expect(notOffered(wallets(), { ...call, customer: "BR" })).toBe("customer");
+    expect(notOffered(wallets(), { ...call, customer: undefined })).toBeNull();
+    // A capability's own regions narrow its family's.
+    const narrowed = wallets();
+    narrowed.tools!.implements[0]!.regions = ["EU"];
+    expect(notOffered(narrowed, call)).toBe("region");
+  });
+
+  // v0.4 §13.2 (decided 2026-12-14): the organization's own key, or Humanos's integration where the provider allows.
+  it("says whether the provider allows an installation on an account", () => {
+    expect(appAllowsCredentials(wallets(), "humanos")).toBe(true);
+    expect(appAllowsCredentials(openrouter(), "customer")).toBe(true);
+    expect(appAllowsCredentials(openrouter(), "humanos")).toBe(false);
+  });
+
+  // v0.4 §13.2, one list (2026-12-14): the platform checks a feature against the manifest before it signs a switch.
+  it("says which features of a list the app's version does not offer in an environment", () => {
+    expect(featuresNotOffered(wallets(), "test", ["wallet"])).toEqual([]);
+    expect(featuresNotOffered(wallets(), "test", ["wallet", "card"])).toEqual(["card"]);
+    const testOnly = wallets();
+    testOnly.offers!.wallet!.environments = ["test"];
+    expect(featuresNotOffered(testOnly, "production", ["wallet"])).toEqual(["wallet"]);
+  });
+
   // @invariant §13.2: a manifest is signed by the vetter, and one from any other signer proves nothing.
   it("is read only when a trusted vetter signed it", async () => {
     const token = signAppManifest(wallets(), signer);
@@ -195,7 +281,7 @@ describe("an app's manifest (§13.2)", () => {
     expect(await read(token, ["did:web:other.example"])).toEqual({ ok: false, reason: "vetter_untrusted" });
     expect(await read(token, [VETTER], generateEd25519Key().publicKey)).toEqual({ ok: false, reason: "signature_invalid" });
     const [h, p, s] = token.split(".");
-    const edited = Buffer.from(JSON.stringify({ ...wallets(), service: { ...wallets().service, endpoint: "https://evil.example" } })).toString("base64url");
+    const edited = Buffer.from(JSON.stringify({ ...wallets(), service: { ...wallets().service, environments: { production: { endpoint: "https://evil.example" } } } })).toString("base64url");
     expect(await read(`${h}.${edited}.${s}`)).toEqual({ ok: false, reason: "signature_invalid" });
     expect(await read(`${h}.${p}`)).toEqual({ ok: false, reason: "manifest_invalid" });
     // A key of another DID cannot sign as the vetter.
