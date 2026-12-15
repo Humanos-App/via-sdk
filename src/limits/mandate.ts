@@ -17,7 +17,7 @@ export interface BuildLimitsMandateInput {
   issuer?: string;
   /** The requesting organization's DID — `credentialSubject.id`. */
   subjectOrg: string;
-  /** One person: who may grant is read against the policy's `grantors` (§15.5). */
+  /** One person: who may grant is read against the tool's `consent` or `approvers` (§15.5.3). */
   grantor: string;
   /** Who may present and verify. The subject organization is added when the list does not name it (v0.3 §12). */
   authorizedDIDs: string[];

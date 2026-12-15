@@ -70,8 +70,8 @@ export interface LimitsDeps {
   routed?: boolean;
   /**
    * §15.5 — is this person a member of the organization now, by Humanos's record? Asked for a mandate's grantor
-   * where the policy names its grantors: a person who left grants nothing from the next call. Not asked under
-   * `"any"`. Absent, nobody is asked: the caller that reads mandates wires it (`verifyLimitsCall` requires it).
+   * where the policy names its `approvers`: a person who left grants nothing from the next call. Not asked under
+   * `consent`. Absent, nobody is asked: the caller that reads mandates wires it (`verifyLimitsCall` requires it).
    */
   isMember?: (did: string) => boolean | Promise<boolean>;
   /**
@@ -167,7 +167,7 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
 
   // 2. The tool's entry, its server's, or the default. A tool under `default: mandate` has no entry, so nobody to
   // grant it (§15.5): no mandate counts until a member names the tool in the policy, with its definition and its
-  // grantors. The call says so (`tool_not_covered`), as a request for it would: `mandate_required` would send the
+  // approvers or consent. The call says so (`tool_not_covered`), as a request for it would: `mandate_required` would send the
   // agent to ask a person for what nobody can grant.
   if (entry ? entry.effect === "deny" : policy.default === "deny") return deny("policy_denied");
   if (!entry) return deny("tool_not_covered", "policy", { tool: call.tool, detail: "the policy does not name this tool" });
