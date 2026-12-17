@@ -60,7 +60,13 @@ export interface AppListing {
   privacy?: string;
   support?: string;
   status?: string;
+  /** Proposed (§13.2): the app's mark, the image itself as a `data:` address. Shown as an image only, never as markup. */
+  icon?: string;
 }
+
+/** The longest `listing.icon`, in characters of the whole `data:` address. */
+export const APP_ICON_MAX = 16_384;
+const ICON = /^data:image\/(?:svg\+xml|png);base64,[A-Za-z0-9+/]+={0,2}$/;
 
 const FAMILY = /^[a-z][a-z0-9_]*$/;
 const REGION = /^[A-Z]{2}$/;
@@ -135,6 +141,9 @@ export function appOfferIssues(app: ViaApp): string[] {
     if (!isText(app.listing.summary)) issues.push("`listing.summary` is missing");
     const { description } = app.listing;
     if (description !== undefined && !(isText(description) && description.length <= APP_DESCRIPTION_MAX)) issues.push(`\`listing.description\` is text of at most ${APP_DESCRIPTION_MAX} characters`);
+    const { icon } = app.listing;
+    // The image itself, never an address of one: what a member sees is what was vetted (§13.2).
+    if (icon !== undefined && !(typeof icon === "string" && icon.length <= APP_ICON_MAX && ICON.test(icon))) issues.push(`\`listing.icon\` is an SVG or PNG image as a base64 \`data:\` address of at most ${APP_ICON_MAX} characters`);
     for (const link of ["terms", "privacy", "support", "status", "pricing"] as const) {
       // A link opens only the app's own site (§13.2, Where apps appear in Humanos).
       if (app.listing[link] !== undefined && !onOwnSite(app.listing[link], app.domains ?? [])) issues.push(`\`listing.${link}\` is not an https address under the app's \`domains\``);

@@ -219,6 +219,20 @@ describe("an app's manifest (§13.2)", () => {
     expect(issues((a) => { a.listing!.terms = "https://crossmint.com.evil.example/terms"; })).toMatch(/`listing.terms` is not an https address under the app's `domains`/);
     expect(issues((a) => { a.listing!.pricing = "https://prices.example/crossmint"; })).toMatch(/`listing.pricing` is not an https address under the app's `domains`/);
     expect(issues((a) => { a.listing!.description = "x".repeat(4001); })).toMatch(/`listing.description` is text of at most 4000 characters/);
+    // The icon is the image itself: never an address of one, never another kind of file, never a long one.
+    const notAnIcon = /`listing.icon` is an SVG or PNG image as a base64 `data:` address of at most 16384 characters/;
+    expect(issues((a) => { a.listing!.icon = "https://www.crossmint.com/icon.svg"; })).toMatch(notAnIcon);
+    expect(issues((a) => { a.listing!.icon = "data:text/html;base64,PGI+"; })).toMatch(notAnIcon);
+    expect(issues((a) => { a.listing!.icon = "data:image/svg+xml,<svg/>"; })).toMatch(notAnIcon);
+    expect(issues((a) => { a.listing!.icon = `data:image/png;base64,${"A".repeat(16_384)}`; })).toMatch(notAnIcon);
+  });
+
+  it("takes a listing with an icon, as an SVG or a PNG", () => {
+    for (const icon of ["data:image/svg+xml;base64,PHN2Zy8+", "data:image/png;base64,iVBORw0KGgo="]) {
+      const app = wallets();
+      app.listing = { ...app.listing!, icon };
+      expect(appManifestIssues(app, mctx)).toEqual([]);
+    }
   });
 
   it("takes a listing with a description and the provider's own page of prices", () => {
