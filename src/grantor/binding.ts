@@ -29,7 +29,8 @@ export type GrantorChannel = "email" | "sms";
 export interface WebauthnGrantorBinding {
   grantor: string; // the person's actor DID, == mandate.grantor
   cnf: { jkt: string }; // RFC 7638 thumbprint of the grantor's passkey
-  method: "webauthn";
+  /** `"passkey"` in a v0.4 `ACCEPT`; `"webauthn"`, the earlier name, on a mandate of v0.3's shape (§17.2, #633). */
+  method: "passkey" | "webauthn";
   verifiedAt: string; // ISO — when the ASSERTION was verified, never when the decision was taken
   /**
    * §17.3 — the digest the assertion actually signed, over the EXACT thing authorized
@@ -285,7 +286,9 @@ export function buildGrantorBinding(
   return {
     grantor: grantorDid,
     cnf: { jkt: thumbprint },
-    method: "webauthn",
+    // v0.4 writes `passkey` and never `webauthn` (2026-12-17). A binding with its assertion kept is a v0.4 `ACCEPT`'s;
+    // one without is a v0.3 mandate's, which keeps the earlier name until its verifiers read the new one (#633).
+    method: assertion ? "passkey" : "webauthn",
     verifiedAt,
     ...(termsDigest ? { termsDigest } : {}),
     ...(page ? { origin: page.origin, ...(page.topOrigin ? { topOrigin: page.topOrigin } : {}) } : {}),

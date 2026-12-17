@@ -120,6 +120,9 @@ describe("the person's passkey result, kept in ACCEPT (§15.2)", () => {
     const termsDigest = mandateBodyTermsDigest(mandate as never);
     const signed = await assertion(passkey, "n-7", termsDigest);
     const binding = buildGrantorBinding(ANA, jwkThumbprint(passkey.publicJwk), "2026-12-10T10:00:00.000Z", termsDigest, { origin: ORIGIN }, signed);
+    // v0.4 writes `passkey`; a v0.3 mandate's binding, built without the assertion, keeps the earlier name (#633).
+    expect(binding.method).toBe("passkey");
+    expect(buildGrantorBinding(ANA, "thumb", "2026-12-10T10:00:00.000Z", termsDigest).method).toBe("webauthn");
     const accept = buildChainedEvent({
       subject: mandate.id,
       event: "ACCEPT",

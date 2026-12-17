@@ -93,7 +93,7 @@ export interface EventFields {
   policy?: string;
   version?: number;
   publishedBy?: string;
-  /** How the member confirmed: `webauthn` | `otp` (§21.2). */
+  /** How the member confirmed: `passkey` | `otp` (§21.2). `webauthn` is the earlier name, read as `passkey`. */
   publishedWith?: string;
   // ── a decision under a v0.4 policy, continued (v0.4 §15.7) ──
   /** §15.7.2 — `false` when the call named no definition of the tool, its agent being a host that proves none. */

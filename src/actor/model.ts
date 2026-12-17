@@ -540,7 +540,7 @@ export interface InstalledApp {
   digestSRI: string;
   /** The member, or the platform's DID for an update taken under `autoUpdate`. */
   by: string;
-  /** `webauthn` | `otp`, or `vetted` for an update Humanos applied. */
+  /** `passkey` | `otp`, or `vetted` for an update Humanos applied. An earlier `webauthn` is read as `passkey`. */
   with: string;
   event: string;
   /** `test` or `production`, set by the install and never moved. */
@@ -558,7 +558,9 @@ const sameSet = (a: readonly string[], b: readonly string[]): boolean => a.lengt
 const isAppUrn = (v: unknown): v is string => typeof v === "string" && v.startsWith("urn:via:app:");
 const isInstallationUrn = (v: unknown): v is string => typeof v === "string" && v.startsWith("urn:via:installation:") && v.length > "urn:via:installation:".length;
 const isText = (v: unknown): v is string => typeof v === "string" && v.length > 0;
-const isMemberConfirmation = (v: unknown): v is string => v === "webauthn" || v === "otp";
+/** `passkey` or `otp`; `webauthn`, the earlier name, is read as `passkey` (v0.3 §17.2) and no longer written. */
+const isMemberConfirmation = (v: unknown): v is string => v === "passkey" || v === "webauthn" || v === "otp";
+const confirmedWith = (v: unknown): string => (v === "webauthn" ? "passkey" : (v as string));
 
 /**
  * §5 — a keyed `ASSURANCE_UPDATED` lowers or keeps every rung field; it never raises one or names a new root.
@@ -895,7 +897,7 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         subject.apps = {
           ...subject.apps,
           [d.installation]: {
-            app: d.app, publisher, version: d.version, digestSRI: d.digestSRI, by, with: how as string, event: eventChainLink(e),
+            app: d.app, publisher, version: d.version, digestSRI: d.digestSRI, by, with: confirmedWith(how), event: eventChainLink(e),
             ...(environment ? { environment: environment as string } : {}),
             ...(credentials ? { credentials: credentials as string } : {}),
             ...(features ? { features } : {}),

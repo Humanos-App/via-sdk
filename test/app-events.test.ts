@@ -29,11 +29,11 @@ function chain(subject: string, steps: Step[]): ViaEvent[] {
   return out;
 }
 const genesis = (actorType: string, subject: string): Step => ["ACTOR_REGISTERED", { actorType, keyId: `${subject}#key-1`, publicKeyMultibase: "z6MkAcme", bootstrapAnchor: "manual" }, HUMANOS];
-const installed = (over: Record<string, unknown> = {}, issuer = ORG): Step => ["APP_INSTALLED", { installation: INST, app: APP, publisher: HUMANOS, version: 3, digestSRI: "sha256-v3", installedBy: ANA, installedWith: "webauthn", ...over }, issuer];
-const updated = (over: Record<string, unknown> = {}): Step => ["APP_UPDATED", { installation: INST, app: APP, version: 4, digestSRI: "sha256-v4", updatedBy: ANA, updatedWith: "webauthn", ...over }, ORG];
+const installed = (over: Record<string, unknown> = {}, issuer = ORG): Step => ["APP_INSTALLED", { installation: INST, app: APP, publisher: HUMANOS, version: 3, digestSRI: "sha256-v3", installedBy: ANA, installedWith: "passkey", ...over }, issuer];
+const updated = (over: Record<string, unknown> = {}): Step => ["APP_UPDATED", { installation: INST, app: APP, version: 4, digestSRI: "sha256-v4", updatedBy: ANA, updatedWith: "passkey", ...over }, ORG];
 const uninstalled = (over: Record<string, unknown> = {}): Step => ["APP_UNINSTALLED", { installation: INST, app: APP, uninstalledBy: ANA, uninstalledWith: "otp", ...over }, ORG];
-const assigned = (over: Record<string, unknown> = {}, issuer = ORG): Step => ["APP_ASSIGNED", { installation: INST, app: APP, assignedBy: ANA, assignedWith: "webauthn", ...over }, issuer];
-const unassigned = (over: Record<string, unknown> = {}): Step => ["APP_UNASSIGNED", { installation: INST, app: APP, unassignedBy: ANA, unassignedWith: "webauthn", ...over }, ORG];
+const assigned = (over: Record<string, unknown> = {}, issuer = ORG): Step => ["APP_ASSIGNED", { installation: INST, app: APP, assignedBy: ANA, assignedWith: "passkey", ...over }, issuer];
+const unassigned = (over: Record<string, unknown> = {}): Step => ["APP_UNASSIGNED", { installation: INST, app: APP, unassignedBy: ANA, unassignedWith: "passkey", ...over }, ORG];
 const org = (...steps: Step[]) => foldActorChain(chain(ORG, [genesis("organization", ORG), ...steps]));
 const agent = (...steps: Step[]) => foldActorChain(chain(AGENT, [genesis("agent", AGENT), ["ACTOR_AFFILIATED", { operator: { org: ORG, relation: "operates" } }, ORG], ...steps]));
 const refused = (r: ReturnType<typeof foldActorChain>) => (r.ok ? "folded" : r.reason);
@@ -46,7 +46,12 @@ describe("an app on an organization's chain (§13.2)", () => {
 
   it("records the version installed, who took it and how", () => {
     const r = org(installed());
-    expect(r.ok && r.subject.apps).toEqual({ [INST]: { app: APP, publisher: HUMANOS, version: 3, digestSRI: "sha256-v3", by: ANA, with: "webauthn", event: expect.any(String) } });
+    expect(r.ok && r.subject.apps).toEqual({ [INST]: { app: APP, publisher: HUMANOS, version: 3, digestSRI: "sha256-v3", by: ANA, with: "passkey", event: expect.any(String) } });
+  });
+
+  it("reads an install signed with `webauthn`, the earlier name, as `passkey`", () => {
+    const r = org(installed({ installedWith: "webauthn" }));
+    expect(r.ok && r.subject.apps?.[INST]?.with).toBe("passkey");
   });
 
   it("follows an update by a member, then one Humanos applied, and says which", () => {
@@ -178,12 +183,17 @@ describe("buildAppEvent", () => {
 
   it("signs an install as the organization, with the member's passkey result, and the fold reads what it built", async () => {
     const first = chain(ORG, [genesis("organization", ORG)]);
-    const ev = buildAppEvent({ event: "APP_INSTALLED", org: ORG, installation: INST, app: APP, publisher: HUMANOS, version: 3, digestSRI: "sha256-v3", by: ANA, with: "webauthn", confirmation, previousEvent: eventChainLink(first[0]!) }, signer);
+    const ev = buildAppEvent({ event: "APP_INSTALLED", org: ORG, installation: INST, app: APP, publisher: HUMANOS, version: 3, digestSRI: "sha256-v3", by: ANA, with: "passkey", confirmation, previousEvent: eventChainLink(first[0]!) }, signer);
     expect((await verifyEvent(ev, async () => key.publicKey)).valid).toBe(true);
     expect(ev.issuer).toBe(ORG);
-    expect(ev.credentialSubject).toMatchObject({ id: ORG, event: "APP_INSTALLED", installation: INST, app: APP, publisher: HUMANOS, version: 3, digestSRI: "sha256-v3", installedBy: ANA, installedWith: "webauthn", confirmation });
+    expect(ev.credentialSubject).toMatchObject({ id: ORG, event: "APP_INSTALLED", installation: INST, app: APP, publisher: HUMANOS, version: 3, digestSRI: "sha256-v3", installedBy: ANA, installedWith: "passkey", confirmation });
     const r = foldActorChain([...first, ev]);
     expect(r.ok && r.subject.apps?.[INST]?.version).toBe(3);
+  });
+
+  it("writes `passkey` when a caller still says `webauthn`, the earlier name", () => {
+    const ev = buildAppEvent({ event: "APP_INSTALLED", org: ORG, installation: INST, app: APP, publisher: HUMANOS, version: 3, digestSRI: "sha256-v3", by: ANA, with: "webauthn", confirmation }, signer);
+    expect(ev.credentialSubject).toMatchObject({ installedWith: "passkey", confirmation });
   });
 
   it("writes an assignment on the agent's chain, signed by the organization", () => {
@@ -213,7 +223,7 @@ describe("buildAppEvent", () => {
   });
 
   it("refuses what the fold would refuse, before anything is signed", () => {
-    const base = { org: ORG, installation: INST, app: APP, by: ANA, with: "webauthn" as const };
+    const base = { org: ORG, installation: INST, app: APP, by: ANA, with: "passkey" as const };
     expect(() => buildAppEvent({ ...base, event: "APP_UNINSTALLED", app: "wallets" }, signer)).toThrow(/urn:via:app/);
     expect(() => buildAppEvent({ ...base, event: "APP_UNINSTALLED", by: "" }, signer)).toThrow(/names who did it/);
     expect(() => buildAppEvent({ ...base, event: "APP_INSTALLED", publisher: HUMANOS, version: 1, digestSRI: "sha256-a", with: "vetted" }, signer)).toThrow(/only an update is `vetted`/);

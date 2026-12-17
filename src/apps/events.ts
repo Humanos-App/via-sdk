@@ -16,7 +16,9 @@ export const isInstallationUrn = (value: unknown): value is string =>
   typeof value === "string" && value.startsWith(INSTALLATION_URN) && value.length > INSTALLATION_URN.length;
 
 /** How a member confirmed, as for publishing a policy (v0.3 §21.2). */
-export type MemberConfirmation = "webauthn" | "otp";
+export type MemberConfirmation = "passkey" | "otp";
+/** The earlier name of `passkey` (v0.3 §17.2): accepted from a caller and on a chain, never written. */
+export const DEPRECATED_PASSKEY_NAME = "webauthn";
 /** §13.2 — an update Humanos applied itself, under the policy's `autoUpdate` for that app. */
 export const VETTED = "vetted";
 
@@ -33,7 +35,7 @@ interface AppEventBase {
   /** The member who did it, by person DID. For an update Humanos applied: the platform's DID. */
   by: string;
   /** How they confirmed. `vetted` only on an update. */
-  with: MemberConfirmation | typeof VETTED;
+  with: MemberConfirmation | typeof VETTED | typeof DEPRECATED_PASSKEY_NAME;
   /** The member's passkey result, when a passkey confirmed. */
   confirmation?: Confirmation;
   eventId?: string;
@@ -62,11 +64,13 @@ export function buildAppEvent(input: BuildAppEventInput, signer: EventSigner): V
   if (typeof input.app !== "string" || !input.app.startsWith("urn:via:app:")) throw new TypeError("VIA: an app is named by its urn:via:app URN (v0.4 §13.2)");
   if (!isInstallationUrn(input.installation)) throw new TypeError("VIA: an app's event names the installation by its urn:via:installation URN (v0.4 §13.2)");
   if (!input.by) throw new TypeError("VIA: an app's event names who did it (v0.4 §13.2)");
-  const member = input.with === "webauthn" || input.with === "otp";
-  if (!member && !(input.event === "APP_UPDATED" && input.with === VETTED)) {
+  // v0.4 writes `passkey` and never `webauthn` (2026-12-17): a caller's earlier name is written as the new one.
+  const how = input.with === DEPRECATED_PASSKEY_NAME ? "passkey" : input.with;
+  const member = how === "passkey" || how === "otp";
+  if (!member && !(input.event === "APP_UPDATED" && how === VETTED)) {
     throw new TypeError("VIA: an app's event is confirmed with a passkey or a code; only an update is `vetted` (v0.4 §13.2)");
   }
-  if (input.confirmation && input.with !== "webauthn") throw new TypeError("VIA: `confirmation` is a passkey's result: none beside a code or a vetted update (v0.4 §13.2)");
+  if (input.confirmation && how !== "passkey") throw new TypeError("VIA: `confirmation` is a passkey's result: none beside a code or a vetted update (v0.4 §13.2)");
   const versioned = input.event === "APP_INSTALLED" || input.event === "APP_UPDATED";
   if (versioned && (!Number.isInteger(input.version) || input.version < 1 || !input.digestSRI)) {
     throw new TypeError("VIA: an install or an update names the manifest's version and its digest (v0.4 §13.2)");
@@ -103,7 +107,7 @@ export function buildAppEvent(input: BuildAppEventInput, signer: EventSigner): V
     ...(input.event === "APP_INSTALLED" && input.credentials ? { credentials: input.credentials } : {}),
     ...(versioned && input.features ? { features: input.features } : {}),
     [`${verb}By`]: input.by,
-    [`${verb}With`]: input.with,
+    [`${verb}With`]: how,
     ...(input.confirmation ? { confirmation: input.confirmation } : {}),
   });
   return signEvent(ev, signer);
