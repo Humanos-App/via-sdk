@@ -96,8 +96,6 @@ const GOLDEN: Record<string, ViaEvent[]> = {
     ["RUNTIME_ATTESTED", { runtime: { class: "tee", mechanism: "nitro", measurementId: "m-golden" } }],
     ["KEY_REVOKED", { keyId: `${AGENT}#key-2` }],
     ["FORK_DETECTED", { evidence: "sha256-fork" }],
-    // Reserved: written by a pre-release v0.4 build, removed on 2026-12-10. Accepted, and folds nothing.
-    ["ACTOR_VERSION_SET", { specVersion: "0.4", movedBy: PERSON, movedWith: "webauthn" }, ORG],
     // v0.4 §13.2 — two apps given to the agent by its organization, one taken back.
     ["APP_ASSIGNED", { installation: "urn:via:installation:golden-wallets", app: "urn:via:app:golden-wallets", assignedBy: PERSON, assignedWith: "webauthn" }, ORG],
     ["APP_ASSIGNED", { installation: "urn:via:installation:golden-screen", app: "urn:via:app:golden-screen", assignedBy: PERSON, assignedWith: "otp" }, ORG],

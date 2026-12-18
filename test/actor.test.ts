@@ -612,6 +612,12 @@ describe("foldActorChain — pointer and evidence events", () => {
     ["ACTOR_REGULATED", { licence: "PT-INS-1234" }],
     // The name the kind had before 2026-10-11 is no alias of anything any more.
     ["REGULATORY", { licence: "PT-INS-1234" }],
+    // 4.6 lists none of these: a mandate past `validUntil` gets no event, v0.4 has no step-up, and no agent is under a
+    // version.
+    ["ACTOR_VERSION_SET", { specVersion: "0.4" }],
+    ["EXPIRE", {}],
+    ["STEP_UP_APPROVED", { stepUp: { id: "urn:via:stepup:x" } }],
+    ["STEP_UP_DECLINED", { stepUp: { id: "urn:via:stepup:x" } }],
   ])("refuses a chain that carries %s: `unknown_event_type`", (kind, detail) => {
     const refused = foldActorChain(chain((p) => ev(kind, detail, { prev: p })));
     expect(refused).toMatchObject({ ok: false, reason: "unknown_event_type", at: 1 });

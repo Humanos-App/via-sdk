@@ -7,6 +7,7 @@ import type { Confirmation, GrantorBinding } from "../grantor/binding.js";
 import type { RuleEvaluation } from "../cel/evaluate.js";
 import type { LimitEvaluation } from "../limits/types.js";
 import { didFromUrl } from "../did/web.js";
+import { isSupportedSpecVersion } from "../version.js";
 import { stampMandate, type ResolvePublicKey } from "../mandate/build.js";
 import {
   TYPE_VC,
@@ -34,13 +35,7 @@ export interface EventFields {
    * each entry is `{ in, app?, tool?, expression, passed }`: the rule's own CEL in place of a name (v0.4 §15.8).
    */
   evaluations?: Array<RuleEvaluation | LimitEvaluation>;
-  /** v0.3 — the call's inputs. A `"0.4"` decision writes `params`. */
-  executionParams?: Record<string, unknown>;
   targetVerifier?: string;
-  /** §20.3 — which machinery governed a `VERIFICATION_*` decision. */
-  enforcement?: string;
-  /** §2.2/§17.4 — `{ id, method, termsDigest, tool }` on `STEP_UP_*`; the reference on a `VERIFICATION_*`. */
-  stepUp?: Record<string, unknown>;
   /**
    * §20.6 — `{ id, version, verdict }` of the reviewer that took part. On a `"0.4"` decision (v0.4 §15.8) it is the
    * whole of what the reviewer did: `verdict` is `agreed` | `not_enforcing` | `unavailable` | `denied` | `unsettled`.
@@ -102,11 +97,7 @@ export interface EventFields {
   /** How the member confirmed: `passkey` | `otp` (§21.2). `webauthn` is the earlier name, read as `passkey`. */
   publishedWith?: string;
   // ── a decision under a v0.4 policy, continued (v0.4 §15.7) ──
-  /**
-   * v0.4 §15.8 — the version of the document the event is about. `"0.4"` for a decision or an outcome under a v0.4
-   * policy or mandate: it then takes `agent { keyId, assurance, binding, root, verifiedAt }`, and its `validFrom` is
-   * written in UTC with milliseconds (§15.11).
-   */
+  /** Accepted so a caller may state it: every event is written `"0.4"`, the only version (11.2). */
   specVersion?: "0.4";
   /** v0.4 §15.8 — on a `"0.4"` decision only: the key that made the call and how it was graded. */
   agent?: { keyId?: string; assurance: string; binding: string; root?: string; verifiedAt: string };
@@ -214,8 +205,8 @@ export interface BuildEventInput extends EventFields {
   credentialDigest?: string;
 }
 
-/** Fields a `"0.3"` event never carries (v0.3 §2.0). A builder refuses them rather than write them. */
-const NOT_V03_FIELDS = ["actor", "agent", "role"] as const;
+/** Fields no event carries: its signer is its `issuer` (4.1). A builder refuses them rather than write them. */
+const NOT_EVENT_FIELDS = ["actor", "role"] as const;
 
 /** A credential to content-bind against — a mandate, an event, or any VC-shaped object. */
 export type BindableCredential = Record<string, unknown> | object;
@@ -234,15 +225,12 @@ export function credentialDigestOf(credential: BindableCredential): string {
  * Otherwise it is reference-bound (commits only to `credentialSubject.id`).
  */
 export function buildEvent(input: BuildEventInput): ViaEvent {
-  const { eventId, subject, event, issuer, validFrom, previousEvent, credential, credentialDigest: given, specVersion, ...fields } = input;
-  const v04 = specVersion === "0.4";
-  for (const name of NOT_V03_FIELDS) {
-    // v0.4 §15.8 — a `"0.4"` decision names the key that made the call in `agent`; nothing else does.
-    if (v04 && name === "agent") continue;
-    if (name in fields) throw new Error(`a "0.3" event carries no \`${name}\` (v0.3 §2.0)`);
+  const { eventId, subject, event, issuer, validFrom, previousEvent, credential, credentialDigest: given, specVersion: _stated, ...fields } = input;
+  for (const name of NOT_EVENT_FIELDS) {
+    if (name in fields) throw new Error(`an event carries no \`${name}\`: its signer is its issuer`);
   }
   // Never defaulted: an event that says Humanos and is signed by someone else is refused by a verifier.
-  if (!issuer) throw new Error("an event states its issuer — the DID that signs it (v0.3 §2)");
+  if (!issuer) throw new Error("an event states its issuer — the DID that signs it");
   const credentialDigest = given ?? (credential ? credentialDigestOf(credential) : undefined);
   // The kind's own fields, directly in credentialSubject (§2.0); an absent or empty value is left out.
   const detail = Object.fromEntries(
@@ -252,10 +240,10 @@ export function buildEvent(input: BuildEventInput): ViaEvent {
     "@context": [...VIA_CONTEXTS],
     id: eventId ?? viaUrn("event"),
     type: [TYPE_VC, TYPE_VIA_EVENT],
-    specVersion: v04 ? "0.4" : (VIA_SPEC_VERSION as SpecVersion),
+    specVersion: VIA_SPEC_VERSION as SpecVersion,
     issuer,
-    // v0.4 §15.11 — a time is written in UTC with milliseconds; a v0.3 event keeps the form it was given.
-    validFrom: v04 && validFrom ? new Date(validFrom).toISOString() : (validFrom ?? new Date().toISOString()),
+    // A time is written in UTC with milliseconds, whatever form it was given in.
+    validFrom: (validFrom ? new Date(validFrom) : new Date()).toISOString(),
     credentialSubject: {
       id: subject,
       event,
@@ -298,6 +286,8 @@ export async function verifyEvent(
   opts?: { credential?: BindableCredential },
 ): Promise<{ valid: boolean; reason?: string }> {
   if (!event.proof) return { valid: false, reason: "event has no proof" };
+  // 11.2 — an event of another version is refused before its signature is read.
+  if (!isSupportedSpecVersion(event.specVersion)) return { valid: false, reason: "unsupported_spec_version" };
   // What was signed, not only who signed it: a correctly signed artifact of another kind is not an event.
   if (!Array.isArray(event.type) || !event.type.includes(TYPE_VIA_EVENT)) return { valid: false, reason: "type_invalid" };
   let sigValid: boolean;
@@ -408,11 +398,13 @@ export async function auditEventChain(
   }
 
   const allValid = audited.every((a) => a.signatureValid && a.chainLinkValid);
-  const ok = walk.ok && allValid;
+  // 11.2 — one event of another version and the chain is refused; verifyEvent already marked it invalid.
+  const versionOk = events.every((e) => isSupportedSpecVersion(e.specVersion));
+  const ok = walk.ok && allValid && versionOk;
   return {
     credentialUrn,
     ok,
-    reason: ok ? undefined : !walk.ok ? walk.reason : "signature_or_link_invalid",
+    reason: ok ? undefined : !versionOk ? "unsupported_spec_version" : !walk.ok ? walk.reason : "signature_or_link_invalid",
     eventCount: events.length,
     events: audited,
   };

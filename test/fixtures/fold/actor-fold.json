@@ -57,7 +57,7 @@
         "urn:via:installation:golden-wallets": {
           "app": "urn:via:app:golden-wallets",
           "assignedBy": "did:web:humanos.tech:user:golden-email",
-          "event": "sha256-N8/PFypKFeUKntz26BCExeevtfOtAySAa1J3BDvAeZ8="
+          "event": "sha256-9D2y5Xc/HlJ6tyIPSbqxTluZi74J+fGXyeHDsEQ6BVg="
         }
       },
       "assurance": "hardware",

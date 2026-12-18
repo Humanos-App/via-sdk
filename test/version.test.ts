@@ -25,6 +25,8 @@ import {
   stampMandate,
   verify,
   verifyAccreditation,
+  verifyEvent,
+  auditEventChain,
   type Ed25519KeyPair,
   type VerifyDeps,
   type ViaEvent,
@@ -192,5 +194,25 @@ describe("an event marked 0.3 is refused (v0.4 §11.2)", () => {
     );
     expect(r).toMatchObject({ ok: false, accreditation: { level: "unverified" } });
     expect(r.detail).toContain("unsupported_spec_version");
+  });
+
+  it("by verifyEvent and auditEventChain, though its signature holds", async () => {
+    const issue = signEvent(
+      buildEvent({ subject: "urn:via:credential:x", event: "ISSUE", issuer: VIA_PLATFORM_DID, previousEvent: null }),
+      signer,
+    );
+    const key = () => registrar.publicKey;
+    expect(await verifyEvent(issue, key)).toEqual({ valid: true });
+    expect(await verifyEvent(resign(issue), key)).toEqual({ valid: false, reason: "unsupported_spec_version" });
+    const audit = await auditEventChain("urn:via:credential:x", [resign(issue)], key);
+    expect(audit).toMatchObject({ ok: false, reason: "unsupported_spec_version" });
+  });
+});
+
+describe("an event is written as v0.4 wants it", () => {
+  it("its validFrom in UTC with milliseconds, whatever form it was given in", () => {
+    const e = buildEvent({ subject: "urn:via:credential:x", event: "ISSUE", issuer: VIA_PLATFORM_DID, validFrom: "2026-12-18T10:00:00Z" });
+    expect(e.validFrom).toBe("2026-12-18T10:00:00.000Z");
+    expect(e.specVersion).toBe("0.4");
   });
 });

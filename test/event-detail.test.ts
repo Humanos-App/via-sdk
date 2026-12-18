@@ -41,7 +41,6 @@ beforeAll(() => {
 const DETAILS = {
   reason: "step_up_satisfied",
   evaluations: [{ rule: "amount_limit", result: "pass" as const }],
-  executionParams: { tool: "slack_send_message" },
   targetVerifier: "did:web:verifier.example",
   keyIdEvaluated: "did:web:humanos.tech:agent:a#key-1",
   assuranceEvaluated: "hardware",
@@ -49,13 +48,6 @@ const DETAILS = {
   revocationReason: "struck_off",
   operator: { org: "did:web:acme.com", relation: "employee" },
   accreditation: { level: "verified" },
-  stepUp: {
-    id: "urn:via:stepup:0199a0d0-0000-7000-8000-000000000002",
-    method: "webauthn",
-    termsDigest: "sha384-abc",
-    tool: "slack_send_message",
-  },
-  enforcement: "semantic",
   review: { id: "reys", version: "2026-09-14", verdict: "entailed" },
 } satisfies Partial<BuildChainedEventInput>;
 
@@ -73,21 +65,21 @@ describe("buildChainedEvent detail pass-through", () => {
     }
   });
 
-  it("§2.2: the step-up reference is inside the signature, not beside it", async () => {
+  it("a detail is inside the signature, not beside it", async () => {
     const signed = buildChainedEvent({
       subject: URN,
       event: "VERIFICATION_APPROVED",
       previous: null,
-      stepUp: DETAILS.stepUp,
+      review: DETAILS.review,
       signer: { privateKey: platform.privateKey, verificationMethod: VM },
     });
-    expect(signed.credentialSubject.stepUp).toEqual(DETAILS.stepUp);
+    expect(signed.credentialSubject.review).toEqual(DETAILS.review);
     expect((await verifyEvent(signed, () => platform.publicKey)).valid).toBe(true);
 
-    // Tampering with the reference breaks the proof — the audit claim §2.2 rests on.
+    // Tampering with the detail breaks the proof.
     const forged = {
       ...signed,
-      credentialSubject: { ...signed.credentialSubject, stepUp: { ...DETAILS.stepUp, method: "otp" } },
+      credentialSubject: { ...signed.credentialSubject, review: { ...DETAILS.review, verdict: "denied" } },
     };
     expect((await verifyEvent(forged, () => platform.publicKey)).valid).toBe(false);
   });
@@ -112,8 +104,8 @@ describe("buildChainedEvent detail pass-through", () => {
     expect(buildEvent({ ...input, issuer: "did:web:humanos.tech:user:ana" }).issuer).toBe("did:web:humanos.tech:user:ana");
   });
 
-  // @refusal v0.3 §2.0: a "0.3" event carries no `actor`, no `agent` wrapper and no `role`.
-  it.each(["actor", "agent", "role"])("refuses to write %s", (name) => {
+  // @refusal 4.1: an event's signer is its `issuer`; no event carries an `actor` or a `role`.
+  it.each(["actor", "role"])("refuses to write %s", (name) => {
     expect(() =>
       buildChainedEvent({
         subject: URN,

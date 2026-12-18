@@ -305,15 +305,12 @@ export const EVENT_SCOPE = {
   STAMP: "credential",
   REVOKE: "credential",
   CANCEL: "credential",
-  EXPIRE: "credential",
   EXHAUST: "credential",
   VP_CREATED: "credential",
   VERIFICATION_APPROVED: "credential",
   VERIFICATION_DENIED: "credential",
   ACTION_COMPLETED: "credential",
   ACTION_FAILED: "credential",
-  STEP_UP_APPROVED: "credential",
-  STEP_UP_DECLINED: "credential",
   // actor-scoped — about the actor itself
   ACTOR_REGISTERED: "actor",
   KEY_ADDED: "actor",
@@ -331,7 +328,6 @@ export const EVENT_SCOPE = {
   ACTOR_MERGED: "actor",
   RUNTIME_ATTESTED: "actor",
   POLICY_PUBLISHED: "actor",
-  ACTOR_VERSION_SET: "actor",
   APP_INSTALLED: "actor",
   APP_UPDATED: "actor",
   APP_UNINSTALLED: "actor",
@@ -505,8 +501,7 @@ export function actorSummaryFloor(
  * organization's `policy`, refused on another actor, `policy_on_non_organization`, or out of sequence,
  * `policy_invalid`; 18 = `ACTOR_VERSION_SET` folded into an agent's `version` and a `POLICY_PUBLISHED`'s protocol
  * version into `policies`; 19 = both removed (v0.4 §15.7.1, 2026-12-10): one policy in force, no agent under a
- * version. `ACTOR_VERSION_SET` is reserved: a chain a pre-release build wrote one on still folds, and it folds
- * nothing. A `specVersion` on a `POLICY_PUBLISHED` is an unknown field, ignored. Also 19: the five `APP_` kinds
+ * version. `ACTOR_VERSION_SET` stayed reserved, folding nothing, until 23. A `specVersion` on a `POLICY_PUBLISHED` is an unknown field, ignored. Also 19: the five `APP_` kinds
  * (v0.4 §13.2) folded into an organization's `apps` and an agent's `assignedApps`, refused on another actor,
  * `app_on_non_organization` / `app_on_non_agent`, or when not the organization's to sign, out of order or
  * misshapen, `app_invalid`; 20 = an installation's environment and features (v0.4 §13.2, 2026-12-14); 21 = its account
@@ -514,7 +509,8 @@ export function actorSummaryFloor(
  * `DELEGATED`, `SNAPSHOT_ISSUED` and `ACTOR_REGULATED` (`REGULATORY`) are no longer kinds: a chain that carries one
  * is refused `unknown_event_type` where it folded before, state-neutral (v0.4 §15.11, 2026-12-18); 23 = v0.4 alone
  * (§11.2): an event of another version is refused, `unsupported_spec_version`, and an accreditation or an
- * affiliation naming its lapse `expiresAt` is refused, `accreditation_invalid` / `affiliation_invalid` — a record
+ * affiliation naming its lapse `expiresAt` is refused, `accreditation_invalid` / `affiliation_invalid`, and `EXPIRE`,
+ * `STEP_UP_APPROVED`, `STEP_UP_DECLINED` and `ACTOR_VERSION_SET` are no longer kinds, `unknown_event_type` — a record
  * an older fold wrote from such a chain is not a seed.
  *
  * A stored record (a checkpoint) is only as current as the fold that wrote it. Seeding a fold from
@@ -917,9 +913,6 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         }
         break;
       }
-      case "ACTOR_VERSION_SET":
-        // reserved; "the version an agent is under" was removed from v0.4 §15.7.1 (2026-12-10) — accepted, nothing folded
-        break;
       case "ACTOR_AFFILIATED": {
         // §3.4: on a person's (`user`) chain it is reserved — a person's affiliation is parked in
         // v0.4 §12 — and folds nothing. An `operator` here would make §18.5 project the org's

@@ -25,11 +25,8 @@ export const EVENT_TYPES = [
   "STAMP",
   "REVOKE",
   // Terminal by the mandate's own signed limits; actor = platform (observer, not authority).
-  // EXPIRE: `validUntil` passed. EXHAUST (§19 Bounded-Use): the last `maxExecutions` use was spent —
-  // a distinct type, not EXPIRE (whose claim the still-future signed `validUntil` would contradict
-  // for an early exhaustion) and not REVOKE (which asserts "withdrawn" about a mandate used exactly
-  // as agreed).
-  "EXPIRE",
+  // EXHAUST (§19 Bounded-Use): the last `maxExecutions` use was spent — not REVOKE (which asserts
+  // "withdrawn" about a mandate used exactly as agreed). A mandate past `validUntil` gets no event (4.6).
   "EXHAUST",
   "CANCEL",
   "VP_CREATED",
@@ -44,11 +41,6 @@ export const EVENT_TYPES = [
   // CREDENTIAL-scoped: they name a credential URN, never an actor DID.
   "ACTION_COMPLETED",
   "ACTION_FAILED",
-  // v0.3 §17.4 — the grantor's fresh co-sign of ONE call (or their refusal): a consent act like
-  // ACCEPT/REJECT, credential-scoped, the grantor as actor. What a VERIFICATION_APPROVED that
-  // rested on a step-up references (§9.9).
-  "STEP_UP_APPROVED",
-  "STEP_UP_DECLINED",
   // v0.3 §3.4 — the ACTOR-SCOPED lifecycle taxonomy (subject = the actor DID,
   // not a credential URN). Lifecycle-only: per-action and per-boot facts stay
   // off the actor chain (v0.3 §2/§9.5).
@@ -78,9 +70,6 @@ export const EVENT_TYPES = [
   // v0.3 §21.2 — a new version of an organization's `VIAPolicy`, signed by the organization and accepted
   // by a member (`publishedBy`). Rare by design: a change of rules, never a call (§9.5).
   "POLICY_PUBLISHED",
-  // reserved; "the version an agent is under" was removed from v0.4 §15.7.1 (2026-12-10) — accepted on a chain a
-  // pre-release build wrote one on, state-neutral, never written
-  "ACTOR_VERSION_SET",
   // v0.4 §13.2 (2026-12-10) — an app installed, updated or uninstalled by an ORGANIZATION, on its own chain; and an
   // app given to an AGENT or taken from it, on the agent's chain. All signed by the organization. Grants and their
   // ends: the only record of both.
