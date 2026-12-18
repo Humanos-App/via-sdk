@@ -122,6 +122,19 @@ describe("§18 O1–O4 + the ∧ composition", () => {
     expect(r.accreditation.level).toBe("unverified");
   });
 
+  // v0.4 §15.11 (2026-12-18): an affiliation writes no `operator.relation` — an agent acts only for the organization
+  // that operates it. One written since v0.3 carries it, and is read as written.
+  it("an affiliation written with no relation is the operator's own, and inherits as one", async () => {
+    const plain = buildAffiliation({ subject: AGENT, org: ACME }, { privateKey: acme.privateKey, verificationMethod: VM_ACME });
+    expect(plain.credentialSubject.operator).toEqual({ org: ACME });
+    const r = await verifyAccreditation({ agentDid: AGENT, accreditation: acmeVerified(), affiliation: plain }, { resolvePublicKey, now });
+    expect(r).toMatchObject({ ok: true, accreditation: { level: "verified" } });
+    // v0.3's relation is still written when a caller gives one, and still compared.
+    expect(acmeLink().credentialSubject.operator).toEqual({ org: ACME, relation: "operates" });
+    const vouched = buildAffiliation({ subject: AGENT, org: ACME, relation: "vouches" }, { privateKey: acme.privateKey, verificationMethod: VM_ACME });
+    expect((await verifyAccreditation({ agentDid: AGENT, accreditation: acmeVerified(), affiliation: vouched }, { resolvePublicKey, now })).reason).toBe("affiliation_invalid");
+  });
+
   it("affiliation naming a different org than the credential → affiliation_invalid", async () => {
     const other = buildAffiliation(
       { subject: AGENT, org: "did:web:other.example", relation: "operates" },

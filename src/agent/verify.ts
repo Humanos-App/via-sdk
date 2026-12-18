@@ -38,10 +38,10 @@ export interface PopCheckInput {
   policy?: string;
   action: string;
   params: Record<string, unknown>;
-  /** v0.4 §15.3 — under a v0.4 policy: the hash of the definition the call was made from, which the proof covers. */
-  toolHash?: string;
-  /** v0.4 §15.7.2 — `false` for an agent that proves no definition: the proof is over `limitsUnprovenActionHash`. */
-  toolProven?: false;
+  /** v0.4 §15.3 — under a v0.4 policy: the digest of the definition the call was made from, which the proof covers. */
+  toolDigest?: string;
+  /** v0.4 §15.7.2 — `true` for an agent that proves no definition: the proof is over `limitsUnprovenActionHash`. */
+  toolUnproven?: true;
 }
 export interface PopCheckDeps {
   /**
@@ -93,10 +93,10 @@ export async function verifyAgentBinding(input: PopCheckInput, deps: PopCheckDep
   if (nonce !== "ok") return { ok: false, reason: nonce as AgentReasonCode };
 
   const expected =
-    input.toolProven === false
-      ? limitsUnprovenActionHash(input.policy ? { policy: input.policy } : { mandateId: input.mandateId! }, input.action, input.params)
-      : input.toolHash !== undefined
-      ? limitsActionHash(input.policy ? { policy: input.policy } : { mandateId: input.mandateId! }, input.action, input.params, input.toolHash)
+    input.toolUnproven === true
+      ? limitsUnprovenActionHash(input.policy ? { policy: input.policy } : { mandate: input.mandateId! }, input.action, input.params)
+      : input.toolDigest !== undefined
+      ? limitsActionHash(input.policy ? { policy: input.policy } : { mandate: input.mandateId! }, input.action, input.params, input.toolDigest)
       : input.policy
         ? policyActionHash(input.policy, input.action, input.params)
         : actionHash(input.mandateId!, input.action, input.params);

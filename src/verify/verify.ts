@@ -4,6 +4,7 @@ import type { RuleEvaluation } from "../cel/evaluate.js";
 import { domainMatches } from "../presentation/vp.js";
 import { isSupportedSpecVersion, type DetectedSpecVersion } from "../version.js";
 import { consentIssues } from "../limits/consent.js";
+import { agentRefsOf, authorizedDIDsOf } from "../limits/mandate.js";
 import { MAX_EXECUTIONS_REACHED, unsupportedCriticalExtension } from "../mandate/build.js";
 import type { CredentialStatus, VerifiablePresentation } from "../types.js";
 
@@ -77,14 +78,17 @@ async function verifyVpSignature(vp: VerifiablePresentation, deps: VerifyDeps): 
 /**
  * v0.4 §15 — a presented consent of v0.4's shape. §0.8's steps that read no action: the issuer's record (status,
  * the window), who may read it, the audience. It carries no rules, so there is nothing to evaluate. A mandate that
- * binds an agent is refused `pop_invalid`, as §16.10 has it; any other document marked 0.4 is not a consent, and is
- * refused as a version this path does not read.
+ * binds an agent is refused `pop_invalid`, as §16.10 has it; a consent that carries `tools` is refused
+ * `consent_invalid` (v0.4 §15.8); any other document marked 0.4 is not a consent, and is refused as a version this
+ * path does not read.
  */
 async function consentChecks(vp: VerifiablePresentation, deps: VerifyDeps): Promise<VerifyResult> {
   const credential = vp.verifiableCredential;
   const urn = credential.id;
   const mandate = credential.credentialSubject?.mandate;
-  if (mandate?.context?.authorizedAgents?.length) return denied("pop_invalid", urn);
+  if (agentRefsOf(credential).length) return denied("pop_invalid", urn);
+  // v0.4 §15.8 — `consent_invalid` is the code for a consent that carries `tools`; the others keep theirs.
+  if (mandate?.tools !== undefined) return denied("consent_invalid", urn);
   if (consentIssues(credential).length) return denied("unsupported_spec_version", urn);
   const refused = await standingChecks(vp, deps);
   if (refused) return denied(refused, urn);
@@ -101,8 +105,9 @@ async function standingChecks(vp: VerifiablePresentation, deps: VerifyDeps): Pro
   if (record.status !== "ACTIVE") return record.exhausted ? MAX_EXECUTIONS_REACHED : `credential_${record.status.toLowerCase()}`;
   const now = deps.now ?? new Date();
   if (record.validFrom && new Date(record.validFrom) > now) return "not_yet_valid";
-  if (record.validUntil && new Date(record.validUntil) < now) return "expired";
-  const authorizedDIDs = record.authorizedDIDs ?? mandate.context.authorizedDIDs;
+  // v0.4 §15.11 — a mandate past `validUntil` is `credential_expired`.
+  if (record.validUntil && new Date(record.validUntil) < now) return "credential_expired";
+  const authorizedDIDs = record.authorizedDIDs ?? authorizedDIDsOf(credential);
   if (!authorizedDIDs.includes(deps.verifier.did)) return "verifier_not_authorized";
   if (vp.proof?.domain) {
     const verifierDomain = deps.verifier.domain ?? verifierDomainOf(deps.verifier.did);

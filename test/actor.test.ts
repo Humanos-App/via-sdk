@@ -596,28 +596,27 @@ describe("foldActorChain — status transitions", () => {
 // ── state-neutral events ─────────────────────────────────────────────────────
 
 describe("foldActorChain — pointer and evidence events", () => {
-  it("FORK_DETECTED, DELEGATED and SNAPSHOT_ISSUED change no state", () => {
+  it("FORK_DETECTED changes no state", () => {
     const before = foldActorChain([genesis()]);
-    const c = chain(
-      (p) => ev("FORK_DETECTED", {}, { prev: p }),
-      (p) => ev("DELEGATED", {}, { prev: p }),
-      (p) => ev("SNAPSHOT_ISSUED", {}, { prev: p }),
-    );
-    const after = foldActorChain(c);
+    const after = foldActorChain(chain((p) => ev("FORK_DETECTED", {}, { prev: p })));
     if (!before.ok || !after.ok) throw new Error("fold failed");
-    // They POINT; any state change arrives via the events they trigger.
+    // It POINTS; any state change arrives via the events it triggers.
     expect(after.subject).toEqual(before.subject);
   });
 
-  // Delegation is parked in v0.4 §8 (2026-10-11): `DELEGATED` stays a reserved kind, so a chain
-  // written by an implementation that delegates still folds here — and nothing of it is folded.
-  it("DELEGATED is reserved: a parent's grant is accepted and folds nothing", () => {
-    const before = foldActorChain([genesis()]);
-    const after = foldActorChain(
-      chain((p) => ev("DELEGATED", { child: "did:web:humanos.tech:agent:child", tools: ["search"], depth: 1 }, { prev: p })),
-    );
-    if (!before.ok || !after.ok) throw new Error("fold failed");
-    expect(after.subject).toEqual(before.subject);
+  // @refusal v0.4 §15.11 (2026-12-18): `DELEGATED`, `SNAPSHOT_ISSUED` and `ACTOR_REGULATED` are no longer kinds. No
+  // production chain carries one, and a fold that met one would have to guess what it means.
+  it.each([
+    ["DELEGATED", { child: "did:web:humanos.tech:agent:child", tools: ["search"], depth: 1 }],
+    ["SNAPSHOT_ISSUED", { sequence: 3 }],
+    ["ACTOR_REGULATED", { licence: "PT-INS-1234" }],
+    // The name the kind had before 2026-10-11 is no alias of anything any more.
+    ["REGULATORY", { licence: "PT-INS-1234" }],
+  ])("refuses a chain that carries %s: `unknown_event_type`", (kind, detail) => {
+    const refused = foldActorChain(chain((p) => ev(kind, detail, { prev: p })));
+    expect(refused).toMatchObject({ ok: false, reason: "unknown_event_type", at: 1 });
+    expect((EVENT_TYPES as readonly string[]).includes(kind)).toBe(false);
+    expect(EVENT_SCOPE).not.toHaveProperty(kind);
   });
 
   // A person's affiliation is parked in v0.4 §12 (2026-10-15): on a person's chain the kind is
@@ -736,15 +735,6 @@ describe("detail fields — each event kind reads the field the spec names", () 
     const g = genesis({ actorType });
     const rt = ev("RUNTIME_ATTESTED", { runtime: { class: "tee" } }, { prev: g });
     expect(foldActorChain([g, rt])).toMatchObject({ ok: false, reason: "runtime_on_non_agent" });
-  });
-
-  // §3.4: "REGULATORY — a regulator's own claim about this actor … Actor-scoped, like AFFILIATION".
-  it("REGULATORY is actor-scoped and state-neutral on the chain", () => {
-    expect(EVENT_SCOPE.ACTOR_REGULATED).toBe("actor");
-    const g = genesis({ actorType: "organization" });
-    const reg = ev("ACTOR_REGULATED", { licence: "PT-INS-1234" }, { prev: g });
-    const r = foldActorChain([g, reg]);
-    expect(r.ok && r.subject.status).toBe("active");
   });
 });
 

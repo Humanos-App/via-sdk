@@ -31,21 +31,27 @@ export interface EventFields {
   // ── about a mandate ──
   /**
    * §2.0 — each rule's result (`pass` | `fail` | `error` | `skip`), as the evaluator returns it. Under a v0.4 policy
-   * a rule has no name: each result names its document, its tool and its position (v0.4 §15.8).
+   * each entry is `{ in, app?, tool?, expression, passed }`: the rule's own CEL in place of a name (v0.4 §15.8).
    */
   evaluations?: Array<RuleEvaluation | LimitEvaluation>;
+  /** v0.3 — the call's inputs. A `"0.4"` decision writes `params`. */
   executionParams?: Record<string, unknown>;
   targetVerifier?: string;
   /** §20.3 — which machinery governed a `VERIFICATION_*` decision. */
   enforcement?: string;
   /** §2.2/§17.4 — `{ id, method, termsDigest, tool }` on `STEP_UP_*`; the reference on a `VERIFICATION_*`. */
   stepUp?: Record<string, unknown>;
-  /** §20.6 — `{ id, version, verdict }` of the reviewer that took part. */
+  /**
+   * §20.6 — `{ id, version, verdict }` of the reviewer that took part. On a `"0.4"` decision (v0.4 §15.8) it is the
+   * whole of what the reviewer did: `verdict` is `agreed` | `not_enforcing` | `unavailable` | `denied` | `unsettled`.
+   */
   review?: Record<string, unknown>;
   /** §9.9 — what the presenting client declared itself to be: `{ declared: true, name, version }`. */
   client?: Record<string, unknown>;
-  /** §2.1 — on `ACTION_*`: the `id` of the `VERIFICATION_APPROVED` the outcome closes. */
+  /** v0.3 §2.1 — on `ACTION_*`: the `id` of the `VERIFICATION_APPROVED` the outcome closes. A `"0.4"` outcome writes `decisionEvent`. */
   decision?: string;
+  /** v0.4 §15.8 — on a `"0.4"` `ACTION_*`: the URN of the event that recorded the decision the outcome closes. */
+  decisionEvent?: string;
   /** §18.2/§18.5 — with `accreditation_revoked`: why the registrar withdrew it. */
   revocationReason?: string;
   /** §0.6.1 — on a `VERIFICATION_APPROVED`: the call's tool is one the version marks unrestricted. */
@@ -64,15 +70,15 @@ export interface EventFields {
   // ── a decision under a v0.4 policy (v0.4 §15.8); it carries no `enforcement` ──
   /** The tool the call presented, as the policy names it: `server/name`, or a capability's name. */
   tool?: string;
-  /** §15.3 — the hash of the definition the call was made from, which its proof covers. */
-  toolHash?: string;
-  /** §15.8 — what the reviewer did: `agreed` | `not_enforcing` | `unavailable`. On a decision under a mandate. */
-  reviewed?: string;
+  /** §15.3 — the digest of the definition the call was made from, which its proof covers. */
+  toolDigest?: string;
+  /** §15.8 — the call's inputs (v0.3's `executionParams`). */
+  params?: Record<string, unknown>;
   /**
-   * §15.8 — `false` on a refusal made before the agent's proof held: no definition named, a proof that is wrong or
-   * replayed, an agent that may not act. The event then claims no rung and no key. The name is *proposed*.
+   * §15.8 — `true` on a refusal made before the agent's proof held: no definition named, a proof that is wrong or
+   * replayed, an agent that may not act. The event then claims no rung and no key. `true` or absent (§15.11).
    */
-  proofHeld?: false;
+  callerUnproven?: true;
   /** §15.8 — with `mandate_required`, `grantor_not_allowed`, `one_call_required`: who may grant a mandate for the tool. */
   consent?: "session" | "person";
   approvers?: string[];
@@ -96,8 +102,16 @@ export interface EventFields {
   /** How the member confirmed: `passkey` | `otp` (§21.2). `webauthn` is the earlier name, read as `passkey`. */
   publishedWith?: string;
   // ── a decision under a v0.4 policy, continued (v0.4 §15.7) ──
-  /** §15.7.2 — `false` when the call named no definition of the tool, its agent being a host that proves none. */
-  toolProven?: false;
+  /**
+   * v0.4 §15.8 — the version of the document the event is about. `"0.4"` for a decision or an outcome under a v0.4
+   * policy or mandate: it then takes `agent { keyId, assurance, binding, root, verifiedAt }`, and its `validFrom` is
+   * written in UTC with milliseconds (§15.11).
+   */
+  specVersion?: "0.4";
+  /** v0.4 §15.8 — on a `"0.4"` decision only: the key that made the call and how it was graded. */
+  agent?: { keyId?: string; assurance: string; binding: string; root?: string; verifiedAt: string };
+  /** §15.7.2 — `true` when the call named no definition of the tool, its agent being a host that proves none. `true` or absent. */
+  toolUnproven?: true;
   /** §9.9/§16.9 — the rung relied on at presentation. */
   keyIdEvaluated?: string;
   assuranceEvaluated?: string;
@@ -129,9 +143,15 @@ export interface EventFields {
   runtime?: Record<string, unknown>;
   evidence?: Record<string, unknown>;
   alias?: string;
-  /** `ALIAS_ADDED` — why it aliases: `channel` | `merge` (§3.6). Not `reason`, which any event may carry. */
+  /**
+   * `ALIAS_ADDED` — why it aliases: `channel` | `merge` (§3.6). Not `reason`, which any event may carry.
+   * @deprecated v0.4 §15.11 — read on an event since v0.3, no longer written: a merge is `ACTOR_MERGED`, so an alias is always a channel's.
+   */
   aliasReason?: string;
-  /** `ACTOR_AFFILIATED` — `{ org, relation, validUntil? }` (§18.4). */
+  /**
+   * `ACTOR_AFFILIATED` — `{ org, validUntil? }` (§18.4). `relation` is read on an event since v0.3 and no longer
+   * written (v0.4 §15.11): an agent acts only for the organization that operates it.
+   */
   operator?: Record<string, unknown>;
   /** `ACTOR_ACCREDITED` — the registrar's claim (§18.2, §18.3bis). */
   accreditation?: Record<string, unknown>;
@@ -214,8 +234,11 @@ export function credentialDigestOf(credential: BindableCredential): string {
  * Otherwise it is reference-bound (commits only to `credentialSubject.id`).
  */
 export function buildEvent(input: BuildEventInput): ViaEvent {
-  const { eventId, subject, event, issuer, validFrom, previousEvent, credential, credentialDigest: given, ...fields } = input;
+  const { eventId, subject, event, issuer, validFrom, previousEvent, credential, credentialDigest: given, specVersion, ...fields } = input;
+  const v04 = specVersion === "0.4";
   for (const name of NOT_V03_FIELDS) {
+    // v0.4 §15.8 — a `"0.4"` decision names the key that made the call in `agent`; nothing else does.
+    if (v04 && name === "agent") continue;
     if (name in fields) throw new Error(`a "0.3" event carries no \`${name}\` (v0.3 §2.0)`);
   }
   // Never defaulted: an event that says Humanos and is signed by someone else is refused by a verifier.
@@ -229,9 +252,10 @@ export function buildEvent(input: BuildEventInput): ViaEvent {
     "@context": [...VIA_CONTEXTS],
     id: eventId ?? viaUrn("event"),
     type: [TYPE_VC, TYPE_VIA_EVENT],
-    specVersion: VIA_SPEC_VERSION as SpecVersion,
+    specVersion: v04 ? "0.4" : (VIA_SPEC_VERSION as SpecVersion),
     issuer,
-    validFrom: validFrom ?? new Date().toISOString(),
+    // v0.4 §15.11 — a time is written in UTC with milliseconds; a v0.3 event keeps the form it was given.
+    validFrom: v04 && validFrom ? new Date(validFrom).toISOString() : (validFrom ?? new Date().toISOString()),
     credentialSubject: {
       id: subject,
       event,

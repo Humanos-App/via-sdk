@@ -53,7 +53,6 @@ beforeAll(() => {
   mandate = buildConsentMandate({
     subjectOrg: orgDid,
     grantor: userDid,
-    scope: "humanos.credential.request",
     authorizedDIDs: [verifierDid],
     validFrom: "2026-01-01T00:00:00.000Z",
     description: { text: "Share my policy documents with Fidelidade.", lang: "en", author: "grantor" },
@@ -144,7 +143,7 @@ describe("verify flow (§0.8)", () => {
     // @invariant §19.5: a spent grant was used exactly as agreed, not withdrawn — the issuer's record says so.
     ["a spent grant", "max_executions_reached", { loadCredentialRecord: async () => ({ status: "REVOKED" as const, exhausted: true }) }],
     ["a consent not yet valid", "not_yet_valid", { loadCredentialRecord: async () => ({ ...activeRecord, validFrom: "2027-01-01T00:00:00.000Z" }) }],
-    ["an expired consent", "expired", { loadCredentialRecord: async () => ({ ...activeRecord, validUntil: "2026-01-02T00:00:00.000Z" }) }],
+    ["an expired consent", "credential_expired", { loadCredentialRecord: async () => ({ ...activeRecord, validUntil: "2026-01-02T00:00:00.000Z" }) }],
   ])("denies %s", async (_why, reason, over) => {
     const r = await verify({ presentation: vp }, { ...deps(), ...over });
     expect(r).toMatchObject({ decision: "deny", reason });
@@ -155,7 +154,7 @@ describe("verify flow (§0.8)", () => {
   it("refuses a mandate bound to agents on the VP path, which carries no PoP", async () => {
     const unsigned = structuredClone(mandate);
     delete unsigned.proof;
-    unsigned.credentialSubject.mandate.context.authorizedAgents = [{ did: "did:web:humanos.tech:agent:a1" } as never];
+    unsigned.credentialSubject.mandate.authorizedAgents = [{ did: "did:web:humanos.tech:agent:a1" }];
     const bound = stampMandate(unsigned, { privateKey: platform.privateKey, verificationMethod: vm(VIA_PLATFORM_DID) });
     const boundVp = buildPresentation({ credential: bound, holder: VIA_PLATFORM_DID, privateKey: platform.privateKey, verificationMethod: vm(VIA_PLATFORM_DID) });
     expect(await verify({ presentation: boundVp }, deps())).toMatchObject({ decision: "deny", reason: "pop_invalid" });

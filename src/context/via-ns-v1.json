@@ -86,6 +86,14 @@
     "keySuccession": { "@id": "via:keySuccession", "@type": "@json" },
 
     "agent": { "@id": "via:agent", "@type": "@json" },
-    "jwk": { "@id": "via:jwk", "@type": "@json" }
+    "jwk": { "@id": "via:jwk", "@type": "@json" },
+
+    "tool": { "@id": "via:tool" },
+    "toolDigest": { "@id": "via:toolDigest" },
+    "params": { "@id": "via:params", "@type": "@json" },
+    "decisionEvent": { "@id": "via:decisionEvent", "@type": "@id" },
+    "callerUnproven": { "@id": "via:callerUnproven" },
+    "toolUnproven": { "@id": "via:toolUnproven" },
+    "unset": { "@id": "via:unset" }
   }
 }

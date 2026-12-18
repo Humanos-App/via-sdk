@@ -27,7 +27,6 @@ beforeAll(async () => {
   credential = buildConsentMandate({
     subjectOrg: orgDid,
     grantor: userDid,
-    scope: "humanos.credential.request",
     authorizedDIDs: ["did:web:verifier.example"],
     validFrom: "2026-01-01T00:00:00.000Z",
     description: { text: "Share my signed policy with the verifier.", lang: "en", author: "grantor" },

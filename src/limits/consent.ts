@@ -3,6 +3,9 @@
  * carries no `action`, `userParams`, `enforcement` or `stepUp`, and no `grantorBinding`: that is in its `ACCEPT`,
  * with the passkey's result kept. Nothing in it is evaluated: what a verifier checks is who signed it, that it
  * stands, who may read it, and how many times. One signed before keeps its shape and is read as its version says.
+ *
+ * 2026-12-18 (§15.2): it carries no `scope` and no `context` box — `authorizedDIDs` sits directly in the mandate —
+ * and, for a document or a form, no generated `description`: `evidence` pins what was signed.
  */
 import { randomUUID } from "node:crypto";
 import { EXT_MAX_EXECUTIONS } from "../mandate/build.js";
@@ -10,6 +13,8 @@ import { validateDescription } from "../mandate/description.js";
 import { mandateBodyTermsDigest, type GrantorBinding } from "../grantor/binding.js";
 import { VIA_PLATFORM_DID } from "../did/web.js";
 import { TYPE_VC, TYPE_VIA_MANDATE, VIA_CONTEXTS, type BitstringStatusListEntry, type EvidenceEntry, type Mandate, type MandateDescription, type MandateInitiator, type ViaEvent, type ViaMandateCredential } from "../types.js";
+import { authorizedDIDsOf, v04DescriptionIssues } from "./mandate.js";
+import { viaTime } from "./format.js";
 import { LIMITS_SPEC_VERSION } from "./types.js";
 
 export interface BuildConsentMandateInput {
@@ -20,11 +25,12 @@ export interface BuildConsentMandateInput {
   subjectOrg: string;
   /** The person who consents; a list, of two or more, when several people sign the one consent (v0.3 §0.4, kept). */
   grantor: string | string[];
-  /** A label (§15.2): no reader decides from it. */
-  scope: string;
   /** Who may present and verify. The subject organization is added when the list does not name it (v0.3 §12). */
   authorizedDIDs: string[];
-  /** Optional for a consent, as v0.3 has it. */
+  /**
+   * An authorization's terms, in the person's or the requester's words. Never a sentence Humanos generated about a
+   * document or a form (§15.2): `evidence` pins what was signed, so `author: "issuer"` is refused here.
+   */
   description?: MandateDescription;
   maxExecutions?: number;
   initiator?: MandateInitiator;
@@ -32,6 +38,7 @@ export interface BuildConsentMandateInput {
   evidence?: EvidenceEntry[];
   /** A consent keeps v0.3's optional entry (§15.2). */
   credentialStatus?: BitstringStatusListEntry;
+  /** Written as RFC 3339 in UTC with milliseconds, whatever form it is given in (§15.11). */
   validFrom: string;
   validUntil?: string;
 }
@@ -40,10 +47,13 @@ export interface BuildConsentMandateInput {
 export function buildConsentMandate(input: BuildConsentMandateInput): ViaMandateCredential {
   if (input.authorizedDIDs.length === 0) throw new Error("mandate requires at least one authorizedDID");
   if (!consentGrantors(input.grantor)) throw new Error("a consent names its grantor, or two or more of them, each once (v0.4 §15)");
-  if (typeof input.scope !== "string" || !input.scope) throw new Error("a consent names its scope (v0.4 §15.2)");
+  if ((input as { scope?: unknown }).scope !== undefined) throw new Error("a v0.4 consent carries no `scope` (v0.4 §15.2)");
   if (input.description) {
     const shape = validateDescription(input.description);
     if (!shape.ok) throw new Error(`mandate description invalid: ${shape.reason}`);
+    if (input.description.author === "issuer") throw new Error("a v0.4 consent carries no generated description: `evidence` pins what was signed (v0.4 §15.2)");
+    const issues = v04DescriptionIssues(input.description);
+    if (issues.length) throw new Error(`mandate description invalid: ${issues.join("; ")}`);
   }
   if (input.maxExecutions !== undefined && (!Number.isSafeInteger(input.maxExecutions) || input.maxExecutions < 1)) {
     throw new Error("maxExecutions is a whole number of at least 1 (v0.3 §19.5)");
@@ -51,8 +61,7 @@ export function buildConsentMandate(input: BuildConsentMandateInput): ViaMandate
   const authorizedDIDs = input.authorizedDIDs.includes(input.subjectOrg) ? input.authorizedDIDs : [...input.authorizedDIDs, input.subjectOrg];
   const mandate: Mandate = {
     grantor: input.grantor,
-    scope: input.scope,
-    context: { authorizedDIDs },
+    authorizedDIDs,
     ...(input.description ? { description: input.description } : {}),
     ...(input.initiator ? { initiator: input.initiator } : {}),
     ...(input.maxExecutions !== undefined ? { maxExecutions: input.maxExecutions, extensions: [EXT_MAX_EXECUTIONS] } : {}),
@@ -63,8 +72,8 @@ export function buildConsentMandate(input: BuildConsentMandateInput): ViaMandate
     type: [TYPE_VC, TYPE_VIA_MANDATE],
     specVersion: LIMITS_SPEC_VERSION,
     issuer: input.issuer ?? VIA_PLATFORM_DID,
-    validFrom: input.validFrom,
-    ...(input.validUntil ? { validUntil: input.validUntil } : {}),
+    validFrom: viaTime(input.validFrom),
+    ...(input.validUntil ? { validUntil: viaTime(input.validUntil) } : {}),
     credentialSubject: { id: input.subjectOrg, mandate },
     ...(input.evidence ? { evidence: input.evidence } : {}),
     ...(input.credentialStatus ? { credentialStatus: input.credentialStatus } : {}),
@@ -83,7 +92,7 @@ export function consentGrantors(grantor: unknown): string[] | null {
 }
 
 /** What a v0.4 consent never carries: each is another kind of document, or a field v0.4 removed. */
-const NEVER = ["action", "userParams", "enforcement", "stepUp", "grantorBinding", "rules", "tools", "reviewed", "criticalExtensions"] as const;
+const NEVER = ["action", "userParams", "enforcement", "stepUp", "grantorBinding", "rules", "tools", "review", "reviewed", "criticalExtensions"] as const;
 
 /**
  * §15 — why a credential marked `0.4` is not a consent a verifier may accept as one; empty when it is. A mandate
@@ -95,8 +104,9 @@ export function consentIssues(credential: ViaMandateCredential): string[] {
   const m = credential.credentialSubject?.mandate as (Mandate & Record<string, unknown>) | undefined;
   if (!m || typeof m !== "object") return ["no mandate"];
   if (!consentGrantors(m.grantor)) issues.push("no grantor");
-  if (!Array.isArray(m.context?.authorizedDIDs) || m.context.authorizedDIDs.length === 0) issues.push("no authorizedDIDs");
-  if (m.context?.authorizedAgents !== undefined) issues.push("it binds an agent");
+  // `context` is read on a consent a pre-release build signed (before 2026-12-18); none is written.
+  if (authorizedDIDsOf(credential).length === 0) issues.push("no authorizedDIDs");
+  if (m.authorizedAgents !== undefined || m.context?.authorizedAgents !== undefined) issues.push("it binds an agent");
   for (const field of NEVER) if (m[field] !== undefined) issues.push(`it carries \`${field}\``);
   return issues;
 }

@@ -14,6 +14,17 @@ prove possession of their own P-256 key on each call; rules are CEL. `§N` secti
 > additions: capabilities, the `VIAApp` manifest, the policy's `apps`, an action's `checks`, the
 > outcome Humanos records (§13 of the v0.4 draft). It changes no v0.3 code: a fix to v0.3 code lands
 > on `main` and is merged here — `git log v04..main` lists what this branch lacks.
+>
+> **v0.4 names (§15.11 of the draft, 2026-12-18).** A tool's definition is pinned by its `digest`
+> (`toolDefinitionDigest`, `nameOnlyDigest`), and a call names it as `toolDigest`. `verifyLimitsCall` takes the
+> mandate's URN as `mandate`; its proof is over `limitsActionHash({ mandate | policy }, action, params, toolDigest)`.
+> A decision's event (`buildLimitsVerificationEvent`) is marked `"0.4"` and carries `params`, `agent { keyId,
+> assurance, binding, root, verifiedAt }`, `accreditation { level, method, registrar }`, `review { id, version,
+> verdict }`, and `callerUnproven` / `toolUnproven` as `true` or absent; an outcome names its decision as
+> `decisionEvent` (`buildLimitsOutcomeEvent`). A policy's `default` is `allow`, `deny` or `mandate`; a v0.4 mandate
+> has no `scope` and no `context`. A period is ISO 8601 with days, hours, minutes and seconds (`parsePeriod`).
+> v0.3 documents, events and proofs keep their names. One change reaches every chain: the fold refuses
+> `DELEGATED`, `SNAPSHOT_ISSUED` and `ACTOR_REGULATED` (`unknown_event_type`, `ACTOR_FOLD_VERSION` 22).
 
 ## Install
 

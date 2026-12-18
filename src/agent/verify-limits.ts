@@ -6,9 +6,9 @@ import { jwkThumbprint } from "../crypto/p256.js";
 import { MAX_EXECUTIONS_REACHED, unsupportedCriticalExtension, verifyStamp } from "../mandate/build.js";
 import { decideLimits, type LimitsDecision } from "../limits/decide.js";
 import { limitsPolicyAgentRuleIssues, limitsPolicyUnknownFields } from "../limits/policy.js";
-import { isLimitsMandate, limitsOf } from "../limits/mandate.js";
+import { agentRefsOf, authorizedDIDsOf, isLimitsMandate, limitsOf } from "../limits/mandate.js";
 import { settleReview } from "../limits/review.js";
-import type { LimitEvaluation, LimitsPolicy, ReviewerPart, ToolDefinition } from "../limits/types.js";
+import type { LimitEvaluation, LimitsPolicy, Review, ToolDefinition } from "../limits/types.js";
 import { NO_LAYER_CONTEXT, type CallLayerContext } from "../datalayer/policy.js";
 import type { AccreditationRevocationReason } from "../operator/types.js";
 import {
@@ -23,7 +23,7 @@ import {
   type AgentEnv,
   type HeldMandate,
 } from "./verify.js";
-import type { BoundKey } from "./types.js";
+import { boundKeyVerifiedAtMs, type Assurance, type Binding, type BoundKey } from "./types.js";
 import { capabilityDigest, isCapabilityName, type ViaCapability } from "../apps/capability.js";
 import { policyToolFor } from "../limits/policy.js";
 
@@ -35,16 +35,19 @@ export interface LimitsCallRequest {
   /** The tool's key, as the policy names it: `server/name`, or a capability's name. The PoP signs it as `action`. */
   tool: string;
   params: Record<string, unknown>;
-  /** A mandate the agent presents; its PoP then binds the mandate. Read only where the policy leaves the call to one. */
-  mandateId?: string;
+  /**
+   * The mandate the call is made under, by its URN (v0.3 wrote `mandateId`); its PoP then binds the mandate. Read
+   * only where the policy leaves the call to one.
+   */
+  mandate?: string;
   /** With no mandate presented: the policy the PoP binds, as the challenge named it (v0.3 §21.4). */
   policy?: string;
   /**
-   * §15.3 — the hash of the definition the call was made from, as the caller reports it. Required, and under the
+   * §15.3 — the digest of the definition the call was made from, as the caller reports it. Required, and under the
    * PoP (`limitsActionHash`): a call that names none is refused `tool_changed`. Not read for an agent that proves
    * no definition (`LimitsCallDeps.namesNoDefinition`).
    */
-  toolHash: string;
+  toolDigest: string;
 }
 
 export interface LimitsCallDeps extends Pick<AgentDirectDeps, "resolvePublicKey" | "review" | "agentEnvExtras" | "loadAccreditation" | "now"> {
@@ -56,7 +59,10 @@ export interface LimitsCallDeps extends Pick<AgentDirectDeps, "resolvePublicKey"
   policy: { content: LimitsPolicy; policyDigest: string };
   /** v0.3 §16.7 A5 — the nonce the challenge issued for the authority the PoP names. */
   validateNonce: (nonce: string, authority: string) => string | Promise<string>;
-  /** The tool's definition on record for this agent; null when there is none, and a pinned tool is then `tool_changed`. */
+  /**
+   * The tool's definition on record for this agent; null when there is none, and a pinned tool is then
+   * `tool_changed`. Not asked for a tool the policy denies or does not name: neither pins a definition (§15.8).
+   */
   toolDefinition: (tool: string) => ToolDefinition | null | Promise<ToolDefinition | null>;
   /**
    * §13.1 — every published version of a capability, by its name. Required when a call presents one: the policy
@@ -88,11 +94,43 @@ export interface LimitsCallDeps extends Pick<AgentDirectDeps, "resolvePublicKey"
   madeFor?: { session?: string; person?: string; digest?: string };
   /**
    * §15.7.2 — the agent is one that proves no definition: a host that only speaks MCP, its key Humanos's to hold. Set
-   * by the verifier from how the agent was registered, never from the call. Its call needs no `toolHash`, its proof
+   * by the verifier from how the agent was registered, never from the call. Its call needs no `toolDigest`, its proof
    * is over {@link limitsUnprovenActionHash}, it is decided against the definition on record, and the result says
-   * `toolProven: false`.
+   * `toolUnproven: true`.
    */
   namesNoDefinition?: boolean;
+  /**
+   * §15.11 — the issuer's window for a key's evidence, in milliseconds: a key whose `verifiedAt` is older is read as
+   * `pop` / `self` ({@link effectiveRung}) until the agent attests again, in the rules and on the record. The
+   * window's value is the platform's, not the protocol's (30 days was the example; none is decided). Absent, no
+   * key is downgraded.
+   */
+  attestationWindowMs?: number;
+}
+
+/**
+ * §15.11 — the rung a key is read at: its own while its evidence is fresh, `pop` / `self` once `verifiedAt` is older
+ * than the issuer's window, or cannot be read. Pure. `verifiedAt` is epoch milliseconds or an RFC 3339 time.
+ */
+export function effectiveRung(
+  key: { assurance: Assurance; binding: Binding; verifiedAt: number | string | undefined },
+  now: Date,
+  windowMs: number,
+): { assurance: Assurance; binding: Binding } {
+  const at = typeof key.verifiedAt === "number" ? key.verifiedAt : typeof key.verifiedAt === "string" ? Date.parse(key.verifiedAt) : NaN;
+  // Written to fail closed: `now - NaN <= x` is false, so evidence with no readable date is not fresh.
+  const fresh = now.getTime() - at <= windowMs;
+  return fresh ? { assurance: key.assurance, binding: key.binding } : { assurance: "pop", binding: "self" };
+}
+
+/**
+ * §15.11 — `agent.*` as a v0.4 rule reads it: a key's runtime as the record writes it, `agent.runtime.class` and
+ * `agent.runtime.at`. The flat pair a v0.3 projection gives (`runtime` a class, `runtimeAt` beside it) is rewritten.
+ */
+export function limitsAgentEnv(agent: Record<string, unknown>): Record<string, unknown> {
+  const { runtime, runtimeAt, ...rest } = agent;
+  if (typeof runtime === "string") return { ...rest, runtime: { class: runtime, ...(runtimeAt !== undefined ? { at: runtimeAt } : {}) } };
+  return runtime !== undefined ? { ...rest, runtime } : rest;
 }
 
 /**
@@ -125,14 +163,12 @@ export interface LimitsCallResult {
   context?: CallLayerContext;
   /** §15.5.1 — whom the call was made for: the session, and the person by their DID or their address's digest. */
   madeFor?: { session?: string; person?: string };
-  /** §15.8 — on a decision under a mandate: what the reviewer did. */
-  reviewed?: ReviewerPart;
-  /** v0.3 §20.6 — the reviewer that took part, for the audit record. */
-  reviewer?: { id: string; version?: string };
+  /** §15.8 — on a decision under a mandate: what the reviewer did, `{ id, version, verdict }`. */
+  review?: Review;
   /** v0.3 §18.5 — with `accreditation_revoked`: why. */
   revocationReason?: AccreditationRevocationReason;
-  /** §15.7.2 — `false` when the agent proved no definition of the tool: decided against the one on record. */
-  toolProven?: false;
+  /** §15.7.2 — `true` when the agent proved no definition of the tool: decided against the one on record. */
+  toolUnproven?: true;
 }
 
 /**
@@ -142,7 +178,8 @@ export interface LimitsCallResult {
  * presented; it must be of §15.2's shape, hold its own authority, bind the key that proved, list the tool, come
  * from a grantor the policy allows, and pass its own rules.
  *
- * The reviewer (§15.2) reads a call that passed under a mandate. Its finding refuses where it enforces. With no
+ * The reviewer (§15.2) reads a call that passed under a mandate. Its finding, and a call it could not settle, refuse
+ * `semantic_denied` where it enforces; `review.verdict` tells them apart. With no
  * reviewer, or one out of service or not enforcing, the call is decided without it and the result says so — unless
  * the policy marks the tool `reviewerRequired: true`. A reviewer that cannot read this request refuses it: only an
  * outage passes.
@@ -151,7 +188,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   if (typeof deps.validateNonce !== "function") {
     throw new TypeError("VIA: verifying a PoP requires deps.validateNonce (v0.3 §16.7 A5) — no nonce check is wired");
   }
-  if (!req.mandateId === !req.policy) {
+  if (!req.mandate === !req.policy) {
     throw new TypeError("VIA: a call names the mandate its PoP binds or, with none, the policy — exactly one (v0.3 §21.4)");
   }
   const now = deps.now ?? new Date();
@@ -175,27 +212,35 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   // §15.3 — the proof covers the definition the call was made from, so one that names none cannot be checked at all.
   // §15.7.2 — but for an agent that proves none, by how it was registered: its call is decided on the one on record.
   const unproven = deps.namesNoDefinition === true;
-  const notProven = unproven ? ({ toolProven: false } as const) : {};
-  if (!unproven && (typeof req.toolHash !== "string" || !req.toolHash)) return onLane("deny", { reason: "tool_changed", detail: "the call names no definition of the tool" });
+  const notProven = unproven ? ({ toolUnproven: true } as const) : {};
+  if (!unproven && (typeof req.toolDigest !== "string" || !req.toolDigest)) return onLane("deny", { reason: "tool_changed", detail: "the call names no definition of the tool" });
 
   // v0.3 §16.7 A1–A6 + A8 — once, against the agent's own keys, over the authority the PoP names. The tool's own
   // inputs are the params: a tool may name one `action` or `tool`.
-  const authority = req.mandateId ? { mandateId: req.mandateId } : { policy: req.policy };
+  const authority = req.mandate ? { mandateId: req.mandate } : { policy: req.policy };
   const pop = await verifyAgentBinding(
-    { authorizedAgents: deps.candidates, pop: req.pop, verifier: deps.verifier.did, ...authority, action: req.tool, params: req.params, ...(unproven ? notProven : { toolHash: req.toolHash }) },
+    { authorizedAgents: deps.candidates, pop: req.pop, verifier: deps.verifier.did, ...authority, action: req.tool, params: req.params, ...(unproven ? notProven : { toolDigest: req.toolDigest }) },
     { validateNonce: deps.validateNonce, now },
   );
   if (!pop.ok || !pop.agent || !pop.boundKey) return onLane("deny", { reason: pop.reason ?? "pop_invalid" });
   const proof = pop.actionHash ? { actionHash: pop.actionHash } : {};
-  if (!req.mandateId && req.policy !== policy.$id) return onLane("deny", { reason: "policy_denied", agent: pop.agent, ...proof });
+  // A proof over another policy than the organization's proves nothing here. §15.8 answers no `policy_denied`; the
+  // proof does not hold for this policy, so the answer claims no rung.
+  if (!req.mandate && req.policy !== policy.$id) return onLane("deny", { reason: "pop_invalid", detail: "the proof names another policy than the organization's" });
+  // §15.11 — a rung above `pop` counts only while its evidence is fresh, by the issuer's window where one is given.
+  const graded = (agent: AgentEnv): AgentEnv => (deps.attestationWindowMs === undefined ? agent : { ...agent, ...effectiveRung(agent, now, deps.attestationWindowMs) });
+  const proved = graded(pop.agent);
 
   // With no definition on record, a stand-in that carries nothing: a tool the policy pins is then `tool_changed`.
   // A capability is read at the version the policy's entry approved; with none approved or published, the same.
-  const versions = isCapabilityName(req.tool) ? ((await deps.capabilityVersions?.(req.tool)) ?? []) : [];
-  const approved = versions.find((v) => v.version === policyToolFor(policy, req.tool)?.entry.version);
+  // §15.8 — a tool the policy denies or does not name pins no definition: none is looked up for it.
+  const entry = policyToolFor(policy, req.tool)?.entry;
+  const pinned = !!entry && entry.effect !== "deny";
+  const versions = pinned && isCapabilityName(req.tool) ? ((await deps.capabilityVersions?.(req.tool)) ?? []) : [];
+  const approved = versions.find((v) => v.version === entry?.version);
   const subject = approved
     ? { capability: { approved, published: versions.map(capabilityDigest) } }
-    : { definition: (isCapabilityName(req.tool) ? null : await deps.toolDefinition(req.tool)) ?? { name: req.tool } };
+    : { definition: (!pinned || isCapabilityName(req.tool) ? null : await deps.toolDefinition(req.tool)) ?? { name: req.tool } };
   let revocationReason: AccreditationRevocationReason | undefined;
   const loadAccreditation = deps.loadAccreditation
     ? async () => {
@@ -211,7 +256,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   const decide = (agent: AgentEnv, mandate?: Parameters<typeof decideLimits>[2]) =>
     decideLimits(
       policy,
-      { tool: req.tool, params: req.params, ...subject, agent: { ..._celAgent(deps.agentEnvExtras, agent), did: req.agentDid }, madeFrom: req.toolHash, ...(unproven ? { unproven: true as const } : {}) },
+      { tool: req.tool, params: req.params, ...subject, agent: limitsAgentEnv({ ..._celAgent(deps.agentEnvExtras, agent), did: req.agentDid }), madeFrom: req.toolDigest, ...(unproven ? { unproven: true as const } : {}) },
       mandate,
       { ...(loadAccreditation ? { loadAccreditation } : {}), ...(deps.context ? { context: deps.context } : {}), ...(deps.checks ? { checks: deps.checks } : {}), ...(deps.routed ? { routed: true } : {}), ...(deps.isMember ? { isMember: deps.isMember } : {}), ...(deps.madeFor ? { madeFor: { ...(deps.madeFor.session ? { session: deps.madeFor.session } : {}), ...(deps.madeFor.person ? { person: deps.madeFor.person } : {}) } } : {}) },
     );
@@ -234,15 +279,15 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   });
 
   // The policy decides first, with no mandate: one presented for a call the policy settles itself is never loaded.
-  const first = await decide(pop.agent);
-  if (first.outcome === "allow") return onLane("allow", { ...told(first), agent: pop.agent, ...proof });
+  const first = await decide(proved);
+  if (first.outcome === "allow") return onLane("allow", { ...told(first), agent: proved, ...proof });
   const leftToAPerson = first.reason === "mandate_required" && !(Array.isArray(first.approvers) && first.approvers.length === 0);
-  if (!leftToAPerson || !req.mandateId) return onLane("deny", { ...told(first), agent: pop.agent, ...proof });
+  if (!leftToAPerson || !req.mandate) return onLane("deny", { ...told(first), agent: proved, ...proof });
 
   if (!deps.loadMandate) throw new TypeError("VIA: the policy left a call to a mandate, and no loadMandate is wired (v0.4 §15)");
   if (typeof deps.isMember !== "function") throw new TypeError("VIA: a mandate's grantor is checked against the organization's members — deps.isMember is required (v0.4 §15.5)");
-  const held = await deps.loadMandate(req.mandateId);
-  if (!held) return onLane("deny", { ...told(first), reason: "mandate_not_found", agent: pop.agent, ...proof });
+  const held = await deps.loadMandate(req.mandate);
+  if (!held) return onLane("deny", { ...told(first), reason: "mandate_not_found", agent: proved, ...proof });
   const mandate = held.mandate;
   const urn = mandate.id;
   const m = mandate.credentialSubject.mandate;
@@ -262,23 +307,26 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   // §15.7 — only a mandate of §15.2's shape opens a tool; one of any other version is refused (v0.4 §11.2).
   if (!isLimitsMandate(mandate)) return refuse("unsupported_spec_version");
   const limits = limitsOf(mandate);
-  if (!limits || typeof m.grantor !== "string") return refuse("unsupported_spec_version");
+  // §15.8 — a mandate for an agent that lacks what §15.2 requires.
+  if (!limits || typeof m.grantor !== "string") return refuse("consent_invalid");
   if (unsupportedCriticalExtension(m, new Set())) return refuse("extension_unsupported");
   const record = held.record;
   if (record.status !== "ACTIVE") return refuse(record.exhausted ? MAX_EXECUTIONS_REACHED : `credential_${record.status.toLowerCase()}`);
   if (record.validFrom && new Date(record.validFrom) > now) return refuse("not_yet_valid");
-  if (record.validUntil && new Date(record.validUntil) < now) return refuse("expired");
-  if (!(record.authorizedDIDs ?? m.context.authorizedDIDs).includes(deps.verifier.did)) return refuse("verifier_not_authorized");
+  // §15.11 — one code for a mandate past its signed `validUntil`, with or without an `EXPIRE` on its chain.
+  if (record.validUntil && new Date(record.validUntil) < now) return refuse("credential_expired");
+  if (!(record.authorizedDIDs ?? authorizedDIDsOf(mandate)).includes(deps.verifier.did)) return refuse("verifier_not_authorized");
 
   // v0.3 §16.7 A2, A8 — the key that proved is one the mandate binds, inside the mandate's own re-attest window.
-  const signed = m.context.authorizedAgents ?? [];
+  const signed = agentRefsOf(mandate);
   if (signed.length === 0) return refuse("agent_not_bound");
   if (!held.candidates) return refuse("actor_unresolvable");
-  const proved = jwkThumbprint(pop.boundKey.cnf.jwk);
-  const bound = withSignedWindow(held.candidates, signed).find((k) => jwkThumbprint(k.cnf.jwk) === proved);
+  const thumbprint = jwkThumbprint(pop.boundKey.cnf.jwk);
+  const bound = withSignedWindow(held.candidates, signed).find((k) => jwkThumbprint(k.cnf.jwk) === thumbprint);
   if (!bound) return refuse("agent_not_bound");
+  // A window signed into a mandate by a pre-release build is still held to (v0.3's code): a v0.4 mandate carries none.
   if (attestationStale(bound, now)) return refuse("attestation_stale");
-  const agent = agentEnvOf(bound);
+  const agent = graded(agentEnvOf(bound));
 
   const decided = await decide(agent, { id: urn, grantor: m.grantor, limits });
   if (decided.outcome === "deny") {
@@ -289,6 +337,6 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   // §15.2 — the reviewer reads the call against the words. Where it gives no answer, the call is decided without it.
   const answer = deps.review ? await deps.review({ description: limits.description, action: req.tool, params: req.params, mandateId: urn }) : undefined;
   const settled = settleReview(answer, { enforces: deps.reviewEnforces !== false, required: decided.reviewerRequired === true });
-  const part = { ...told(decided), agent, ...(settled.reviewed ? { reviewed: settled.reviewed } : {}), ...(settled.reviewer ? { reviewer: settled.reviewer } : {}) };
+  const part = { ...told(decided), agent, review: settled.review };
   return settled.ok ? onMandate("allow", part) : refuse(settled.reason, part);
 }

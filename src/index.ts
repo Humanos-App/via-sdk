@@ -236,6 +236,7 @@ export {
   policyActionHash,
   limitsActionHash,
   limitsUnprovenActionHash,
+  type LimitsAuthority,
   buildPoP,
   algForKey,
   allowedPopAlgs,
@@ -293,8 +294,9 @@ export {
 // Agent Binding (§16) — audit (§16.9, signed VIAEvents). `EventSigner` now lives in event/build.js.
 export {
   buildLimitsVerificationEvent,
-  buildOutcomeEvent,
-  outcomeParams,
+  buildLimitsOutcomeEvent,
+  limitsOutcomeParams,
+  ACTION_FAILED_REASONS,
   type AgentOutcomeKind,
 } from "./agent/audit.js";
 
@@ -316,6 +318,7 @@ export {
   type CallProofReason,
   type AgentRecordClaims,
   type AgentRecordSummary,
+  type RecordAccreditation,
 } from "./agent/call-proof.js";
 export { SESSION_TYP, SESSION_URN_PREFIX, SESSION_LIFETIME, SESSION_KEYED_LIFETIME, buildSession, looksLikeSession, verifySession } from "./agent/session.js";
 export type { SessionClaims, SessionReason } from "./agent/session.js";
@@ -419,7 +422,7 @@ export {
 
 // v0.4 §15 — limits per tool: the policy and the mandate without VIAAction.
 export * from "./limits/index.js";
-export { verifyLimitsCall, type LimitsCallRequest, type LimitsCallDeps, type LimitsCallResult } from "./agent/verify-limits.js";
+export { verifyLimitsCall, effectiveRung, limitsAgentEnv, type LimitsCallRequest, type LimitsCallDeps, type LimitsCallResult } from "./agent/verify-limits.js";
 
 // v0.4 §14 — the context layer's protocol parts: kinds, tokens, the policy's `context`, a tool's `fill`.
 export * from "./datalayer/index.js";

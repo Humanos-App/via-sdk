@@ -1,5 +1,5 @@
 /**
- * v0.4 §15.3 — a tool, its definition and its inputs: the key a document names it by, the hash that pins its
+ * v0.4 §15.3 — a tool, its definition and its inputs: the key a document names it by, the digest that pins its
  * definition, and what a call's inputs are read against (the inputs it declares, their defaults, their types).
  */
 import { canonicalizeRFC8785 } from "../crypto/canonicalize.js";
@@ -45,7 +45,7 @@ export const OWN_SERVER = "own";
  * {@link OWN_SERVER}. Null when the name is empty or holds a slash or a star: such a tool has no key.
  *
  * `own` is not reserved: a service that calls itself "Own" shares the key space of the tools with no service. The
- * server in a key is what the host says it is, never a boundary; the definition's hash is what holds a tool.
+ * server in a key is what the host says it is, never a boundary; the definition's digest is what holds a tool.
  */
 export function toolKey(server: string | null | undefined, name: string): string | null {
   const key = `${serverKey(server ?? "") || OWN_SERVER}/${name}`;
@@ -79,7 +79,7 @@ function tidySchema(value: unknown, names = false): unknown {
 }
 
 /**
- * §15.3 — a tool's `hash`: the `digestSRI` (v0.3 §0.5.3) of the JCS form of its name, title, description, input
+ * §15.3 — a tool's `digest`: the `digestSRI` (v0.3 §0.5.3) of the JCS form of its name, title, description, input
  * schema, output schema and annotations. A corrected typo changes it: a description is where a tool gives the
  * agent instructions.
  *
@@ -90,7 +90,7 @@ function tidySchema(value: unknown, names = false): unknown {
  * title and a blank one hash alike. Nothing is cut and nothing is dropped: every annotation and every character
  * counts. The server is not in it: the tool's key names it.
  */
-export function toolDefinitionHash(definition: ToolDefinition): string {
+export function toolDefinitionDigest(definition: ToolDefinition): string {
   const pinned: Record<string, unknown> = { name: definition.name.trim() };
   for (const member of ["title", "description"] as const) {
     const text = typeof definition[member] === "string" ? definition[member].trim() : "";
@@ -104,12 +104,12 @@ export function toolDefinitionHash(definition: ToolDefinition): string {
 }
 
 /**
- * §13.0, §15.3 — the hash of a tool known by name only, from its key: what a hook can compute from the name it is
+ * §13.0, §15.3 — the digest of a tool known by name only, from its key: what a hook can compute from the name it is
  * handed, and what a policy pins for such a tool. Null for a key that names no one tool.
  */
-export function nameOnlyHash(key: string): string | null {
+export function nameOnlyDigest(key: string): string | null {
   const parsed = parseToolKey(key);
-  return parsed && !parsed.wholeServer ? toolDefinitionHash({ name: parsed.name }) : null;
+  return parsed && !parsed.wholeServer ? toolDefinitionDigest({ name: parsed.name }) : null;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

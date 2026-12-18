@@ -4,7 +4,7 @@
  */
 import type { MandateDescription } from "../types.js";
 import { policyToolFor } from "./policy.js";
-import type { LimitRule, LimitsPolicy, MandateLimits, MandateTool, ReviewerPart } from "./types.js";
+import type { LimitRule, LimitsPolicy, MandateLimits, MandateTool, Review, ReviewVerdict } from "./types.js";
 
 /** What a reviewer answers, at either moment. `unreadable`: in service, and unable to read THIS request. */
 export interface ReviewAnswer {
@@ -23,31 +23,33 @@ export interface LimitsReviewInput {
   maxExecutions: number;
 }
 
-/** How a reading ended: it stands, with what the reviewer did; or it refuses, with §15.8's code. */
-export type ReviewOutcome =
-  | { ok: true; reviewed: ReviewerPart; reviewer?: { id: string; version?: string } }
-  | { ok: false; reason: "semantic_denied" | "semantic_review" | "reviewer_unavailable"; reviewed?: ReviewerPart; reviewer?: { id: string; version?: string } };
+/**
+ * How a reading ended: it stands, or it refuses with §15.8's code. Either way `review` says what the reviewer did,
+ * in one object: what a decision's event and a mandate then carry.
+ */
+export type ReviewOutcome = { ok: true; review: Review } | { ok: false; reason: "semantic_denied" | "reviewer_unavailable"; review: Review };
 
 /**
- * §15.2 — settle one answer of the reviewer, or its absence.
+ * §15.2, §15.8 — settle one answer of the reviewer, or its absence.
  *
  * - No answer — none deployed, or out of service — and the request stands without it: `unavailable`.
- * - A request it cannot read is refused, enforcing or not: only an outage passes, or a requester could choose when
- *   it goes unreviewed.
- * - A finding, or a request it could not settle, refuses where it enforces. Where it does not enforce yet, its
- *   answer is recorded and refuses nothing: `not_enforcing`.
+ * - A request it cannot read is refused `reviewer_unavailable`, enforcing or not: only an outage passes, or a
+ *   requester could choose when it goes unreviewed.
+ * - A finding (`denied`) and a request it could not settle (`unsettled`) both refuse `semantic_denied` where it
+ *   enforces: v0.4 asks no person again mid-call, and `verdict` tells the two apart. Where it does not enforce yet,
+ *   its answer is recorded and refuses nothing: `not_enforcing`.
  * - `required` — the policy marks the tool — makes it enforce, and lets nothing stand that it did not agree to.
  */
 export function settleReview(answer: ReviewAnswer | undefined, mode: { enforces: boolean; required: boolean }): ReviewOutcome {
-  const reviewer = answer?.reviewer;
-  const named = reviewer ? { reviewer } : {};
+  const by = answer?.reviewer ? { id: answer.reviewer.id, ...(answer.reviewer.version !== undefined ? { version: answer.reviewer.version } : {}) } : {};
+  const said = (verdict: ReviewVerdict): Review => ({ ...by, verdict });
   const enforces = mode.enforces || mode.required;
-  if (answer?.verdict === "unreadable") return { ok: false, reason: "reviewer_unavailable", ...named };
-  if (answer?.verdict === "not_entailed" && enforces) return { ok: false, reason: "semantic_denied", ...named };
-  if (answer?.verdict === "escalate" && enforces) return { ok: false, reason: "semantic_review", ...named };
-  const reviewed: ReviewerPart = !answer || answer.verdict === "unavailable" ? "unavailable" : answer.verdict === "entailed" ? "agreed" : "not_enforcing";
-  if (mode.required && reviewed !== "agreed") return { ok: false, reason: "reviewer_unavailable", reviewed, ...named };
-  return { ok: true, reviewed, ...named };
+  if (answer?.verdict === "unreadable") return { ok: false, reason: "reviewer_unavailable", review: said("unavailable") };
+  if (answer?.verdict === "not_entailed" && enforces) return { ok: false, reason: "semantic_denied", review: said("denied") };
+  if (answer?.verdict === "escalate" && enforces) return { ok: false, reason: "semantic_denied", review: said("unsettled") };
+  const verdict: ReviewVerdict = !answer || answer.verdict === "unavailable" ? "unavailable" : answer.verdict === "entailed" ? "agreed" : "not_enforcing";
+  if (mode.required && verdict !== "agreed") return { ok: false, reason: "reviewer_unavailable", review: said(verdict) };
+  return { ok: true, review: said(verdict) };
 }
 
 /** §15.2 — does the policy mark any tool this mandate would cover `reviewerRequired: true`? */
@@ -65,7 +67,7 @@ export interface IssueReviewDeps {
 /**
  * §15.2 — the reviewer before a mandate is issued: it compares the rules the requester wrote with the words the
  * person will read, and a mismatch refuses the request before the person sees it ("pay my phone bill" over "any
- * payment up to 5,000"). What it answers `reviewed` is what the mandate is then signed with
+ * payment up to 5,000"). What it answers as `review` is what the mandate is then signed with
  * (`buildLimitsMandate`). A tool the policy marks `reviewerRequired: true` gets no mandate without its agreement.
  */
 export async function reviewMandateRequest(policy: Pick<LimitsPolicy, "tools">, limits: MandateLimits, deps: IssueReviewDeps = {}): Promise<ReviewOutcome> {

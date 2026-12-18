@@ -30,7 +30,6 @@ describe("resolveVerificationKey", () => {
     let m = buildConsentMandate({
       subjectOrg: did,
       grantor: "did:web:humanos.tech:user:u",
-      scope: "humanos.credential.request",
       authorizedDIDs: ["did:web:v.example"],
       validFrom: "2026-01-01T00:00:00.000Z",
       description: { text: "Act for this org within this scope.", lang: "en", author: "grantor" },
@@ -47,11 +46,10 @@ describe("buildConsentMandate — authorizedDIDs", () => {
     buildConsentMandate({
       subjectOrg: ORG,
       grantor: "did:web:humanos.tech:user:u",
-      scope: "humanos.credential.request",
       authorizedDIDs,
       validFrom: "2026-01-01T00:00:00.000Z",
       description: { text: "Act for this org within this scope.", lang: "en", author: "grantor" },
-    }).credentialSubject.mandate.context.authorizedDIDs;
+    }).credentialSubject.mandate.authorizedDIDs!;
 
   // @invariant v0.3 §12: the subject organization is always a member — the issuer appends it.
   it("appends the subject organization when the list does not name it", () => {

@@ -3,6 +3,7 @@ import { inputAt } from "../limits/tool.js";
 import type { JsonSchema } from "../limits/types.js";
 import { coversKind, isKind, isKindOrFamily, KIND_HINTS, kindsOfLabel } from "./kinds.js";
 import { tokensIn, type TokenFound } from "./tokens.js";
+import { parsePeriod } from "../limits/format.js";
 
 /** §14.3 — the policy's settings for the context layer. Absent, nothing is replaced. */
 export interface PolicyContext {
@@ -16,7 +17,7 @@ export interface PolicyContext {
   remove?: string[];
   /** An image or a file the layer cannot read. */
   unscanned?: "send" | "refuse";
-  /** How long values are kept after the conversation's last call, an ISO 8601 duration. */
+  /** How long each kept value is kept after it was added: a period, ISO 8601 with days, hours, minutes and seconds only (§15.11). */
   retention?: string;
   /** §14.9 — the modules switched on. */
   modules?: Record<string, "on" | "required">;
@@ -28,7 +29,6 @@ export type ToolFill = Record<string, string | string[]>;
 /** §14.3 — the kinds removed when the policy says nothing. */
 export const DEFAULT_REMOVE: readonly string[] = ["secret.*"];
 
-const DURATION = /^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+S)?)?$/;
 const PATTERN_MAX_LENGTH = 200;
 
 /** §14.3 — what stops a policy's `context` being published, in words; empty when it may be. */
@@ -61,7 +61,8 @@ export function policyContextIssues(context: PolicyContext): string[] {
     }
   }
   if (context.unscanned !== undefined && context.unscanned !== "send" && context.unscanned !== "refuse") issues.push("`context.unscanned` is `send` or `refuse`");
-  if (context.retention !== undefined && (typeof context.retention !== "string" || !DURATION.test(context.retention))) issues.push("`context.retention` is an ISO 8601 duration, such as `P1D`");
+  // §15.11 — a period is written with days, hours, minutes and seconds only: a month's and a year's length is not fixed.
+  if (context.retention !== undefined && parsePeriod(context.retention) === null) issues.push("`context.retention` is a period of days, hours, minutes and seconds, such as `P1D`");
   for (const [name, state] of Object.entries(context.modules ?? {})) {
     if (state !== "on" && state !== "required") issues.push(`\`context.modules\`: ${name} is \`on\` or \`required\``);
   }

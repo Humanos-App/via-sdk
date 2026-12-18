@@ -30,23 +30,33 @@ const SEND_V1: ViaCapability = {
   name: "wallet.send",
   version: 1,
   description: "Send native tokens or a fungible token from a wallet to an address",
+  // §13.1, §15.11 — JSON Schema, as a tool's: the required inputs are the object's `required` list, and an input is camelCase.
   params: {
-    wallet_id: { type: "string", required: true },
-    to: { type: "string", required: true },
-    asset: { type: "string", required: true },
-    amount: { type: "string", format: "decimal", required: true },
-    idempotency_key: { type: "string", required: true },
+    type: "object",
+    properties: {
+      walletId: { type: "string" },
+      to: { type: "string" },
+      asset: { type: "string" },
+      amount: { type: "string", format: "decimal" },
+      idempotencyKey: { type: "string" },
+    },
+    required: ["walletId", "to", "asset", "amount", "idempotencyKey"],
   },
-  result: { status: { enum: ["pending", "submitted", "succeeded", "failed"] }, tx_hash: { type: "string" } },
+  result: { status: { enum: ["pending", "submitted", "succeeded", "failed"] }, txHash: { type: "string" } },
 };
-const SEND_V2: ViaCapability = { ...SEND_V1, version: 2, params: { ...SEND_V1.params, memo: { type: "string" } } };
+const withParams = (c: ViaCapability, properties: ViaCapability["params"]["properties"], required = c.params.required): ViaCapability => ({ ...c, params: { type: "object", properties, ...(required ? { required } : {}) } });
+const SEND_V2: ViaCapability = { ...withParams(SEND_V1, { ...SEND_V1.params.properties, memo: { type: "string" } }), version: 2 };
 const ACCEPT: ViaCapability = {
   $id: "urn:via:capability:credit.accept",
   type: "VIACapability",
   name: "credit.accept",
   version: 1,
   description: "Accept a loan offer",
-  params: { offer_id: { type: "string", required: true }, borrower_contact: { type: "string", personalData: "person.email", required: true }, note: { type: "string", personalData: ["person.name"] } },
+  params: {
+    type: "object",
+    properties: { offerId: { type: "string" }, borrowerContact: { type: "string", personalData: "person.email" }, note: { type: "string", personalData: ["person.name"] } },
+    required: ["offerId", "borrowerContact"],
+  },
 };
 const PUBLISHED = [SEND_V1, SEND_V2, ACCEPT];
 const capability = (name: string, version: number) => PUBLISHED.find((c) => c.name === name && c.version === version) ?? null;
@@ -63,34 +73,62 @@ const policy = (): LimitsPolicy => ({
     "wallet.send": {
       effect: "allow",
       version: 1,
-      hash: capabilityDigest(SEND_V1),
+      digest: capabilityDigest(SEND_V1),
       rules: [buildRule([{ left: "asset", operator: "==", value: "usdc" }], capabilityInputSchema(SEND_V1)), buildRule([{ left: "amount", operator: "<=", value: "500" }], capabilityInputSchema(SEND_V1))],
     },
   },
 });
-const call = { wallet_id: "w1", to: "0xabc", asset: "usdc", amount: "12.50", idempotency_key: "k1" };
+const call = { walletId: "w1", to: "0xabc", asset: "usdc", amount: "12.50", idempotencyKey: "k1" };
 
 describe("a capability (§13.1)", () => {
   it("is pinned by the digest of its whole form", () => {
     expect(capabilityIssues(SEND_V1)).toEqual([]);
     expect(capabilityDigest(SEND_V1)).toMatch(/^sha256-/);
     expect(capabilityDigest({ ...SEND_V1, description: "Send tokens" })).not.toBe(capabilityDigest(SEND_V1));
-    expect(capabilityDefinition(SEND_V1).inputSchema).toMatchObject({ properties: { amount: { type: "string", format: "decimal" } }, required: ["amount", "asset", "idempotency_key", "to", "wallet_id"] });
+    expect(capabilityDefinition(SEND_V1).inputSchema).toMatchObject({ properties: { amount: { type: "string", format: "decimal" } }, required: ["amount", "asset", "idempotencyKey", "to", "walletId"] });
+    // The schema a call is read against carries nothing the context layer added, and no flag on a property.
+    expect(capabilityInputSchema(ACCEPT)).toEqual({ type: "object", properties: { offerId: { type: "string" }, borrowerContact: { type: "string" }, note: { type: "string" } }, required: ["borrowerContact", "offerId"] });
+  });
+
+  // @refusal §13.1, §15.11 (2026-12-18): a capability's parameters are JSON Schema. A `required` flag on a property is
+  // not: a standard validator refuses or ignores it, and the input goes unchecked.
+  it("is written as JSON Schema: an object, its properties and its `required` list", () => {
+    const flat = { ...SEND_V1, params: { walletId: { type: "string", required: true }, to: { type: "string", required: true } } } as never;
+    expect(capabilityIssues(flat).join()).toMatch(/`params` is a JSON Schema: `\{ type: "object", properties, required \}`/);
+    const flagged = withParams(SEND_V1, { ...SEND_V1.params.properties, to: { type: "string", required: true } as never });
+    expect(capabilityIssues(flagged).join()).toMatch(/params\.to: a required input is named in the schema's `required` list, never flagged on the property/);
+    expect(capabilityIssues(withParams(SEND_V1, SEND_V1.params.properties, ["to", "memo"])).join()).toMatch(/`params.required` names "memo", which `properties` does not declare/);
+    expect(capabilityIssues(withParams(SEND_V1, SEND_V1.params.properties, ["to", "to"])).join()).toMatch(/each once/);
+    expect(capabilityIssues({ ...SEND_V1, params: { ...SEND_V1.params, required: "to" } } as never).join()).toMatch(/a list of parameter names/);
+    expect(capabilityIssues({ ...SEND_V1, params: { ...SEND_V1.params, additionalProperties: true } } as never).join()).toMatch(/`params.additionalProperties` is not a field/);
+    // No `required` list at all: every parameter is optional.
+    expect(capabilityIssues(withParams(SEND_V1, SEND_V1.params.properties, undefined))).toEqual([]);
+  });
+
+  // @refusal §15.11: a capability's input is camelCase, and a field with no value is absent.
+  it("names its inputs in camelCase, and writes no `null`", () => {
+    for (const name of ["wallet_id", "idempotency_key", "WalletId", "wallet-id"]) {
+      expect(capabilityIssues(withParams(SEND_V1, { [name]: { type: "string" } }, [])).join()).toMatch(/a capability's input is camelCase/);
+    }
+    expect(capabilityIssues({ ...SEND_V1, result: null } as never).join()).toMatch(/`result` is null: a field with no value is absent/);
   });
 
   it("has a neutral name, and a decimal that is a string on the wire", () => {
     expect(capabilityIssues({ ...SEND_V1, name: "humanos/wallet_send", $id: "urn:via:capability:humanos/wallet_send" }).join()).toMatch(/neutral dotted name/);
-    expect(capabilityIssues({ ...SEND_V1, params: { amount: { type: "number", format: "decimal" } } }).join()).toMatch(/a decimal is a string/);
-    expect(capabilityIssues({ ...ACCEPT, params: { x: { type: "string", personalData: "person.shoe_size" } } }).join()).toMatch(/is no kind/);
+    expect(capabilityIssues(withParams(SEND_V1, { amount: { type: "number", format: "decimal" } }, [])).join()).toMatch(/a decimal is a string/);
+    expect(capabilityIssues(withParams(ACCEPT, { x: { type: "string", personalData: "person.shoe_size" } }, [])).join()).toMatch(/is no kind/);
   });
 
   // @invariant §13.1: a version only adds optional parameters; a parameter never changes meaning.
   it("takes as a new version only one that adds optional parameters", () => {
     expect(capabilityVersionIssues(SEND_V1, SEND_V2)).toEqual([]);
-    expect(capabilityVersionIssues(SEND_V1, { ...SEND_V2, params: { ...SEND_V1.params, memo: { type: "string", required: true } } }).join()).toMatch(/new and required/);
-    expect(capabilityVersionIssues(SEND_V1, { ...SEND_V2, params: { ...SEND_V2.params, amount: { type: "number" } } }).join()).toMatch(/amount changed/);
-    const { asset: _asset, ...without } = SEND_V2.params;
-    expect(capabilityVersionIssues(SEND_V1, { ...SEND_V2, params: without }).join()).toMatch(/asset was removed/);
+    expect(capabilityVersionIssues(SEND_V1, withParams(SEND_V2, SEND_V2.params.properties, [...SEND_V1.params.required!, "memo"])).join()).toMatch(/memo is new and required/);
+    expect(capabilityVersionIssues(SEND_V1, withParams(SEND_V2, { ...SEND_V2.params.properties, amount: { type: "number" } })).join()).toMatch(/amount changed/);
+    const { asset: _asset, ...without } = SEND_V2.params.properties;
+    expect(capabilityVersionIssues(SEND_V1, withParams(SEND_V2, without, SEND_V1.params.required!.filter((name) => name !== "asset"))).join()).toMatch(/asset was removed/);
+    // What was optional stays optional, and what was required stays required: a call made before does what it did.
+    expect(capabilityVersionIssues(SEND_V2, { ...withParams(SEND_V2, SEND_V2.params.properties, [...SEND_V2.params.required!, "memo"]), version: 3 }).join()).toMatch(/memo became required/);
+    expect(capabilityVersionIssues(SEND_V1, withParams(SEND_V2, SEND_V2.params.properties, ["to"])).join()).toMatch(/is no longer required/);
     expect(capabilityVersionIssues(SEND_V1, { ...SEND_V2, version: 5 }).join()).toMatch(/the version after 1 is 2/);
   });
 });
@@ -102,25 +140,25 @@ describe("a capability in a policy and a mandate (§15.3)", () => {
     delete p.tools["wallet.send"]!.version;
     expect(limitsPolicyPublishIssues(p, ctx).join()).toMatch(/names the `version` a member approved/);
     p.tools["wallet.send"]!.version = 1;
-    p.tools["wallet.send"]!.hash = capabilityDigest(SEND_V2);
+    p.tools["wallet.send"]!.digest = capabilityDigest(SEND_V2);
     expect(limitsPolicyPublishIssues(p, ctx).join()).toMatch(/is not its definition's/);
     p.tools["wallet.send"]!.version = 9;
     expect(limitsPolicyPublishIssues(p, ctx).join()).toMatch(/no definition is on record/);
     const limits = {
       description: { text: "Send 12.50 USDC to the supplier", lang: "en", author: "agent" as const },
       maxExecutions: 1,
-      tools: { "wallet.send": { version: 1, hash: capabilityDigest(SEND_V1), rules: [buildRule([{ left: "amount", operator: "<=", value: "12.50" }], capabilityInputSchema(SEND_V1))] } },
+      tools: { "wallet.send": { version: 1, digest: capabilityDigest(SEND_V1), rules: [buildRule([{ left: "amount", operator: "<=", value: "12.50" }], capabilityInputSchema(SEND_V1))] } },
     };
     expect(mandateLimitsIssues(limits, ctx)).toEqual([]);
   });
 
   // @invariant §14.3: on a capability `fill` names no kind the parameter does not carry; it may name fewer.
   it("lets `fill` narrow what a capability's parameter carries, never widen it", () => {
-    expect(capabilityFillIssues({ borrower_contact: "person.email" }, ACCEPT)).toEqual([]);
-    expect(capabilityFillIssues({ borrower_contact: "person.phone" }, ACCEPT).join()).toMatch(/does not carry person\.phone/);
-    expect(capabilityFillIssues({ offer_id: "person.email" }, ACCEPT).join()).toMatch(/offer_id does not carry/);
+    expect(capabilityFillIssues({ borrowerContact: "person.email" }, ACCEPT)).toEqual([]);
+    expect(capabilityFillIssues({ borrowerContact: "person.phone" }, ACCEPT).join()).toMatch(/does not carry person\.phone/);
+    expect(capabilityFillIssues({ offerId: "person.email" }, ACCEPT).join()).toMatch(/offerId does not carry/);
     const p = policy();
-    p.tools["credit.accept"] = { effect: "mandate", version: 1, hash: capabilityDigest(ACCEPT), consent: "person", fill: { note: "person.email" } };
+    p.tools["credit.accept"] = { effect: "mandate", version: 1, digest: capabilityDigest(ACCEPT), consent: "person", fill: { note: "person.email" } };
     expect(limitsPolicyPublishIssues(p, ctx).join()).toMatch(/credit\.accept's note does not carry person\.email/);
   });
 
@@ -133,8 +171,8 @@ describe("a capability in a policy and a mandate (§15.3)", () => {
     expect(await send({ ...call, memo: "invoice 7" }, capabilityDigest(SEND_V2))).toMatchObject({ outcome: "deny", reason: "param_undeclared", input: "memo" });
     expect(await send(call, "sha256-someone-elses")).toMatchObject({ outcome: "deny", reason: "tool_changed" });
     // The amount is exact, in its asset: two rules.
-    expect(await send({ ...call, amount: "500.01" }, capabilityDigest(SEND_V1))).toMatchObject({ outcome: "deny", reason: "policy_denied" });
-    expect(await send({ ...call, asset: "eth" }, capabilityDigest(SEND_V1))).toMatchObject({ outcome: "deny", reason: "policy_denied" });
+    expect(await send({ ...call, amount: "500.01" }, capabilityDigest(SEND_V1))).toMatchObject({ outcome: "deny", reason: "rule_failed" });
+    expect(await send({ ...call, asset: "eth" }, capabilityDigest(SEND_V1))).toMatchObject({ outcome: "deny", reason: "rule_failed" });
   });
 });
 
@@ -304,11 +342,27 @@ describe("an app's manifest (§13.2)", () => {
   });
 
   // v0.4 §13.3, 2026-12-11 — a provider asks for the call proof in its manifest.
-  it("takes `service.callProof` as true or false, and nothing else", () => {
-    const ctx = { capability: () => null } as never;
-    const asking = { ...wallets(), service: { ...wallets().service!, callProof: true } };
-    const wrong = { ...wallets(), service: { ...wallets().service!, callProof: "yes" } } as never;
-    expect(appManifestIssues(asking, ctx).join("; ")).not.toContain("callProof");
-    expect(appManifestIssues(wrong, ctx).join("; ")).toContain("`service.callProof` is true or false");
+  // §15.11 (2026-12-18): a flag is `true` or absent, never `false`.
+  it("takes `service.callProof` as true or absent, and nothing else", () => {
+    const asking: ViaApp = { ...wallets(), service: { ...wallets().service!, callProof: true } };
+    expect(appManifestIssues(asking, mctx)).toEqual([]);
+    for (const value of [false, "yes", 1]) {
+      const wrong = { ...wallets(), service: { ...wallets().service!, callProof: value } } as never;
+      expect(appManifestIssues(wrong, mctx).join("; ")).toContain("`callProof` is true, or absent");
+    }
+  });
+
+  // §13.2, §15.11: how long a check's answer may be reused is a period, with days, hours, minutes and seconds only.
+  it("takes a check's `maxAge` as a period", () => {
+    const withCheck = (maxAge: unknown): ViaApp => ({ ...wallets(), checks: [{ capability: "wallet.send", version: 1, digestSRI: capabilityDigest(SEND_V1), maxAge } as never] });
+    expect(appManifestIssues(withCheck("PT5M"), mctx).join("; ")).not.toContain("maxAge");
+    for (const wrong of [300, "5m", "P1M", "PT0S", "PT0.5H"]) expect(appManifestIssues(withCheck(wrong), mctx).join("; ")).toContain("`maxAge` is a period of days, hours, minutes and seconds, such as `PT5M`");
+  });
+
+  // @refusal §15.11: a field with no value is absent, never `null`.
+  it("refuses a manifest that writes `null`", () => {
+    for (const field of ["tools", "models", "rules", "outcomes"]) {
+      expect(appManifestIssues({ ...openrouter(), [field]: null } as never, mctx).join("; ")).toContain(`\`${field}\` is null: a field with no value is absent`);
+    }
   });
 });
