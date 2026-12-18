@@ -125,6 +125,7 @@ export {
   constantsRead,
   readsUserParams,
   validateCelExpression,
+  lowerTrim,
   CEL_EXPRESSION_MAX_LENGTH,
   type CelContext,
   type RuleEvaluation,
