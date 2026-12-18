@@ -222,6 +222,7 @@ export function buildOutcomeEvent(
  * v0.4 §15.8 — the params of a `report_outcome` for a call decided under a v0.4 policy, as the agent's PoP binds
  * them and the gateway rebuilds them: `{ decisionEvent, outcome, error? }`. `decisionEvent` is the URN of the event
  * that recorded the decision (v0.3: `decisionEventId`). A wire contract, as {@link outcomeParams} is.
+ * The proof is over `limitsOutcomeActionHash`, which names the mandate as `mandate` and no definition of a tool.
  */
 export function limitsOutcomeParams(decisionEvent: string, outcome: AgentOutcomeKind, error?: string): Record<string, unknown> {
   return { decisionEvent, outcome, ...(error ? { error } : {}) };

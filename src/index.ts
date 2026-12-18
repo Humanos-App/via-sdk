@@ -289,6 +289,7 @@ export {
   policyActionHash,
   limitsActionHash,
   limitsUnprovenActionHash,
+  limitsOutcomeActionHash,
   type LimitsAuthority,
   buildPoP,
   algForKey,
