@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { computeSRI } from "../crypto/digest.js";
-import { createDataIntegrityProof, verifyDataIntegrityProof, type LifecycleAction } from "../crypto/proof.js";
+import { createDataIntegrityProof, verifyDataIntegrityProof } from "../crypto/proof.js";
 import { VIA_PLATFORM_DID } from "../did/web.js";
 import {
   DEFAULT_SCOPE,
@@ -327,54 +327,4 @@ export async function verifyStamp(
   } catch (e) {
     return { valid: false, reason: (e as Error).message };
   }
-}
-
-/**
- * @deprecated Use {@link stampMandate} (the securing `STAMP`) plus standalone
- * `VIAEvent`s for consents (`src/event/build.ts`). Thin compat shim: a `STAMP`
- * signer delegates to {@link stampMandate}; any other `lifecycleAction` is a no-op
- * returning the credential unchanged (consents are no longer mandate proofs).
- */
-export interface MandateSigner {
-  privateKey: Uint8Array;
-  verificationMethod: string;
-  lifecycleAction: LifecycleAction;
-  created?: string;
-}
-
-/** @deprecated Use {@link stampMandate}. See {@link MandateSigner}. */
-export function addProof(credential: ViaMandateCredential, signer: MandateSigner): ViaMandateCredential {
-  if (signer.lifecycleAction !== "STAMP") return credential;
-  return stampMandate(credential, {
-    privateKey: signer.privateKey,
-    verificationMethod: signer.verificationMethod,
-    ...(signer.created ? { created: signer.created } : {}),
-  });
-}
-
-/** @deprecated Result shape of the retired {@link verifyMandateProofs} shim. */
-export interface MandateProofCheck {
-  verificationMethod: string;
-  lifecycleAction?: string;
-  valid: boolean;
-}
-
-/**
- * @deprecated Use {@link verifyStamp}. Normalizes the single-object mandate `proof`
- * into the old proof-set result shape: a one-element array (or `[]` when unsigned).
- */
-export async function verifyMandateProofs(
-  credential: ViaMandateCredential,
-  resolvePublicKey: ResolvePublicKey,
-): Promise<MandateProofCheck[]> {
-  const proof = credential.proof;
-  if (!proof) return [];
-  let valid = false;
-  try {
-    const key = await resolvePublicKey(proof.verificationMethod);
-    valid = verifyDataIntegrityProof(credential as unknown as Record<string, unknown>, proof, key);
-  } catch {
-    valid = false;
-  }
-  return [{ verificationMethod: proof.verificationMethod, lifecycleAction: proof.event ?? proof.lifecycleAction, valid }];
 }

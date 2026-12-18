@@ -1,7 +1,7 @@
 import { viaUrn } from "../urn.js";
 import { canonicalizeRFC8785 } from "../crypto/canonicalize.js";
 import { computeSRI } from "../crypto/digest.js";
-import { canonicalEventType, createDataIntegrityProof, verifyDataIntegrityProof, type EventType } from "../crypto/proof.js";
+import { createDataIntegrityProof, verifyDataIntegrityProof, type EventType } from "../crypto/proof.js";
 import type { Jwk } from "../crypto/p256.js";
 import type { Confirmation, GrantorBinding } from "../grantor/binding.js";
 import type { RuleEvaluation } from "../cel/evaluate.js";
@@ -307,12 +307,9 @@ export async function walkEventChain(events: ViaEvent[]): Promise<{ ok: boolean;
   return { ok: true };
 }
 
-/**
- * Who signed an event (v0.3 §2): a `"0.2"` event's `actor`, else its `issuer`. On an event the platform
- * signed before 2026-10-09 `issuer` may say Humanos while another party's key signed; those carry `actor`.
- */
+/** Who signed an event (v0.3 §2): its `issuer`. */
 export function signerOf(e: ViaEvent): string {
-  return e.credentialSubject.actor ?? e.issuer ?? (e.proof ? didFromUrl(e.proof.verificationMethod) : "");
+  return e.issuer ?? (e.proof ? didFromUrl(e.proof.verificationMethod) : "");
 }
 
 /** The next event's `previousEvent` — `SRI(JCS(the whole prior signed event))` (spec §0.5.4). */
@@ -322,13 +319,8 @@ export function eventChainLink(prior: ViaEvent): string {
 
 export interface EventAudit {
   urn: string;
-  /** The kind in today's vocabulary — an old name read as the new one (v0.3 §3.4). */
   event: EventType;
-  /**
-   * Who asserted the event — its signer. `issuer` on a `"0.3"` event, which carries no `actor`
-   * (v0.3 §2); the `actor` field on a `"0.2"` one, whose `issuer` may be the platform while another
-   * party's key signed. Kept under this name because readers (the platform's API) show it.
-   */
+  /** Who asserted the event — its signer, its `issuer` (v0.3 §2). Kept under this name because readers (the platform's API) show it. */
   actor: string;
   issuer: string;
   validFrom: string;
@@ -381,7 +373,7 @@ export async function auditEventChain(
 
     audited.push({
       urn: e.id,
-      event: canonicalEventType(cs.event) as EventType,
+      event: cs.event,
       actor: signerOf(e),
       issuer: e.issuer,
       validFrom: e.validFrom,

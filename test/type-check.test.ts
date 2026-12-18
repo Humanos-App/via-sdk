@@ -42,27 +42,14 @@ describe("verifiers check `type`", () => {
 
 });
 
-describe("verifyAffiliation reads the org where the spec puts it, and where history put it", () => {
+describe("verifyAffiliation reads the org where the spec puts it", () => {
   const acme = { privateKey: key.privateKey, verificationMethod: "did:web:acme.example#key-1", created: "2026-09-28T00:00:00.000Z" };
-  const affiliation = (detail: Record<string, unknown>): ViaEvent => {
-    if (!("agent" in detail)) {
-      return buildChainedEvent({ subject: "did:web:humanos.tech:agent:a1", event: "ACTOR_AFFILIATED", previous: null, ...detail, signer: acme });
-    }
-    // Written before the fix, under the old name, with the org in the `agent` wrapper and an `actor`.
-    const e = buildChainedEvent({ subject: "did:web:humanos.tech:agent:a1", event: "ACTOR_AFFILIATED", previous: null, signer: acme });
-    const { proof: _p, ...unsigned } = e;
-    return signEvent(
-      { ...unsigned, credentialSubject: { ...unsigned.credentialSubject, event: "AFFILIATION", actor: "did:web:acme.example", ...detail } } as ViaEvent,
-      acme,
-    );
-  };
+  const affiliation = (detail: Record<string, unknown>): ViaEvent =>
+    buildChainedEvent({ subject: "did:web:humanos.tech:agent:a1", event: "ACTOR_AFFILIATED", previous: null, ...detail, signer: acme });
 
-  it.each([
-    ["operator", { operator: { org: "did:web:acme.example", relation: "operates" } }],
-    ["agent (written before the fix)", { agent: { org: "did:web:acme.example", relation: "operates" } }],
-  ])("accepts an affiliation whose org is in %s", async (_where, detail) => {
+  it("accepts an affiliation whose org is in `operator`", async () => {
     await expect(
-      verifyAffiliation(affiliation(detail), resolve, { subject: "did:web:humanos.tech:agent:a1", org: "did:web:acme.example" }),
+      verifyAffiliation(affiliation({ operator: { org: "did:web:acme.example", relation: "operates" } }), resolve, { subject: "did:web:humanos.tech:agent:a1", org: "did:web:acme.example" }),
     ).resolves.toMatchObject({ valid: true });
   });
 });

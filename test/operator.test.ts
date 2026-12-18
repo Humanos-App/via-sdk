@@ -200,31 +200,6 @@ describe("§18 O1–O4 + the ∧ composition", () => {
     expect(r.reason).toBe("affiliation_invalid");
   });
 
-  // ── The lapse is `validUntil`; `expiresAt` on claims signed before 2026-10-07 is read as written ──
-  /**
-   * A claim signed under the OLD names — built by hand, since the builders no longer write them: the
-   * kind named as on its day (v0.3 §3.4) and an `actor` beside `issuer`, as events before 2026-10-11 had.
-   */
-  const asWritten = (e: ReturnType<typeof buildEvent>, kind: string, actor: string) =>
-    ({ ...e, credentialSubject: { ...e.credentialSubject, event: kind, actor } }) as ReturnType<typeof buildEvent>;
-  const legacyAccredited = (expiresAt: string) =>
-    signEvent(
-      asWritten(buildEvent({
-        subject: ACME, event: "ACTOR_ACCREDITED", issuer: REGISTRAR, previousEvent: null,
-        validFrom: "2026-01-01T00:00:00.000Z",
-        accreditation: { level: "domain", method: "dns-challenge", registrar: "humanos", verifiedAt: "2026-01-01T00:00:00.000Z", expiresAt },
-      }), "ACCREDITED", REGISTRAR),
-      { privateKey: registrar.privateKey, verificationMethod: VM_REG },
-    );
-  const legacyLink = (expiresAt: string) =>
-    signEvent(
-      asWritten(buildEvent({
-        subject: AGENT, event: "ACTOR_AFFILIATED", issuer: ACME, previousEvent: null,
-        operator: { org: ACME, relation: "operates", expiresAt },
-      }), "AFFILIATION", ACME),
-      { privateKey: acme.privateKey, verificationMethod: VM_ACME },
-    );
-
   // @invariant v0.3 §18.2: the registrar is who signed. The claim does not restate it, and what a
   // rule reads as `accreditation.registrar` is the signer O1 just checked — never a self-given name.
   it("names the signer as the registrar, and writes no registrar into the claim", async () => {
@@ -233,13 +208,13 @@ describe("§18 O1–O4 + the ∧ composition", () => {
     expect(claim).not.toHaveProperty("registrar");
     const r = await verifyAccreditation({ agentDid: AGENT, accreditation: event, affiliation: acmeLink() }, { resolvePublicKey, now });
     expect(r).toMatchObject({ ok: true, accreditation: { level: "verified", registrar: REGISTRAR } });
-    // A claim signed before 2026-10-08 that names itself something else: the signer still wins.
+    // A claim that names itself something else: the signer still wins.
     const legacy = signEvent(
-      asWritten(buildEvent({
+      buildEvent({
         subject: ACME, event: "ACTOR_ACCREDITED", issuer: REGISTRAR, previousEvent: null,
         validFrom: "2026-01-01T00:00:00.000Z",
         accreditation: { level: "verified", method: "kyb-registry", registrar: "a-name-it-gave-itself", verifiedAt: "2026-01-01T00:00:00.000Z" },
-      }), "ACCREDITED", REGISTRAR),
+      }),
       { privateKey: registrar.privateKey, verificationMethod: VM_REG },
     );
     const old = await verifyAccreditation({ agentDid: AGENT, accreditation: legacy, affiliation: acmeLink() }, { resolvePublicKey, now });
@@ -255,38 +230,11 @@ describe("§18 O1–O4 + the ∧ composition", () => {
     expect(link.operator).not.toHaveProperty("expiresAt");
   });
 
-  // @invariant A claim signed under the old name still lapses when it said it would: renaming a
-  // field must never make an expired claim read as open-ended.
-  it("an accreditation signed with `expiresAt` still expires", async () => {
-    const lapsed = await verifyAccreditation(
-      { agentDid: AGENT, accreditation: legacyAccredited("2026-04-01T00:00:00.000Z"), affiliation: acmeLink() },
-      { resolvePublicKey, now },
-    );
-    expect(lapsed).toMatchObject({ ok: false, reason: "accreditation_expired" });
-    const live = await verifyAccreditation(
-      { agentDid: AGENT, accreditation: legacyAccredited("2027-04-01T00:00:00.000Z"), affiliation: acmeLink() },
-      { resolvePublicKey, now },
-    );
-    expect(live.ok).toBe(true);
-  });
-
-  it("an affiliation signed with `expiresAt` still expires", async () => {
-    const r = await verifyAccreditation(
-      { agentDid: AGENT, accreditation: acmeVerified(), affiliation: legacyLink("2026-04-01T00:00:00.000Z") },
-      { resolvePublicKey, now },
-    );
-    expect(r).toMatchObject({ ok: false, reason: "affiliation_invalid" });
-  });
-
-  it("claimValidUntil reads either name, and `validUntil` wins", () => {
+  it("claimValidUntil reads `validUntil`", () => {
     expect(claimValidUntil({ validUntil: "2027-01-01T00:00:00.000Z" })).toBe("2027-01-01T00:00:00.000Z");
-    expect(claimValidUntil({ expiresAt: "2026-01-01T00:00:00.000Z" })).toBe("2026-01-01T00:00:00.000Z");
-    expect(claimValidUntil({ validUntil: "2027-01-01T00:00:00.000Z", expiresAt: "2026-01-01T00:00:00.000Z" })).toBe("2027-01-01T00:00:00.000Z");
     expect(claimValidUntil({})).toBeUndefined();
     expect(claimValidUntil(undefined)).toBeUndefined();
     expect(claimValidUntil({ validUntil: 42 })).toBeUndefined();
-    // A malformed new name never hides the old one: the claim still lapses.
-    expect(claimValidUntil({ validUntil: 42, expiresAt: "2026-01-01T00:00:00.000Z" })).toBe("2026-01-01T00:00:00.000Z");
   });
 
   // @invariant v0.3 §18.4: an agent never holds standing of its own — it inherits its operator's.

@@ -53,11 +53,7 @@ export {
   type ProofPurpose,
   EVENT_TYPES,
   EventTypeEnum,
-  LEGACY_EVENT_NAMES,
-  canonicalEventType,
   type EventType,
-  type LegacyEventName,
-  type LifecycleAction,
   type CreateProofParams,
 } from "./crypto/proof.js";
 
@@ -141,8 +137,6 @@ export {
   MEDIA_TYPE_PATTERN,
   stampMandate,
   verifyStamp,
-  addProof,
-  verifyMandateProofs,
   validateMaxExecutions,
   EXT_MAX_EXECUTIONS,
   EXT_SEMANTIC_REVIEW,
@@ -151,8 +145,6 @@ export {
   type BuildMandateInput,
   type BuildEvidenceInput,
   type StampSigner,
-  type MandateSigner,
-  type MandateProofCheck,
   type ResolvePublicKey,
 } from "./mandate/build.js";
 export type {
@@ -440,7 +432,6 @@ export {
   type OtpGrantorBinding,
   type GrantorChannel,
   type GrantorCeremonyPage,
-  type LegacyGrantorBinding,
   type GrantorReasonCode,
   type GrantorTerms,
   type WebauthnAssertion,

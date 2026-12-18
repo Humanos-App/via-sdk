@@ -59,7 +59,6 @@ describe("eddsa-jcs-2022 Data Integrity proof", () => {
       verificationMethod: "did:web:humanos.tech#key-1",
       proofPurpose: "assertionMethod",
       created: "2026-06-23T00:00:00.000Z",
-      lifecycleAction: "ISSUE",
     });
     expect(proof.cryptosuite).toBe("eddsa-jcs-2022");
     expect(proof.proofValue.startsWith("z")).toBe(true);
@@ -68,20 +67,6 @@ describe("eddsa-jcs-2022 Data Integrity proof", () => {
     expect(verifyDataIntegrityProof(doc, proof, k.publicKey)).toBe(true);
     // tamper the document
     expect(verifyDataIntegrityProof({ ...doc, issuer: "did:web:evil" }, proof, k.publicKey)).toBe(false);
-  });
-
-  it("lifecycleAction is committed by the signature (N21)", () => {
-    const k = generateEd25519Key();
-    const proof = createDataIntegrityProof({
-      document: doc,
-      privateKey: k.privateKey,
-      verificationMethod: "did:web:humanos.tech#key-1",
-      proofPurpose: "assertionMethod",
-      lifecycleAction: "ISSUE",
-    });
-    // flipping lifecycleAction must invalidate the proof (it's inside proofConfig)
-    const tampered = { ...proof, lifecycleAction: "STAMP" as const };
-    expect(verifyDataIntegrityProof(doc, tampered, k.publicKey)).toBe(false);
   });
 
   it("event (the STAMP kind) is committed by the signature (spec §0.5.2)", () => {

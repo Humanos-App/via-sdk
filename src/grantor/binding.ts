@@ -19,8 +19,7 @@ export type GrantorReasonCode = "grantor_not_enrolled" | "grantor_challenge_inva
  * The signed record of the human who authorized issuance (§17.2). `cnf` is the RFC 7800
  * `{jkt}` object (D2 — the full passkey JWK stays at the issuer; only its thumbprint is
  * bound). `method` says HOW the human authenticated; it is not a rung — the passkey's rung
- * lives on the person's key entry (§16.3bis). v0.2 wrote the same fact as
- * `assurance: "passkey"`; that encoding is still READ (`grantorBindingMethod`), never written.
+ * lives on the person's key entry (§16.3bis).
  */
 /** The KIND of channel a code went to — never the address: the mandate travels to relying parties. */
 export type GrantorChannel = "email" | "sms";
@@ -103,24 +102,13 @@ export interface OtpGrantorBinding {
 
 export type GrantorBinding = WebauthnGrantorBinding | OtpGrantorBinding;
 
-/** The v0.2 wire shape, accepted on read only. */
-export interface LegacyGrantorBinding {
-  grantor: string;
-  cnf: { jkt: string };
-  assurance: "passkey";
-  verifiedAt: string;
-}
-
-/** How the grantor authenticated, from either encoding; `null` if the object is neither. */
-export function grantorBindingMethod(
-  gb: GrantorBinding | LegacyGrantorBinding | Record<string, unknown>,
-): "webauthn" | "otp" | null {
+/** How the grantor authenticated; `null` if the object is not a binding. */
+export function grantorBindingMethod(gb: GrantorBinding | Record<string, unknown>): "webauthn" | "otp" | null {
   const o = gb as Record<string, unknown>;
   // §17.2 (2026-11-08): `"passkey"` is the method's name; readers learn it before any issuer writes it,
   // so the label returned stays `"webauthn"` until the writers switch (OPEN #633).
   if (o.method === "webauthn" || o.method === "passkey") return "webauthn";
   if (o.method === "otp") return "otp";
-  if (o.assurance === "passkey") return "webauthn"; // v0.2 encoding (§17.2)
   return null;
 }
 

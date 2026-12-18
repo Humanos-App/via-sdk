@@ -41,14 +41,12 @@ const newMandate = () =>
 describe("version identity", () => {
   it("exposes the spec version, supported set, and context version", () => {
     expect(VIA_SPEC_VERSION).toBe("0.3");
-    expect(SUPPORTED_SPEC_VERSIONS).toContain("0.3");
-    // 0.2 is current, not legacy — v0.3 is an evolution and must still verify it.
-    expect(SUPPORTED_SPEC_VERSIONS).toContain("0.2");
+    expect(SUPPORTED_SPEC_VERSIONS).toEqual(["0.3"]);
     expect(VIA_CONTEXT_VERSION).toBe("v1");
   });
   it("isSupportedSpecVersion gates on the supported set", () => {
     expect(isSupportedSpecVersion("0.3")).toBe(true);
-    expect(isSupportedSpecVersion("0.2")).toBe(true);
+    expect(isSupportedSpecVersion("0.2")).toBe(false);
     expect(isSupportedSpecVersion("0.4")).toBe(false);
     expect(isSupportedSpecVersion(undefined)).toBe(false);
   });
@@ -65,8 +63,6 @@ describe("detectSpecVersion — supported (marker present & known)", () => {
   it("mandate with marker → 0.3", () => {
     expect(detectSpecVersion(newMandate())).toBe("0.3");
   });
-  it("receipt with marker → 0.2", () => {
-  });
   it("real signed presentation delegates to its credential → 0.3", () => {
     const vp = buildPresentation({
       credential: newMandate(),
@@ -76,8 +72,11 @@ describe("detectSpecVersion — supported (marker present & known)", () => {
     });
     expect(detectSpecVersion(vp)).toBe("0.3");
   });
-  it("presentation as a plain object delegates to its credential → 0.2", () => {
-    expect(detectSpecVersion({ verifiableCredential: { specVersion: "0.2" } })).toBe("0.2");
+  it("presentation as a plain object delegates to its credential → 0.3", () => {
+    expect(detectSpecVersion({ verifiableCredential: { specVersion: "0.3" } })).toBe("0.3");
+  });
+  it("a 0.2 marker → unknown: 0.2 is no longer read", () => {
+    expect(detectSpecVersion({ verifiableCredential: { specVersion: "0.2" } })).toBe("unknown");
   });
 });
 

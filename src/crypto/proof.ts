@@ -35,7 +35,6 @@ export const EVENT_TYPES = [
   "VP_CREATED",
   "VERIFICATION_APPROVED",
   "VERIFICATION_DENIED",
-  "AGENT_REGISTERED",
   // §18 operator verification — an org's signed link to an agent/operator
   // (`relation: operates|vouches`); a regulator's licence claim is reserved (parked in v0.4 §10).
   "ACTOR_AFFILIATED",
@@ -53,7 +52,7 @@ export const EVENT_TYPES = [
   // v0.3 §3.4 — the ACTOR-SCOPED lifecycle taxonomy (subject = the actor DID,
   // not a credential URN). Lifecycle-only: per-action and per-boot facts stay
   // off the actor chain (v0.3 §2/§9.5).
-  "ACTOR_REGISTERED", // genesis; subsumes AGENT_REGISTERED (kept above as deprecated alias)
+  "ACTOR_REGISTERED", // genesis
   "KEY_ADDED",
   "KEY_ROTATED",
   "KEY_REVOKED",
@@ -98,31 +97,6 @@ export const EVENT_TYPES = [
 export type EventType = (typeof EVENT_TYPES)[number];
 
 /**
- * Names of the day, read as today's (v0.3 §3.4, renamed 2026-10-11). Every actor kind names what
- * happened to the actor (`<OBJECT>_<VERB, past>`); eight did not, and were renamed. A reader MUST read
- * the old name as the new one — on a `"0.2"` event (where `AFFILIATION` and `REGULATORY` were defined)
- * and on a `"0.3"` event written before that date. A writer writes only the new name. Mandate kinds
- * keep their names.
- */
-export const LEGACY_EVENT_NAMES = {
-  SUSPENDED: "ACTOR_SUSPENDED",
-  RESUMED: "ACTOR_RESUMED",
-  RETIRED: "ACTOR_RETIRED",
-  MERGED: "ACTOR_MERGED",
-  ACCREDITED: "ACTOR_ACCREDITED",
-  AFFILIATION: "ACTOR_AFFILIATED",
-  REGULATORY: "ACTOR_REGULATED",
-  FORK_EVIDENCE: "FORK_DETECTED",
-} as const satisfies Record<string, EventType>;
-
-export type LegacyEventName = keyof typeof LEGACY_EVENT_NAMES;
-
-/** An event's kind in today's vocabulary — the old name mapped (v0.3 §3.4); an unknown name as is. */
-export function canonicalEventType(name: string): EventType | string {
-  return (LEGACY_EVENT_NAMES as Record<string, EventType>)[name] ?? name;
-}
-
-/**
  * Runtime map of {@link EVENT_TYPES} for consumers that need a **value**, not a type — Swagger's
  * `enum:` and class-validator's `@IsEnum`.
  */
@@ -135,17 +109,9 @@ export const EventTypeEnum = Object.fromEntries(EVENT_TYPES.map((t) => [t, t])) 
 export type EventTypeEnum = EventType;
 
 /**
- * @deprecated Use {@link EventType}. Legacy authorization-subset alias kept for one
- * migration window; the v0.1 `CANCELED_STAMP` is retired (see spec §0.5.4).
- */
-export type LifecycleAction = "ISSUE" | "ACCEPT" | "REJECT" | "REVOKE" | "STAMP" | "CANCELED_STAMP";
-
-/**
  * A W3C Data Integrity proof using the **real** `eddsa-jcs-2022` cryptosuite
  * (spec §0.5.2). For the mandate's securing `STAMP`, `event` names the securing
  * event and is carried inside `proofConfig`, so it is covered by the signature.
- * (`lifecycleAction` is the deprecated predecessor of `event`, kept for one
- * migration window; the legacy `actionProof` side-hash is not needed — N21.)
  */
 export interface DataIntegrityProof {
   type: "DataIntegrityProof";
@@ -155,8 +121,6 @@ export interface DataIntegrityProof {
   created: string;
   /** The securing event kind (spec §0.5.4) — used by the mandate's `STAMP` proof. */
   event?: EventType;
-  /** @deprecated Use {@link DataIntegrityProof.event}. */
-  lifecycleAction?: LifecycleAction;
   domain?: string;
   challenge?: string;
   proofValue: string;
@@ -172,8 +136,6 @@ export interface CreateProofParams {
   created?: string;
   /** The securing event kind (spec §0.5.4) — committed inside `proofConfig`. */
   event?: EventType;
-  /** @deprecated Use {@link CreateProofParams.event}. */
-  lifecycleAction?: LifecycleAction;
   domain?: string;
   challenge?: string;
 }
@@ -188,7 +150,6 @@ function buildProofOptions(p: CreateProofParams): ProofOptions {
     verificationMethod: p.verificationMethod,
     proofPurpose: p.proofPurpose,
     ...(p.event ? { event: p.event } : {}),
-    ...(p.lifecycleAction ? { lifecycleAction: p.lifecycleAction } : {}),
     ...(p.domain ? { domain: p.domain } : {}),
     ...(p.challenge ? { challenge: p.challenge } : {}),
   };

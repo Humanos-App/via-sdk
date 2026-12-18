@@ -8,7 +8,6 @@
 // the link must be unforgeable, not merely asserted. `relation: "vouches"` is the same
 // act pointed at a third party (an org endorsing its vendor's operator).
 import { buildEvent, signEvent, verifyEvent } from "../event/build.js";
-import { canonicalEventType } from "../crypto/proof.js";
 import { didFromUrl } from "../did/web.js";
 import type { ViaEvent } from "../types.js";
 import { claimValidUntil } from "./types.js";
@@ -135,11 +134,11 @@ export async function verifyAffiliation(
 ): Promise<{ valid: boolean; reason?: string }> {
   const cs = event.credentialSubject;
   // An affiliation signed before 2026-10-11 says `AFFILIATION`: read as `ACTOR_AFFILIATED` (v0.3 §3.4).
-  if (canonicalEventType(cs.event) !== "ACTOR_AFFILIATED") return { valid: false, reason: "not an ACTOR_AFFILIATED event" };
+  if (cs.event !== "ACTOR_AFFILIATED") return { valid: false, reason: "not an ACTOR_AFFILIATED event" };
   if (cs.id !== expected.subject) return { valid: false, reason: "affiliation subject mismatch" };
 
-  // §18 puts the claim in `operator`; affiliations written before that was honoured carry it in `agent`.
-  const op = (cs.operator ?? cs.agent ?? {}) as { org?: string; relation?: string; validUntil?: string; expiresAt?: string };
+  // §18 puts the claim in `operator`.
+  const op = (cs.operator ?? {}) as { org?: string; relation?: string; validUntil?: string };
   if (!op.org) return { valid: false, reason: "affiliation names no org" };
   if (expected.org && op.org !== expected.org) return { valid: false, reason: "affiliation org mismatch" };
   if (expected.relation && op.relation !== expected.relation) return { valid: false, reason: "affiliation relation mismatch" };
@@ -154,7 +153,7 @@ export async function verifyAffiliation(
     return { valid: false, reason: "affiliation signing key does not belong to the named org" };
   }
 
-  // `validUntil`; `expiresAt` on an affiliation signed before 2026-10-07 — read as written.
+  // The lapse, `validUntil`.
   const until = claimValidUntil(op);
   if (until && (expected.now ?? new Date()) > new Date(until)) {
     return { valid: false, reason: "affiliation expired" };

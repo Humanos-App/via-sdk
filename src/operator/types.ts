@@ -67,18 +67,16 @@ export const WITHDRAWAL_REASONS: ReadonlySet<string> = new Set<AccreditationRevo
 /**
  * When a signed claim lapses — an accreditation's or an affiliation's (v0.3 §18.2, §18.4).
  *
- * The field is `validUntil`. Claims signed before 2026-10-07 say `expiresAt`, and a signed event is
- * read as written, never rewritten — so every reader goes through here. `validUntil` wins when both
- * are stated.
+ * The field is `validUntil`.
  *
  * `at` on a runtime attestation and on `anchoredBy` is NOT this family and was not renamed: it is
  * when something was CHECKED (like `verifiedAt`), not when a statement starts to hold. The event
  * that carries it has its own `validFrom`, and the two differ — a `MERGED` signed in October carries
  * a runtime attested in March.
  */
-export function claimValidUntil(claim: { validUntil?: unknown; expiresAt?: unknown } | null | undefined): string | undefined {
-  const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
-  return text(claim?.validUntil) ?? text(claim?.expiresAt);
+export function claimValidUntil(claim: { validUntil?: unknown } | null | undefined): string | undefined {
+  const v = claim?.validUntil;
+  return typeof v === "string" && v ? v : undefined;
 }
 
 /** The registrar's verification claims about one operator. */
@@ -96,8 +94,7 @@ export interface AccreditationClaims {
   verifiedAt: string;
   /**
    * When the claim lapses (v0.3 §18.2) — identity DECAYS by nature. The name the credential envelope
-   * uses for the same meaning. A claim signed before 2026-10-07 says `expiresAt`; read it with
-   * {@link claimValidUntil}, never by field.
+   * uses for the same meaning.
    */
   validUntil?: string;
   // No `status`: an outside registrar's published revocation entry is parked in v0.4 §9.3 with the

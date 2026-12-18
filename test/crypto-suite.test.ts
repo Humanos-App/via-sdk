@@ -13,7 +13,7 @@ import { publicKeyFromPrivate } from "../src/crypto/ed25519.js";
 
 const SEED = new Uint8Array(32).fill(7);
 // Pinned proofValue for the fixed document + params below (Ed25519 is deterministic).
-const KAT_PROOFVALUE = "z2GuneiEfKCKxenpgCNS12vo29PJpW78SoJ7ErM3ts8GN6A4geriF4zxBKSM1iLo6CGNU4Uw6NsEMjSNnLrkXTQAv";
+const KAT_PROOFVALUE = "z5bEL1EDZL4eyKaLNj3Kcda9KkhbDt9UiWDTJk3eCGUU8hgeyvumKHLZMJaHw71TXxjaWDxgiD2y4NvQiPZ4BSg5w";
 
 const document = {
   "@context": ["https://www.w3.org/ns/credentials/v2", "https://via.humanos.tech/ns/v1"],
@@ -27,7 +27,7 @@ const params = {
   verificationMethod: "did:web:humanos.tech#key-1",
   proofPurpose: "assertionMethod" as const,
   created: "2026-06-25T00:00:00.000Z",
-  lifecycleAction: "ISSUE" as const,
+  event: "STAMP" as const,
 };
 
 describe("eddsa-jcs-2022 proof pipeline — known-answer (canonicalize + hashData + Ed25519 + base58)", () => {
@@ -43,7 +43,7 @@ describe("eddsa-jcs-2022 proof pipeline — known-answer (canonicalize + hashDat
     // document body tamper
     expect(verifyDataIntegrityProof({ ...document, issuer: "did:web:evil" }, proof, pub)).toBe(false);
     // proofConfig is signed under the real suite → tampering any of these fails
-    expect(verifyDataIntegrityProof(document, { ...proof, lifecycleAction: "STAMP" }, pub)).toBe(false);
+    expect(verifyDataIntegrityProof(document, { ...proof, event: "ISSUE" }, pub)).toBe(false);
     expect(verifyDataIntegrityProof(document, { ...proof, created: "2030-01-01T00:00:00.000Z" }, pub)).toBe(false);
     expect(verifyDataIntegrityProof(document, { ...proof, proofPurpose: "authentication" }, pub)).toBe(false);
     expect(verifyDataIntegrityProof(document, { ...proof, verificationMethod: "did:web:evil#key-1" }, pub)).toBe(false);

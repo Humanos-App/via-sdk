@@ -29,7 +29,7 @@
 //    that carries it and changes nothing.
 import { canonicalizeRFC8785 } from "../crypto/canonicalize.js";
 import { eventChainLink } from "../event/build.js";
-import { EVENT_TYPES, canonicalEventType, type EventType } from "../crypto/proof.js";
+import { EVENT_TYPES, type EventType } from "../crypto/proof.js";
 import type { ViaEvent } from "../types.js";
 import type { Assurance, Binding, RuntimeAttestation } from "../agent/types.js";
 import { BINDINGS, assuranceRank, isAssurance, isBinding } from "../agent/types.js";
@@ -81,8 +81,7 @@ export interface ActorKeyState {
    * organization and person from the actor model — found while writing the §3.5 genesis backfill,
    * which had no way to name the key it was binding.
    *
-   * One name for the JWK, `publicKeyJwk`, in the record, the DID document and new events (v0.3 §3.1,
-   * 2026-10-11). Events signed before then carry it as `jwk`; the fold reads either.
+   * One name for the JWK, `publicKeyJwk`, in the record, the DID document and events (v0.3 §3.1).
    */
   publicKeyJwk?: Jwk;
   publicKeyMultibase?: string;
@@ -314,7 +313,6 @@ export const EVENT_SCOPE = {
   ACTION_FAILED: "credential",
   STEP_UP_APPROVED: "credential",
   STEP_UP_DECLINED: "credential",
-  AGENT_REGISTERED: "credential",
   ACTOR_REGULATED: "actor", // §3.4: a regulator's claim about THIS actor — reserved, parked in v0.4 §10
   // actor-scoped — about the actor itself
   ACTOR_REGISTERED: "actor",
@@ -352,16 +350,13 @@ export type EventScope = (typeof EVENT_SCOPE)[EventType];
  */
 export function eventScopeOf(e: Pick<ViaEvent, "credentialSubject">): EventScope | "policy" {
   if (String(e.credentialSubject?.id ?? "").startsWith("urn:via:policy:")) return "policy";
-  return EVENT_SCOPE[canonicalEventType(e.credentialSubject.event) as EventType];
+  return EVENT_SCOPE[e.credentialSubject.event];
 }
 
 /** The actor-scoped event kinds (v0.3 §3.4) — DERIVED, never a second list. */
 /**
  * Read whichever published form the event carries (§3.1, §16.2). Neither is invented: an
  * event that names no key material yields none, and the fold's own validation is what rejects it.
- *
- * A JWK is `publicKeyJwk` in an event written from 2026-10-11 and `jwk` in one signed before
- * (v0.3 §3.1): signed history is read as written, never renamed, and the record says `publicKeyJwk`.
  */
 function keyMaterial(detail: Record<string, unknown>): { publicKeyJwk?: Jwk; publicKeyMultibase?: string } {
   if (typeof detail.publicKeyMultibase === "string") return { publicKeyMultibase: detail.publicKeyMultibase };
@@ -369,9 +364,9 @@ function keyMaterial(detail: Record<string, unknown>): { publicKeyJwk?: Jwk; pub
   return jwk ? { publicKeyJwk: jwk } : {};
 }
 
-/** An event's JWK under either name — `publicKeyJwk` (2026-10-11 on) or `jwk` (signed before). */
+/** An event's JWK, `publicKeyJwk`. */
 function eventJwk(detail: Record<string, unknown>): Jwk | undefined {
-  const jwk = detail.publicKeyJwk ?? detail.jwk;
+  const jwk = detail.publicKeyJwk;
   return jwk && typeof jwk === "object" ? (jwk as Jwk) : undefined;
 }
 
@@ -412,17 +407,12 @@ interface FoldSeed {
 const fail = (reason: string, at?: number): ActorFoldResult => ({ ok: false, reason, at });
 
 /** The core fields of every event (v0.3 §2.0) — never part of a kind's own fields. */
-const CORE_FIELDS: ReadonlySet<string> = new Set(["id", "event", "previousEvent", "credentialDigest", "actor", "agent"]);
+const CORE_FIELDS: ReadonlySet<string> = new Set(["id", "event", "previousEvent", "credentialDigest"]);
 
-/**
- * An event's own fields (v0.3 §2.0): directly in `credentialSubject`, falling back to the `agent`
- * wrapper actor events used before 2026-10-11 (and every `"0.2"` actor event) for a field the event
- * does not carry directly. Read as written: nothing is renamed, nothing invented.
- */
+/** An event's own fields (v0.3 §2.0): directly in `credentialSubject`. Read as written: nothing is renamed, nothing invented. */
 const detailOf = (e: ViaEvent): Record<string, unknown> => {
   const cs = e.credentialSubject as Record<string, unknown>;
-  const own = Object.fromEntries(Object.entries(cs).filter(([k]) => !CORE_FIELDS.has(k)));
-  return { ...((cs.agent as Record<string, unknown> | undefined) ?? {}), ...own };
+  return Object.fromEntries(Object.entries(cs).filter(([k]) => !CORE_FIELDS.has(k)));
 };
 
 /**
@@ -619,8 +609,7 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
   for (let i = 0; i < events.length; i++) {
     const e = events[i]!;
     const cs = e.credentialSubject;
-    // Old names are read as today's (v0.3 §3.4): an event signed before the rename is read as written.
-    const kind = canonicalEventType(cs.event) as ActorEventType;
+    const kind = cs.event as ActorEventType;
     const detail = detailOf(e);
 
     // §16.3 tokens only, checked once for every writer. An unknown rung ranks as NaN and every
@@ -932,13 +921,12 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         // accreditation as the person's own.
         if (subject.actorType === "user") break;
         // set the operator POINTER to this org-signed event — never inline. §18 names the claim's
-        // field, `credentialSubject.operator`; events written before that was honoured carry it in
-        // `agent`, and signed history is read as it was written.
-        const op = (cs.operator ?? {}) as { org?: unknown; relation?: unknown };
-        const org = op.org ?? detail.org ?? e.issuer;
-        const relation = op.relation ?? detail.relation;
-        // §18.4: the lapse, `validUntil` (`expiresAt` on an affiliation signed before 2026-10-07).
-        const validUntil = claimValidUntil((cs.operator ?? detail) as { validUntil?: unknown; expiresAt?: unknown });
+        // field, `credentialSubject.operator`.
+        const op = (cs.operator ?? {}) as { org?: unknown; relation?: unknown; validUntil?: unknown };
+        const org = op.org ?? e.issuer;
+        const relation = op.relation;
+        // §18.4: the lapse, `validUntil`.
+        const validUntil = claimValidUntil(op);
         // §5: an organization claims an actor for itself only — the org it names is its signer, the
         // first time too, or the actor would inherit a standing nobody granted it (§18.4). Once the
         // actor has an operator, only that operator writes a later AFFILIATION, to renew or change
@@ -987,8 +975,8 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         // §18 — a registrar's claim about THIS actor. Replaces wholesale, like ASSURANCE_UPDATED:
         // an accreditation is a single coherent statement (level earned BY a method FROM a
         // registrar), and merging fields across two of them would invent a claim nobody made.
-        // The claim's own field, `credentialSubject.accreditation`; `agent` for events written before.
-        const a = (cs.accreditation ?? detail.accreditation) as ViaActorSubject["accreditation"] | undefined;
+        // The claim's own field, `credentialSubject.accreditation`.
+        const a = cs.accreditation as ViaActorSubject["accreditation"] | undefined;
         if (!a || typeof a.level !== "string" || !ACCREDITATION_LEVELS.has(a.level)) {
           return fail("accreditation_invalid", i);
         }
@@ -1001,8 +989,6 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         // one here would let an agent hold standing no registrar granted it — the forgery the
         // affiliation conjunction exists to prevent, arriving by a different door.
         if (subject.actorType === "agent") return fail("accreditation_on_agent", i);
-        // One name on the record: a claim signed before 2026-10-07 says `expiresAt`, and is read as
-        // `validUntil` (v0.3 §18.2). The event is not touched; only the fold's output is normalized.
         // The registrar is who SIGNED the event — its issuer (v0.3 §18.2) — never a name the claim
         // states about itself: a claim signed before 2026-10-08 may carry one, and it is not read.
         // A withdrawal for cause (v0.3 §18.2) is a bottom-rung claim whose reason is from a fixed list.
@@ -1011,7 +997,7 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
           return fail("accreditation_invalid", i);
         }
         // A published `status` entry is not folded: actor status lists are parked in v0.4 (2026-10-11).
-        const { expiresAt: _legacy, validUntil: _stated, registrar: _named, status: _published, withdrawn: _w, ...claim } = a as typeof a & { expiresAt?: string; status?: unknown };
+        const { validUntil: _stated, registrar: _named, status: _published, withdrawn: _w, ...claim } = a as typeof a & { status?: unknown };
         const until = claimValidUntil(a);
         subject.accreditation = {
           ...claim,
@@ -1108,7 +1094,7 @@ const KEY_EVENTS: ReadonlySet<string> = new Set(["KEY_ADDED", "KEY_ROTATED", "KE
 export interface MergedKey {
   /** The id the key has on the SURVIVOR — the value of its `keySuccession` entry. */
   keyId: string;
-  /** Written as `publicKeyJwk`; a claim signed before 2026-10-11 may say `jwk`, and is read as written. */
+  /** Written as `publicKeyJwk`. */
   publicKeyJwk?: Jwk;
   publicKeyMultibase?: string;
   /** `active` or `rotated`: a revoked key does not survive a merge and is never carried. */
@@ -1226,7 +1212,6 @@ export function checkMergeClaim(
   for (const k of m.keys) {
     const source = absorbed.keys.find((x) => x.id === sourceOf.get(k.keyId));
     if (!source || source.status === "revoked" || source.status !== k.status) return bad;
-    // The claim's JWK under either name (a claim signed before 2026-10-11 says `jwk`, §3.1).
     if (!same(source.publicKeyJwk, eventJwk(k as unknown as Record<string, unknown>)) || source.publicKeyMultibase !== k.publicKeyMultibase) return bad;
     if (source.assurance !== k.assurance || source.binding !== k.binding || source.root !== k.root) return bad;
     if (source.verifiedAt !== k.verifiedAt || !same(source.runtime, k.runtime) || !same(source.attestation, k.attestation)) return bad;

@@ -2,7 +2,7 @@
 // carrying the rung evidence, so the audit answers *which rung* acted, not only *what* was
 // decided. Its fields sit directly in `credentialSubject` (v0.3 §2.0), and the verifier whose
 // decision it is signs it — its `issuer` (§2). Registration is the actor's `ACTOR_REGISTERED`
-// (§3.4); v0.2's `AGENT_REGISTERED` is read on v0.2-signed chains and never written.
+// (§3.4).
 import { buildEvent, signEvent, type EventFields, type EventSigner } from "../event/build.js";
 import type { ViaEvent } from "../types.js";
 import type { RuleEvaluation } from "../cel/evaluate.js";

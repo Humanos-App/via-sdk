@@ -37,7 +37,7 @@ export interface AgentEnv {
   assurance: Assurance;
   binding: Binding;
   root?: Root;
-  /** Epoch ms — normalized from the entry's wire encoding (§16.4 ISO, or v0.2 epoch). */
+  /** Epoch ms — normalized from the entry's encoding (§16.4 ISO, or epoch ms as a resolved key carries it). */
   verifiedAt: number;
   /** The entry's `did` (§16.4) — identity for rules (`agent.did`), never authentication. */
   did?: string;
@@ -134,8 +134,8 @@ export async function verifyAgentBinding(input: PopCheckInput, deps: PopCheckDep
 }
 
 /**
- * §16.7 A8 — the key's attestation is older than its entry's re-attest window. `verifiedAt` is ISO on the wire (v0.3)
- * or epoch ms (v0.2-signed); compared in ms either way. An unparseable instant on an entry WITH a window is stale:
+ * §16.7 A8 — the key's attestation is older than its entry's re-attest window. `verifiedAt` is ISO on the wire
+ * or epoch ms on a resolved key; compared in ms either way. An unparseable instant on an entry WITH a window is stale:
  * `now - NaN > x` is false, so the condition is written to fail closed rather than fall through.
  */
 export function attestationStale(bk: BoundKey, now: Date): boolean {

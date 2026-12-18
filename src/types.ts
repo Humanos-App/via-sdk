@@ -1,4 +1,4 @@
-import type { DataIntegrityProof, EventType, LegacyEventName } from "./crypto/proof.js";
+import type { DataIntegrityProof, EventType } from "./crypto/proof.js";
 import type { EventFields } from "./event/build.js";
 import type { WrappedUserParam } from "./action/execution-params.js";
 import type { BoundKey } from "./agent/types.js";
@@ -19,14 +19,10 @@ export const VIA_CONTEXTS = [VC_V2_CONTEXT, VIA_CONTEXT] as const;
 export const VIA_SPEC_VERSION = "0.3";
 
 /**
- * Spec versions this SDK issues / verifies natively.
- *
- * It ISSUES {@link VIA_SPEC_VERSION} and verifies both: v0.3 is an evolution of v0.2, not a
- * replacement, and 0.2 artifacts are current — dropping them would reject live credentials.
- * That is a different thing from the retired pre-0.2 format, which carried no marker at all
- * and is rejected as unsupported.
+ * Spec versions this SDK issues / verifies natively: {@link VIA_SPEC_VERSION} alone. Any other marker, or none,
+ * is refused as unsupported.
  */
-export const SUPPORTED_SPEC_VERSIONS = ["0.2", "0.3"] as const;
+export const SUPPORTED_SPEC_VERSIONS = ["0.3"] as const;
 
 export type SpecVersion = (typeof SUPPORTED_SPEC_VERSIONS)[number];
 
@@ -36,8 +32,6 @@ export const VIA_CONTEXT_VERSION = "v1";
 export const TYPE_VC = "VerifiableCredential";
 export const TYPE_VIA_MANDATE = "VIAMandate";
 export const TYPE_VIA_EVENT = "VIAEvent";
-/** @deprecated Use {@link TYPE_VIA_EVENT}. `VIAReceipt` is a reference-bound `VIAEvent` alias (spec §0.10.2). */
-export const TYPE_VIA_RECEIPT = "VIAReceipt";
 export const TYPE_VP = "VerifiablePresentation";
 
 export const DEFAULT_SCOPE = "humanos.credential.request";
@@ -45,18 +39,6 @@ export const DEFAULT_SCOPE = "humanos.credential.request";
 export const AGENT_TOOLS_SCOPE = "humanos.agent.tools";
 
 export type CredentialStatus = "DRAFT" | "ACTIVE" | "REJECTED" | "CANCELED" | "REVOKED" | "EXPIRED";
-
-/**
- * @deprecated Use {@link EventType}. Operational-event subset kept as an alias for
- * one migration window (spec §0.10.2). `VP_DENIED` / `MANDATE_REVOKED` predate the
- * unified taxonomy.
- */
-export type ReceiptType =
-  | "VP_CREATED"
-  | "VP_DENIED"
-  | "VERIFICATION_APPROVED"
-  | "VERIFICATION_DENIED"
-  | "MANDATE_REVOKED";
 
 export interface ActionReference {
   id: string;
@@ -218,7 +200,7 @@ export interface ViaMandateCredential {
   id: string;
   type: string[];
   /**
-   * Signed VIA spec-version marker (e.g. `"0.2"`). Absent on pre-0.2 ("legacy") artifacts. `"0.4"` marks v0.4 §15.2's
+   * Signed VIA spec-version marker. `"0.4"` marks v0.4 §15.2's
    * mandate for an agent; it is no {@link SpecVersion}, so every v0.3 path refuses it as a version it does not know.
    */
   specVersion?: SpecVersion | "0.4";
@@ -248,7 +230,7 @@ export interface ViaEvent {
   "@context": string[];
   id: string;
   type: string[];
-  /** Signed VIA spec-version marker (`"0.3"` now; `"0.2"` on every event in production before it). */
+  /** Signed VIA spec-version marker. */
   specVersion?: SpecVersion;
   /** The signer: the DID whose key signs the event (v0.3 §2). */
   issuer: string;
@@ -260,48 +242,13 @@ export interface ViaEvent {
   credentialSubject: EventFields & {
     /** What the event is about: a mandate's URN, or an actor's DID on an actor-scoped event. */
     id: string;
-    /** The kind — today's name, or on an older event the name of its day (v0.3 §3.4). */
-    event: EventType | LegacyEventName;
+    /** The kind. */
+    event: EventType;
     /** Present iff content-bound: `SRI(canonicalizeRFC8785(credential-without-proof))`. */
     credentialDigest?: string;
     /** SRI of the prior event in this chain, or null at its first event. */
     previousEvent?: string | null;
-    /** @deprecated A `"0.2"` field naming the signer; a `"0.3"` event has none — `issuer` is the signer (v0.3 §2). */
-    actor?: string;
-    /**
-     * @deprecated The wrapper actor events carried their fields in before 2026-10-11 (and every `"0.2"`
-     * actor event). Read as a fallback, never written (v0.3 §2.0).
-     */
-    agent?: Record<string, unknown>;
-    /** @deprecated A `"0.2"` term: approval policies that were never built. Not a v0.3 field. */
-    role?: string;
-    /** A JWK on an event written before 2026-10-11 — read as `publicKeyJwk` (v0.3 §3.1). */
-    jwk?: Record<string, unknown>;
     [field: string]: unknown;
-  };
-  proof?: DataIntegrityProof;
-}
-
-/**
- * @deprecated Use {@link ViaEvent}. A `VIAReceipt` is a reference-bound `VIAEvent`
- * with a `receiptType` field (spec §0.10.2); kept readable for one migration window.
- */
-export interface ViaReceiptCredential {
-  "@context": string[];
-  id: string;
-  type: string[];
-  /** Signed VIA spec-version marker (e.g. `"0.2"`). Absent on pre-0.2 ("legacy") artifacts. */
-  specVersion?: SpecVersion;
-  issuer: string;
-  validFrom: string;
-  credentialSubject: {
-    id: string;
-    receiptType: ReceiptType;
-    actor: string;
-    reason?: string;
-    evaluations?: unknown[];
-    executionParams?: Record<string, unknown>;
-    targetVerifier?: string;
   };
   proof?: DataIntegrityProof;
 }

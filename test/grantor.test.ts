@@ -137,8 +137,8 @@ describe("§17 grantor binding (M5)", () => {
     expect(grantorBindingMethod({ grantor: GRANTOR, cnf: { jkt: cnf }, method: "passkey", verifiedAt: "x" })).toBe("webauthn");
   });
 
-  it("reads the v0.2 encoding (`assurance: \"passkey\"`) as the same fact, and nothing else as one", () => {
-    expect(grantorBindingMethod({ grantor: GRANTOR, cnf: { jkt: cnf }, assurance: "passkey", verifiedAt: "2026-01-01T00:00:00.000Z" })).toBe("webauthn");
+  it("reads no `assurance: \"passkey\"` (the v0.2 encoding) as a method, and nothing else as one", () => {
+    expect(grantorBindingMethod({ grantor: GRANTOR, cnf: { jkt: cnf }, assurance: "passkey", verifiedAt: "2026-01-01T00:00:00.000Z" })).toBeNull();
     expect(grantorBindingMethod({ grantor: GRANTOR, cnf: { jkt: cnf }, assurance: "hardware", verifiedAt: "x" })).toBeNull();
     expect(grantorBindingMethod({})).toBeNull();
   });

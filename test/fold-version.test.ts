@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import {
   ACTOR_EVENT_TYPES,
   ACTOR_FOLD_VERSION,
-  canonicalEventType,
   canonicalizeRFC8785,
   eventChainLink,
   foldActorChain,
@@ -34,10 +33,8 @@ const REGEN = process.env.REGEN_FOLD_FIXTURE === "1";
 
 const ORG = "did:web:golden.example";
 const AGENT = "did:web:humanos.tech:agent:golden-1";
-const LEGACY_AGENT = "did:web:humanos.tech:agent:golden-legacy";
 const PERSON = "did:web:humanos.tech:user:golden-email";
 const CHANNEL = "did:web:humanos.tech:user:golden-phone";
-const LEGACY_ORG = "did:web:golden-legacy.example";
 const SURVIVOR = "did:web:humanos.tech:agent:golden-survivor";
 const ABSORBED = "did:web:humanos.tech:agent:golden-absorbed";
 const JWK = (x: string) => ({ kty: "EC", crv: "P-256", x, y: `${x}-y` });
@@ -58,7 +55,6 @@ function chain(subject: string, issuer: string, steps: [string, Record<string, u
       credentialSubject: {
         id: subject,
         event,
-        actor: signer,
         previousEvent: prev ? eventChainLink(prev) : null,
         ...fields,
       },
@@ -72,14 +68,14 @@ const HUMANOS = "did:web:humanos.tech";
 /** Every actor event kind, and every field the fold derives, appears at least once. */
 const GOLDEN: Record<string, ViaEvent[]> = {
   organization: chain(ORG, HUMANOS, [
-    ["ACTOR_REGISTERED", { agent: { actorType: "organization", keyId: `${ORG}#key-1`, publicKeyMultibase: "z6MkGolden", assurance: "pop", binding: "custodial", bootstrapAnchor: "manual", verifiedAt: "2025-05-01T00:00:00.000Z", existedSince: "2024-03-01T00:00:00.000Z" } }],
-    ["ACCREDITED", { accreditation: { level: "verified", method: "kyb-registry", registrar: HUMANOS, verifiedAt: "2026-01-02T00:00:00.000Z", validUntil: "2028-01-02T00:00:00.000Z" } }],
+    ["ACTOR_REGISTERED", { actorType: "organization", keyId: `${ORG}#key-1`, publicKeyMultibase: "z6MkGolden", assurance: "pop", binding: "custodial", bootstrapAnchor: "manual", verifiedAt: "2025-05-01T00:00:00.000Z", existedSince: "2024-03-01T00:00:00.000Z" }],
+    ["ACTOR_ACCREDITED", { accreditation: { level: "verified", method: "kyb-registry", registrar: HUMANOS, verifiedAt: "2026-01-02T00:00:00.000Z", validUntil: "2028-01-02T00:00:00.000Z" } }],
     // Graduation's link, written on dev and stage until 2026-10-15; v0.3 no longer has it (§3.6f).
-    ["AFFILIATION", { operator: { org: "did:web:golden-prod.example", relation: "sandbox_of" } }, "did:web:golden-prod.example"],
-    ["REGULATORY", { agent: { licence: "PT-GOLDEN-1" } }],
-    ["SUSPENDED", { reason: "review" }],
-    ["RESUMED", { reason: "cleared" }],
-    ["SNAPSHOT_ISSUED", { agent: { sequence: 3 } }],
+    ["ACTOR_AFFILIATED", { operator: { org: "did:web:golden-prod.example", relation: "sandbox_of" } }, "did:web:golden-prod.example"],
+    ["ACTOR_REGULATED", { licence: "PT-GOLDEN-1" }],
+    ["ACTOR_SUSPENDED", { reason: "review" }],
+    ["ACTOR_RESUMED", { reason: "cleared" }],
+    ["SNAPSHOT_ISSUED", { sequence: 3 }],
     // §21.2 — a version of the organization's policy, signed by the organization, accepted by a member.
     ["POLICY_PUBLISHED", { policy: "urn:via:policy:golden", version: 1, policyDigest: "sha256-golden-policy", publishedBy: PERSON }, ORG],
     // Written by a pre-release v0.4 build: a marker the event no longer has, ignored as any unknown field is.
@@ -92,16 +88,16 @@ const GOLDEN: Record<string, ViaEvent[]> = {
     ["APP_UNINSTALLED", { installation: "urn:via:installation:golden-screen", app: "urn:via:app:golden-screen", uninstalledBy: PERSON, uninstalledWith: "webauthn" }, ORG],
   ]),
   agent: chain(AGENT, HUMANOS, [
-    ["ACTOR_REGISTERED", { agent: { actorType: "agent", keyId: `${AGENT}#key-1`, jwk: JWK("k1"), assurance: "hardware", binding: "attested", bootstrapAnchor: "api_key", attestationKind: "attestation-eat", root: "aws-nitro", verifiedAt: "2026-01-01T00:00:00.000Z", existedSince: "2026-01-01T00:00:00.000Z", lineage: { parent: "did:web:humanos.tech:agent:golden-parent", event: "sha256-delegated" } } }],
-    ["AFFILIATION", { operator: { org: ORG, relation: "operates" } }, ORG],
-    ["KEY_ADDED", { agent: { keyId: `${AGENT}#key-2`, jwk: JWK("k2"), assurance: "device", binding: "custodial" } }],
-    ["KEY_ROTATED", { agent: { predecessorId: `${AGENT}#key-1`, keyId: `${AGENT}#key-3`, jwk: JWK("k3"), assurance: "hardware", binding: "attested", attestationKind: "attestation-eat" } }],
-    ["ATTESTATION_RENEWED", { agent: { keyId: `${AGENT}#key-3`, attestationKind: "attestation-eat", verifiedAt: "2026-01-05T00:00:00.000Z" } }],
-    ["ASSURANCE_UPDATED", { agent: { keyId: `${AGENT}#key-2`, assurance: "pop", binding: "custodial", verifiedAt: "2026-01-06T00:00:00.000Z" } }],
-    ["RUNTIME_ATTESTED", { agent: { runtime: { class: "tee", mechanism: "nitro", measurementId: "m-golden" } } }],
-    ["KEY_REVOKED", { agent: { keyId: `${AGENT}#key-2` } }],
-    ["FORK_EVIDENCE", { agent: { evidence: "sha256-fork" } }],
-    ["DELEGATED", { agent: { child: "did:web:humanos.tech:agent:golden-child" } }],
+    ["ACTOR_REGISTERED", { actorType: "agent", keyId: `${AGENT}#key-1`, publicKeyJwk: JWK("k1"), assurance: "hardware", binding: "attested", bootstrapAnchor: "api_key", attestationKind: "attestation-eat", root: "aws-nitro", verifiedAt: "2026-01-01T00:00:00.000Z", existedSince: "2026-01-01T00:00:00.000Z", lineage: { parent: "did:web:humanos.tech:agent:golden-parent", event: "sha256-delegated" } }],
+    ["ACTOR_AFFILIATED", { operator: { org: ORG, relation: "operates" } }, ORG],
+    ["KEY_ADDED", { keyId: `${AGENT}#key-2`, publicKeyJwk: JWK("k2"), assurance: "device", binding: "custodial" }],
+    ["KEY_ROTATED", { predecessorId: `${AGENT}#key-1`, keyId: `${AGENT}#key-3`, publicKeyJwk: JWK("k3"), assurance: "hardware", binding: "attested", attestationKind: "attestation-eat" }],
+    ["ATTESTATION_RENEWED", { keyId: `${AGENT}#key-3`, attestationKind: "attestation-eat", verifiedAt: "2026-01-05T00:00:00.000Z" }],
+    ["ASSURANCE_UPDATED", { keyId: `${AGENT}#key-2`, assurance: "pop", binding: "custodial", verifiedAt: "2026-01-06T00:00:00.000Z" }],
+    ["RUNTIME_ATTESTED", { runtime: { class: "tee", mechanism: "nitro", measurementId: "m-golden" } }],
+    ["KEY_REVOKED", { keyId: `${AGENT}#key-2` }],
+    ["FORK_DETECTED", { evidence: "sha256-fork" }],
+    ["DELEGATED", { child: "did:web:humanos.tech:agent:golden-child" }],
     // Reserved: written by a pre-release v0.4 build, removed on 2026-12-10. Accepted, and folds nothing.
     ["ACTOR_VERSION_SET", { specVersion: "0.4", movedBy: PERSON, movedWith: "webauthn" }, ORG],
     // v0.4 §13.2 — two apps given to the agent by its organization, one taken back.
@@ -109,56 +105,46 @@ const GOLDEN: Record<string, ViaEvent[]> = {
     ["APP_ASSIGNED", { installation: "urn:via:installation:golden-screen", app: "urn:via:app:golden-screen", assignedBy: PERSON, assignedWith: "otp" }, ORG],
     ["APP_UNASSIGNED", { installation: "urn:via:installation:golden-screen", app: "urn:via:app:golden-screen", unassignedBy: PERSON, unassignedWith: "webauthn" }, ORG],
   ]),
-  // Written before 2026-09-28: the affiliation's claim in `agent`, still read from there.
-  legacyAgentAffiliation: chain(LEGACY_AGENT, HUMANOS, [
-    ["ACTOR_REGISTERED", { agent: { actorType: "agent", keyId: `${LEGACY_AGENT}#key-1`, jwk: JWK("kl"), assurance: "pop", binding: "self", bootstrapAnchor: "api_key" } }],
-    ["AFFILIATION", { agent: { org: ORG, relation: "operates" } }, ORG],
-  ]),
-  legacyOrgAccreditation: chain(LEGACY_ORG, HUMANOS, [
-    ["ACTOR_REGISTERED", { agent: { actorType: "organization", keyId: `${LEGACY_ORG}#key-1`, publicKeyMultibase: "z6MkLegacy", assurance: "pop", binding: "custodial", bootstrapAnchor: "manual" } }],
-    // Signed before 2026-10-07: the lapse is `expiresAt`, recorded as `validUntil`.
-    ["ACCREDITED", { agent: { accreditation: { level: "domain", method: "dns-challenge", registrar: HUMANOS, expiresAt: "2027-01-02T00:00:00.000Z" } } }],
-  ]),
   person: chain(PERSON, HUMANOS, [
-    ["ACTOR_REGISTERED", { agent: { actorType: "user", keyId: `${PERSON}#key-1`, publicKeyMultibase: "z6MkPerson", assurance: "pop", binding: "custodial", bootstrapAnchor: "manual", existedSince: "2023-06-01T00:00:00.000Z" } }],
-    ["KEY_ADDED", { agent: { keyId: `${PERSON}#key-2`, jwk: JWK("pk"), assurance: "device", binding: "self", webauthId: "wa-golden" } }],
-    ["KEY_ADDED", { agent: { keyId: `${PERSON}#key-3`, publicKeyMultibase: "z6MkChannel", assurance: "pop", binding: "custodial", carriedFrom: `${CHANNEL}#key-1` } }],
-    ["ALIAS_ADDED", { agent: { alias: CHANNEL, aliasReason: "merge" } }],
+    ["ACTOR_REGISTERED", { actorType: "user", keyId: `${PERSON}#key-1`, publicKeyMultibase: "z6MkPerson", assurance: "pop", binding: "custodial", bootstrapAnchor: "manual", existedSince: "2023-06-01T00:00:00.000Z" }],
+    ["KEY_ADDED", { keyId: `${PERSON}#key-2`, publicKeyJwk: JWK("pk"), assurance: "device", binding: "self", webauthId: "wa-golden" }],
+    ["KEY_ADDED", { keyId: `${PERSON}#key-3`, publicKeyMultibase: "z6MkChannel", assurance: "pop", binding: "custodial", carriedFrom: `${CHANNEL}#key-1` }],
+    ["ALIAS_ADDED", { alias: CHANNEL, aliasReason: "merge" }],
     // Reserved on a person's chain (v0.3 §3.4): a person's affiliation is parked in v0.4 §12.
     ["ACTOR_AFFILIATED", { operator: { org: ORG, relation: "operates" } }, ORG],
   ]),
   // Its only key revoked: no usable key carries a rung, so the actor has none (§9.1bis rule 5).
   noUsableKey: chain("did:web:humanos.tech:agent:golden-revoked", HUMANOS, [
-    ["ACTOR_REGISTERED", { agent: { actorType: "agent", keyId: "did:web:humanos.tech:agent:golden-revoked#key-1", jwk: JWK("kr"), assurance: "hardware", binding: "attested", root: "aws-nitro", bootstrapAnchor: "api_key", verifiedAt: "2026-01-01T00:00:00.000Z" } }],
-    ["KEY_REVOKED", { agent: { keyId: "did:web:humanos.tech:agent:golden-revoked#key-1" } }],
+    ["ACTOR_REGISTERED", { actorType: "agent", keyId: "did:web:humanos.tech:agent:golden-revoked#key-1", publicKeyJwk: JWK("kr"), assurance: "hardware", binding: "attested", root: "aws-nitro", bootstrapAnchor: "api_key", verifiedAt: "2026-01-01T00:00:00.000Z" }],
+    ["KEY_REVOKED", { keyId: "did:web:humanos.tech:agent:golden-revoked#key-1" }],
   ]),
   // A key added with no rung of its own: pop/self, never the actor's grade (§9.1bis rule 4).
   runglessKey: chain("did:web:humanos.tech:agent:golden-rungless", HUMANOS, [
-    ["ACTOR_REGISTERED", { agent: { actorType: "agent", keyId: "did:web:humanos.tech:agent:golden-rungless#key-1", jwk: JWK("rk1"), assurance: "hardware", binding: "attested", root: "aws-nitro", bootstrapAnchor: "api_key", verifiedAt: "2026-01-01T00:00:00.000Z" } }],
-    ["KEY_ADDED", { agent: { keyId: "did:web:humanos.tech:agent:golden-rungless#key-2", jwk: JWK("rk2") } }],
+    ["ACTOR_REGISTERED", { actorType: "agent", keyId: "did:web:humanos.tech:agent:golden-rungless#key-1", publicKeyJwk: JWK("rk1"), assurance: "hardware", binding: "attested", root: "aws-nitro", bootstrapAnchor: "api_key", verifiedAt: "2026-01-01T00:00:00.000Z" }],
+    ["KEY_ADDED", { keyId: "did:web:humanos.tech:agent:golden-rungless#key-2", publicKeyJwk: JWK("rk2") }],
   ]),
   // A merge as written since 2026-10-07: the survivor's half is ONE `MERGED` (§3.6c). The chain
   // above (`KEY_ADDED … carriedFrom` + `ALIAS_ADDED` reason `merge`) is how it was written before,
   // and still folds.
   mergedSurvivor: chain(SURVIVOR, HUMANOS, [
-    ["ACTOR_REGISTERED", { agent: { actorType: "agent", keyId: `${SURVIVOR}#key-1`, jwk: JWK("s1"), assurance: "hardware", binding: "attested", root: "aws-nitro", bootstrapAnchor: "api_key", verifiedAt: "2026-01-01T00:00:00.000Z" } }],
-    ["MERGED", { merge: {
+    ["ACTOR_REGISTERED", { actorType: "agent", keyId: `${SURVIVOR}#key-1`, publicKeyJwk: JWK("s1"), assurance: "hardware", binding: "attested", root: "aws-nitro", bootstrapAnchor: "api_key", verifiedAt: "2026-01-01T00:00:00.000Z" }],
+    ["ACTOR_MERGED", { merge: {
       absorbed: ABSORBED,
       aliases: [`${ABSORBED}-old`],
       keys: [
-        { keyId: `${ABSORBED}#key-1`, jwk: JWK("a1"), status: "rotated", rotatedTo: `${ABSORBED}#key-2`, assurance: "pop", binding: "self", verifiedAt: "2025-11-01T00:00:00.000Z" },
-        { keyId: `${ABSORBED}#key-2`, jwk: JWK("a2"), status: "active", assurance: "device", binding: "custodial", verifiedAt: "2025-12-01T00:00:00.000Z", attestation: { event: "sha256-golden-att", kind: "attestation-eat" }, runtime: { class: "tee", mechanism: "nitro", measurementId: "m-absorbed" } },
+        { keyId: `${ABSORBED}#key-1`, publicKeyJwk: JWK("a1"), status: "rotated", rotatedTo: `${ABSORBED}#key-2`, assurance: "pop", binding: "self", verifiedAt: "2025-11-01T00:00:00.000Z" },
+        { keyId: `${ABSORBED}#key-2`, publicKeyJwk: JWK("a2"), status: "active", assurance: "device", binding: "custodial", verifiedAt: "2025-12-01T00:00:00.000Z", attestation: { event: "sha256-golden-att", kind: "attestation-eat" }, runtime: { class: "tee", mechanism: "nitro", measurementId: "m-absorbed" } },
       ],
     } }],
   ]),
   mergedAbsorbed: chain(ABSORBED, HUMANOS, [
-    ["ACTOR_REGISTERED", { agent: { actorType: "agent", keyId: `${ABSORBED}#key-1`, jwk: JWK("a1"), assurance: "pop", binding: "self", bootstrapAnchor: "api_key", verifiedAt: "2025-11-01T00:00:00.000Z" } }],
-    ["KEY_ROTATED", { agent: { predecessorId: `${ABSORBED}#key-1`, keyId: `${ABSORBED}#key-2`, jwk: JWK("a2"), assurance: "device", binding: "custodial", verifiedAt: "2025-12-01T00:00:00.000Z" } }],
-    ["RETIRED", { agent: { succeededBy: SURVIVOR, keySuccession: { [`${ABSORBED}#key-1`]: `${ABSORBED}#key-1`, [`${ABSORBED}#key-2`]: `${ABSORBED}#key-2` } } }],
+    ["ACTOR_REGISTERED", { actorType: "agent", keyId: `${ABSORBED}#key-1`, publicKeyJwk: JWK("a1"), assurance: "pop", binding: "self", bootstrapAnchor: "api_key", verifiedAt: "2025-11-01T00:00:00.000Z" }],
+    ["KEY_ROTATED", { predecessorId: `${ABSORBED}#key-1`, keyId: `${ABSORBED}#key-2`, publicKeyJwk: JWK("a2"), assurance: "device", binding: "custodial", verifiedAt: "2025-12-01T00:00:00.000Z" }],
+    ["ACTOR_RETIRED", { succeededBy: SURVIVOR, keySuccession: { [`${ABSORBED}#key-1`]: `${ABSORBED}#key-1`, [`${ABSORBED}#key-2`]: `${ABSORBED}#key-2` } }],
   ]),
   absorbedChannel: chain(CHANNEL, HUMANOS, [
-    ["ACTOR_REGISTERED", { agent: { actorType: "user", keyId: `${CHANNEL}#key-1`, publicKeyMultibase: "z6MkChannel", assurance: "pop", binding: "custodial", bootstrapAnchor: "manual", existedSince: "2025-02-01T00:00:00.000Z" } }],
-    ["RETIRED", { agent: { succeededBy: PERSON, keySuccession: { [`${CHANNEL}#key-1`]: `${PERSON}#key-3` } } }],
+    ["ACTOR_REGISTERED", { actorType: "user", keyId: `${CHANNEL}#key-1`, publicKeyMultibase: "z6MkChannel", assurance: "pop", binding: "custodial", bootstrapAnchor: "manual", existedSince: "2025-02-01T00:00:00.000Z" }],
+    ["ACTOR_RETIRED", { succeededBy: PERSON, keySuccession: { [`${CHANNEL}#key-1`]: `${PERSON}#key-3` } }],
   ]),
 };
 
@@ -179,8 +165,7 @@ const same = (a: unknown, b: unknown) => canonicalizeRFC8785(a as Record<string,
 
 describe("ACTOR_FOLD_VERSION moves whenever the fold's output does", () => {
   it("the golden chains exercise every actor event kind", () => {
-    // The golden chains are signed history: old kind names, read as today's (v0.3 §3.4).
-    const used = new Set(Object.values(GOLDEN).flat().map((e) => canonicalEventType(e.credentialSubject.event as string)));
+    const used = new Set(Object.values(GOLDEN).flat().map((e) => e.credentialSubject.event as string));
     // A kind the golden chains never fold is a kind this guard cannot see change.
     expect(ACTOR_EVENT_TYPES.filter((k) => !used.has(k))).toEqual([]);
   });

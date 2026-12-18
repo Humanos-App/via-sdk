@@ -141,18 +141,12 @@ describe("buildChainedEvent detail pass-through", () => {
 
 // The audit row's `actor` is the signer — what the platform's API shows as "who asserted it".
 describe("auditEventChain names each event's signer", () => {
-  it("takes it from `issuer` on a 0.3 event, from `actor` on a 0.2 one, and reads old kind names as today's", async () => {
+  it("takes it from `issuer`", async () => {
     const signer = { privateKey: platform.privateKey, verificationMethod: VM };
     const issue = buildChainedEvent({ subject: URN, event: "ISSUE", previous: null, signer });
-    // A "0.2" event the platform signed: `issuer` says the platform, `actor` names the party.
-    const v02 = buildChainedEvent({ subject: URN, event: "ACCEPT", previous: issue, signer });
-    const { proof: _p, ...unsigned } = v02;
-    const accept = signEvent(
-      { ...unsigned, specVersion: "0.2", credentialSubject: { ...unsigned.credentialSubject, actor: "did:web:humanos.tech:user:ana" } },
-      signer,
-    );
+    const accept = buildChainedEvent({ subject: URN, event: "ACCEPT", previous: issue, signer });
     const audit = await auditEventChain(URN, [issue, accept], () => platform.publicKey);
-    expect(audit.events.map((e) => e.actor)).toEqual([SIGNER_DID, "did:web:humanos.tech:user:ana"]);
+    expect(audit.events.map((e) => e.actor)).toEqual([SIGNER_DID, SIGNER_DID]);
   });
 });
 

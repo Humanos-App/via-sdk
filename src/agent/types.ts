@@ -143,9 +143,8 @@ export interface BoundKey {
   maxAttestationStaleness?: number;
   /**
    * When registration locked the rung (principle P-B). ON THE WIRE this is an ISO-8601 string —
-   * v0.3 §16.4, and what `buildMandate` writes. A NUMBER (epoch ms) is what v0.2 verifiers
-   * produced and what artifacts signed under v0.2 carry; a v0.3 verifier MUST still read those,
-   * so both are accepted here and normalized through {@link boundKeyVerifiedAtMs}.
+   * v0.3 §16.4. A NUMBER (epoch ms) is what a registration result carries, so both are accepted
+   * here and normalized through {@link boundKeyVerifiedAtMs}.
    */
   verifiedAt: string | number;
   /**
@@ -223,8 +222,8 @@ export interface NitroCa {
 }
 
 /**
- * `verifiedAt` as epoch ms, whichever encoding the entry carries — the ISO string v0.3 writes or
- * the number v0.2-signed artifacts still have. NaN for a string that does not parse, which the
+ * `verifiedAt` as epoch ms, whichever encoding the entry carries — the ISO string on the wire or
+ * the number a registration result carries. NaN for a string that does not parse, which the
  * A8 staleness check then treats as "no usable freshness" (a comparison with NaN is false, so an
  * entry with a re-attest window and an unreadable instant is denied as stale).
  */
