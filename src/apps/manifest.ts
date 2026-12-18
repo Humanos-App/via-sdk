@@ -8,6 +8,7 @@ import { signRaw, verifyRaw } from "../crypto/ed25519.js";
 import { fromBase64Url, toBase64Url } from "../crypto/encoding.js";
 import type { EventSigner } from "../event/build.js";
 import { ruleIssues } from "../limits/rule.js";
+import { flagIssues, nullFields, parsePeriod } from "../limits/format.js";
 import type { LimitRule } from "../limits/types.js";
 import type { ResolvePublicKey } from "../mandate/build.js";
 import { capabilityDigest, capabilityInputSchema, isCapabilityName, type ViaCapability } from "./capability.js";
@@ -26,8 +27,8 @@ export interface AppImplements {
   /** Over `mcp`: the publisher's tool, and the digest of its definition as reviewed. */
   mcpTool?: string;
   definitionDigest?: string;
-  /** For a check: how long, in seconds, its answer may be reused. */
-  maxAge?: number;
+  /** For a check: how long its answer may be reused, a period (`PT5M`; §15.11: days, hours, minutes and seconds only). */
+  maxAge?: string;
 }
 
 /** The app's rules: a floor an organization adopts, or a suggestion it copies. */
@@ -60,27 +61,27 @@ export interface ViaApp {
      * Humanos's own integration), and how many secrets an installation holds.
      */
     credentials?: { holders: AppCredentialMode[]; per: "organization" | "agent" };
-    /** §13.3 — Humanos attaches the call proof (v0.3 §16.16) to each call it makes to this provider. Absent: none. */
-    callProof?: boolean;
+    /** §13.3 — Humanos attaches the call proof (v0.3 §16.16) to each call it makes to this provider. `true` or absent (§15.11). */
+    callProof?: true;
   };
   tools?: {
     implements: AppImplements[];
     /** The provider's own tools, not normalized: denied unless a policy names them. */
     own?: { name: string; params?: Record<string, unknown> }[];
-  } | null;
+  };
   /** By capability family: required for every family whose capability the app implements as a tool. */
   offers?: Record<string, AppOffer>;
   customerSteps?: AppCustomerStep[];
   listing?: AppListing;
   checks?: AppImplements[];
   /** §14 — the models an agent's calls through Humanos may use: the APIs it speaks and the models it serves. */
-  models?: { api: string[]; models: string[]; routing?: Record<string, unknown> } | null;
-  rules?: AppRules | null;
+  models?: { api: string[]; models: string[]; routing?: Record<string, unknown> };
+  rules?: AppRules;
   /** Required with tools or checks: rules an organization copies into its policy's `tools`. */
   suggestedRules?: AppRules;
   /** The organization's data it reads. */
   scopes?: string[];
-  outcomes?: { webhook: string } | null;
+  outcomes?: { webhook: string };
   panels?: unknown[];
   /** The only sites its links may open. */
   domains?: string[];
@@ -116,6 +117,8 @@ export function appManifestIssues(app: ViaApp, ctx: AppManifestContext): string[
   if (!Number.isInteger(app.version) || app.version < 1) issues.push("`version` is not a whole number of at least 1");
   for (const who of ["publisher", "vettedBy"] as const) if (typeof app[who] !== "string" || !app[who].startsWith("did:")) issues.push(`\`${who}\` is not a DID`);
   if (!Number.isInteger(app.iat)) issues.push("`iat` is missing");
+  // §15.11 — a field with no value is absent, never `null`.
+  for (const at of nullFields(app)) issues.push(`\`${at}\` is null: a field with no value is absent`);
 
   const implemented = [...(app.tools?.implements ?? []), ...(app.checks ?? [])];
   const calls = implemented.length > 0 || !!app.tools?.own?.length || !!app.models;
@@ -131,7 +134,8 @@ export function appManifestIssues(app: ViaApp, ctx: AppManifestContext): string[
         if (!APP_ENVIRONMENTS.includes(name as AppEnvironment)) issues.push(`\`service.environments.${name}\` is not test or production`);
         else if (!httpsOrigin(of?.endpoint)) issues.push(`\`service.environments.${name}.endpoint\` is not an https address`);
       }
-      if (app.service.callProof !== undefined && typeof app.service.callProof !== "boolean") issues.push("`service.callProof` is true or false");
+      // §15.11 — a flag is `true` or absent, never `false`.
+      for (const issue of flagIssues(app.service, ["callProof"])) issues.push(`\`service\`: ${issue}`);
     }
   }
   const capabilities = new Map<string, ViaCapability>();
@@ -142,6 +146,7 @@ export function appManifestIssues(app: ViaApp, ctx: AppManifestContext): string[
     else if (capabilityDigest(published) !== entry.digestSRI) issues.push(`${at}: its \`digestSRI\` is not that version's`);
     else capabilities.set(entry.capability, published);
     if (app.service?.transport === "mcp" && (!entry.mcpTool || !entry.definitionDigest)) issues.push(`${at}: over mcp it names its \`mcpTool\` and the reviewed \`definitionDigest\``);
+    if (entry.maxAge !== undefined && !(parsePeriod(entry.maxAge) ?? 0)) issues.push(`${at}: \`maxAge\` is a period of days, hours, minutes and seconds, such as \`PT5M\``);
   }
   for (const own of app.tools?.own ?? []) {
     if (typeof own.name !== "string" || !/^[a-z][a-z0-9_]*\._[a-z0-9_]+\.[a-z0-9_]+$/.test(own.name)) issues.push(`own tool ${JSON.stringify(own.name)}: a provider's own is named \`{family}._{provider}.{tool}\``);

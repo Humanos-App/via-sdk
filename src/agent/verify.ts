@@ -61,10 +61,10 @@ export interface PopCheckInput {
   policy?: string;
   action: string;
   params: Record<string, unknown>;
-  /** v0.4 §15.3 — under a v0.4 policy: the hash of the definition the call was made from, which the proof covers. */
-  toolHash?: string;
-  /** v0.4 §15.7.2 — `false` for an agent that proves no definition: the proof is over `limitsUnprovenActionHash`. */
-  toolProven?: false;
+  /** v0.4 §15.3 — under a v0.4 policy: the digest of the definition the call was made from, which the proof covers. */
+  toolDigest?: string;
+  /** v0.4 §15.7.2 — `true` for an agent that proves no definition: the proof is over `limitsUnprovenActionHash`. */
+  toolUnproven?: true;
 }
 export interface PopCheckDeps {
   /**
@@ -116,10 +116,10 @@ export async function verifyAgentBinding(input: PopCheckInput, deps: PopCheckDep
   if (nonce !== "ok") return { ok: false, reason: nonce as AgentReasonCode };
 
   const expected =
-    input.toolProven === false
-      ? limitsUnprovenActionHash(input.policy ? { policy: input.policy } : { mandateId: input.mandateId! }, input.action, input.params)
-      : input.toolHash !== undefined
-      ? limitsActionHash(input.policy ? { policy: input.policy } : { mandateId: input.mandateId! }, input.action, input.params, input.toolHash)
+    input.toolUnproven === true
+      ? limitsUnprovenActionHash(input.policy ? { policy: input.policy } : { mandate: input.mandateId! }, input.action, input.params)
+      : input.toolDigest !== undefined
+      ? limitsActionHash(input.policy ? { policy: input.policy } : { mandate: input.mandateId! }, input.action, input.params, input.toolDigest)
       : input.policy
         ? policyActionHash(input.policy, input.action, input.params)
         : actionHash(input.mandateId!, input.action, input.params);
@@ -400,7 +400,7 @@ export async function verifyAgentDirect(
 
   // 5. agent binding is REQUIRED when the mandate carries authorizedAgents (§16.4)
   // Bound or not is the SIGNED mandate's question; which keys may sign is step 0's answer.
-  const signed = m.context.authorizedAgents;
+  const signed = m.context!.authorizedAgents;
   // §16.7 step 0 is the caller's, and not optional: entries read as written skip the actor gate.
   if (signed?.length && !deps.candidates) return deny("actor_unresolvable", urn, enforcement);
   const boundKeys = signed?.length ? withSignedWindow(deps.candidates!, signed) : signed;
@@ -553,7 +553,7 @@ async function mandateAuthority(
   if (record.validUntil && new Date(record.validUntil) < now) return deny("expired", urn, enforcement);
 
   // 4. audience — the verifier must be authorized to use the mandate
-  const authorizedDIDs = record.authorizedDIDs ?? m.context.authorizedDIDs;
+  const authorizedDIDs = record.authorizedDIDs ?? m.context!.authorizedDIDs;
   if (!authorizedDIDs.includes(deps.verifier.did)) return deny("verifier_not_authorized", urn, enforcement);
   return null;
 }
@@ -840,7 +840,7 @@ export async function verifyAgentCall(req: AgentCallRequest, deps: AgentCallDeps
   }
 
   // §16.7 A2, A8 — the key that proved is one the mandate binds, inside the mandate's own re-attest window.
-  const signed = m.context.authorizedAgents;
+  const signed = m.context!.authorizedAgents;
   if (signed?.length && !held.candidates) return onMandate(deny("actor_unresolvable", urn, enforcement));
   const proved = jwkThumbprint(pop.boundKey.cnf.jwk);
   const bound = (signed?.length ? withSignedWindow(held.candidates!, signed) : []).find((k) => jwkThumbprint(k.cnf.jwk) === proved);

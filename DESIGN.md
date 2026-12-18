@@ -32,6 +32,7 @@ releases in `CONTRIBUTING.md`.
 | `policy/`                                | the organization's `VIAPolicy` (§21): building a version and evaluating a call against it              |
 | `signal/`                                | the SD-JWT `VIASignal`                                                                                 |
 | `context/`                               | the JSON-LD context shipped with the package                                                           |
+| `limits/`, `apps/`, `datalayer/`         | the v0.4 draft: limits per tool (§15; names and formats of §15.11), capabilities and apps (§13), the context layer (§14) |
 
 `src/index.ts` is the public surface, with two subpaths beside it: `./action/cel` (the rule generator alone, for a
 browser) and `./agent/sim` (a simulated Nitro attestation, for development and tests only).

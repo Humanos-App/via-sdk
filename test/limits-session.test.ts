@@ -15,7 +15,7 @@ import {
   exactCallConditions,
   limitsPolicyPublishIssues,
   mandateRequestRefusals,
-  toolDefinitionHash,
+  toolDefinitionDigest,
   unpinnedInput,
   type LimitsDeps,
   type LimitsPolicy,
@@ -31,7 +31,7 @@ const SEND: ToolDefinition = {
   inputSchema: { type: "object", properties: { amount: { type: "number" }, to: { type: "string" }, tags: { type: "array", items: { type: "string" } } } },
 };
 const TOOL = "bank/send_money";
-const HASH = toolDefinitionHash(SEND);
+const HASH = toolDefinitionDigest(SEND);
 const MARIA = "did:web:humanos.tech:user:maria";
 const PEDRO = "did:web:humanos.tech:user:pedro";
 const RUI = "did:web:humanos.tech:user:rui";
@@ -45,7 +45,7 @@ const policy = (entry: Partial<PolicyTool> = {}): LimitsPolicy => ({
   type: "VIAPolicy",
   version: 4,
   default: "deny",
-  tools: { [TOOL]: { effect: "allow", hash: HASH, consent: "session", rules: [rule([{ left: "amount", operator: "<=", value: 100 }], "mandate")], ...entry } },
+  tools: { [TOOL]: { effect: "allow", digest: HASH, consent: "session", rules: [rule([{ left: "amount", operator: "<=", value: 100 }], "mandate")], ...entry } },
 });
 const pinning = (params: Record<string, unknown>, grantor = MARIA): PresentedLimits => {
   const pinned = exactCallConditions(params);
@@ -53,7 +53,7 @@ const pinning = (params: Record<string, unknown>, grantor = MARIA): PresentedLim
   const limits: MandateLimits = {
     description: { text: "Send 250 to João", lang: "en", author: "agent" },
     maxExecutions: 1,
-    tools: { [TOOL]: { hash: HASH, rules: pinned.rules.map((c) => rule(c)) } },
+    tools: { [TOOL]: { digest: HASH, rules: pinned.rules.map((c) => rule(c)) } },
   };
   return { id: "urn:via:credential:m1", grantor, limits };
 };
@@ -133,11 +133,20 @@ describe("the rules that pin one call (§15.6)", () => {
   it("pins a list by its items, both ways, and their number", () => {
     expect(exactCallConditions({ tags: ["rent", "may"] })).toEqual({
       rules: [
-        [{ left: "tags", operator: "every_in", value: ["rent", "may"] }],
+        [{ left: "tags[]", operator: "in", value: ["rent", "may"] }],
         [{ left: "tags", operator: "includes_all", value: ["rent", "may"] }],
         [{ left: "tags", operator: "==", value: 2, measure: "count" }],
       ],
     });
+    // §15.11 — one item is an equality, as the issuer signs it; an empty list is pinned by its number alone.
+    expect(exactCallConditions({ tags: ["rent"] })).toEqual({
+      rules: [
+        [{ left: "tags[]", operator: "==", value: "rent" }],
+        [{ left: "tags", operator: "includes_all", value: ["rent"] }],
+        [{ left: "tags", operator: "==", value: 1, measure: "count" }],
+      ],
+    });
+    expect(exactCallConditions({ tags: [] })).toEqual({ rules: [[{ left: "tags", operator: "==", value: 0, measure: "count" }]] });
   });
 
   // @refusal
@@ -160,6 +169,14 @@ describe("the rules that pin one call (§15.6)", () => {
     expect(await send(call, pinning(call), forMaria)).toMatchObject({ outcome: "allow" });
     expect(await send({ ...call, tags: ["rent"] }, pinning(call), forMaria)).toMatchObject({ outcome: "deny", reason: "rule_failed" });
     expect(await send({ ...call, tags: ["rent", "may", "x"] }, pinning(call), forMaria)).toMatchObject({ outcome: "deny", reason: "rule_failed" });
+    expect(await send({ ...call, tags: [] }, pinning(call), forMaria)).toMatchObject({ outcome: "deny", reason: "rule_failed" });
+    // One item, signed as an equality, and none: each opens the list it pinned and no other.
+    for (const tags of [["rent"], []]) {
+      const one = { ...call, tags };
+      expect(await send(one, pinning(one), forMaria)).toMatchObject({ outcome: "allow" });
+      expect(await send({ ...one, tags: ["other"] }, pinning(one), forMaria)).toMatchObject({ outcome: "deny", reason: "rule_failed" });
+      expect(await send({ ...one, tags: ["rent", "may"] }, pinning(one), forMaria)).toMatchObject({ outcome: "deny", reason: "rule_failed" });
+    }
   });
 });
 
@@ -196,10 +213,24 @@ describe("the session's token (§15.5.2)", () => {
 
   // @refusal a session that names no key is short: a copied one works until it ends.
   it("is not issued for longer than its kind allows", () => {
-    expect(() => open({ ttlSeconds: SESSION_LIFETIME.max + 1 })).toThrow(/between 1 and 3600/);
-    expect(() => open({ ttlSeconds: SESSION_LIFETIME.max })).not.toThrow();
-    expect(() => open({ jkt: "Nz", ttlSeconds: SESSION_KEYED_LIFETIME.max })).not.toThrow();
-    expect(() => open({ jkt: "Nz", ttlSeconds: SESSION_KEYED_LIFETIME.max + 1 })).toThrow(/between 1 and 86400/);
+    expect(SESSION_LIFETIME.max).toBe(3600);
+    expect(SESSION_KEYED_LIFETIME.max).toBe(86_400);
+    expect(() => open({ validFor: "PT1H1S" })).toThrow(/between 1 and 3600/);
+    expect(() => open({ validFor: "PT1H" })).not.toThrow();
+    expect(() => open({ jkt: "Nz", validFor: "P1D" })).not.toThrow();
+    expect(() => open({ jkt: "Nz", validFor: "P1DT1S" })).toThrow(/between 1 and 86400/);
+    expect(() => open({ validFor: "PT0S" })).toThrow(/between 1 and 3600/);
+  });
+
+  // §15.5.2, §15.11 — its life is a period: ISO 8601 with days, hours, minutes and seconds only.
+  it("lives for the period it is given, written `validFor`", async () => {
+    expect(await check(open({ validFor: "PT15M" }))).toMatchObject({ ok: true, claims: { exp: IAT + 900 } });
+    expect(await check(open({ validFor: "PT90S" }))).toMatchObject({ ok: true, claims: { exp: IAT + 90 } });
+  });
+
+  // @refusal
+  it.each(["15m", "900", "P1M", "PT0.5H", 900 as never, "ttl"])("refuses a life written %j", (validFor) => {
+    expect(() => open({ validFor })).toThrow(/`validFor` is a period/);
   });
 
   // @refusal

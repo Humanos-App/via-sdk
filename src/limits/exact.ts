@@ -3,6 +3,7 @@
  * the call: one rule of equality for each input it carries. Nothing here reads words: the person approved these
  * values, and a call with any other value fails a rule.
  */
+import { signedConditions } from "./rule.js";
 import type { LimitCondition, LimitRule } from "./types.js";
 
 type Scalar = string | number | boolean;
@@ -28,14 +29,20 @@ function leaves(params: Record<string, unknown>, prefix = ""): Leaf[] | { issue:
   return out;
 }
 
-/** What pins a leaf: one condition for a value; for a list, its items both ways and how many there are. */
+/**
+ * What pins a leaf: one condition for a value; for a list, its items both ways and how many there are. Written as
+ * the issuer signs them (§15.11): a condition on the items names them with `[]`, and one item is an equality. An
+ * empty list is pinned by its number alone.
+ */
 function pinsOf(leaf: Leaf): LimitCondition[] {
   if ("value" in leaf) return [{ left: leaf.path, operator: "==", value: leaf.value }];
-  return [
-    { left: leaf.path, operator: "every_in", value: leaf.items },
+  const count: LimitCondition = { left: leaf.path, operator: "==", value: leaf.items.length, measure: "count" };
+  if (leaf.items.length === 0) return [count];
+  return signedConditions([
+    { left: `${leaf.path}[]`, operator: "in", value: leaf.items },
     { left: leaf.path, operator: "includes_all", value: leaf.items },
-    { left: leaf.path, operator: "==", value: leaf.items.length, measure: "count" },
-  ];
+    count,
+  ]);
 }
 
 /**
@@ -48,7 +55,21 @@ export function exactCallConditions(params: Record<string, unknown>): { rules: L
   return { rules: found.flatMap((leaf) => pinsOf(leaf).map((condition) => [condition])) };
 }
 
-const same = (a: LimitCondition, b: LimitCondition) => a.left === b.left && a.operator === b.operator && a.measure === b.measure && a.right === undefined;
+const on = (c: LimitCondition, left: string, operators: readonly string[], measure?: "count") => c.left === left && operators.includes(c.operator) && c.measure === measure && c.right === undefined;
+
+/**
+ * Do these conditions, each alone in its rule, pin this leaf? A value by its equality. A list by its number and by
+ * its items both ways — the condition on the items being `in`, or `==` where the approved list held one (§15.11) —
+ * or by its number alone where the approved list was empty. Which list the call carries is not read here: the rules
+ * run, and a list that differs fails one.
+ */
+function pinned(leaf: Leaf, alone: LimitCondition[]): boolean {
+  if ("value" in leaf) return alone.some((c) => on(c, leaf.path, ["=="]));
+  const count = alone.find((c) => on(c, leaf.path, ["=="], "count"));
+  if (!count) return false;
+  if (count.value === 0) return true;
+  return alone.some((c) => on(c, `${leaf.path}[]`, ["in", "=="])) && alone.some((c) => on(c, leaf.path, ["includes_all"]));
+}
 
 /**
  * §15.6 — does the mandate pin this call? Each value the call carries needs a rule of the mandate that is that one
@@ -61,7 +82,7 @@ export function unpinnedInput(rules: LimitRule[] | undefined, params: Record<str
   if ("issue" in found) return found.issue;
   const alone = (rules ?? []).filter((rule) => rule.conditions.length === 1 && rule.onlyFor === undefined).map((rule) => rule.conditions[0]!);
   for (const leaf of found) {
-    if (!pinsOf(leaf).every((pin) => alone.some((condition) => same(condition, pin)))) return leaf.path;
+    if (!pinned(leaf, alone)) return leaf.path;
   }
   return null;
 }

@@ -1,15 +1,17 @@
 /**
  * v0.4 §15.2 — the mandate that binds an agent: built with its tools and their rules in place of an action, and
- * marked `specVersion: "0.4"`. It carries no `grantorBinding` (that is its `ACCEPT` entry's), no copy of a key's
- * facts and no `credentialStatus`. One stored before 2026-12-10 that carries them is read as it was written.
+ * marked `specVersion: "0.4"`. It carries no `scope` and no `context` box (2026-12-18): `authorizedDIDs` and
+ * `authorizedAgents` sit directly in the mandate. It carries no `grantorBinding` (that is its `ACCEPT` entry's), no
+ * copy of a key's facts and no `credentialStatus`. One a pre-release build signed is read as it was written.
  */
 import { randomUUID } from "node:crypto";
 import { EXT_MAX_EXECUTIONS } from "../mandate/build.js";
-import { AGENT_TOOLS_SCOPE, TYPE_VC, TYPE_VIA_MANDATE, VIA_CONTEXTS, type AgentRef, type EvidenceEntry, type Mandate, type MandateInitiator, type ViaMandateCredential } from "../types.js";
+import { TYPE_VC, TYPE_VIA_MANDATE, VIA_CONTEXTS, type AgentRef, type EvidenceEntry, type Mandate, type MandateDescription, type MandateInitiator, type ViaMandateCredential } from "../types.js";
 import type { BoundKey } from "../agent/types.js";
 import { VIA_PLATFORM_DID } from "../did/web.js";
 import { mandateLimitsIssues, type MandateLimitsContext } from "./policy.js";
-import { LIMITS_SPEC_VERSION, type MandateLimits, type ReviewerPart } from "./types.js";
+import { viaTime } from "./format.js";
+import { LIMITS_SPEC_VERSION, REVIEW_VERDICTS, type MandateLimits, type Review } from "./types.js";
 
 export interface BuildLimitsMandateInput {
   credentialId?: string;
@@ -23,21 +25,20 @@ export interface BuildLimitsMandateInput {
   authorizedDIDs: string[];
   /**
    * §15.2 — the agents it binds, each by its DID and the key of it the mandate pins. At least one. A resolved key
-   * (`BoundKey`) is accepted and only its `did`, `keyId` and window are written: the mandate copies no fact of a key.
+   * (`BoundKey`) is accepted and only its `did` and `keyId` are written: the mandate copies no fact of a key.
    */
   authorizedAgents: Array<AgentRef | BoundKey>;
-  /** §16.4 — the re-attest window, in seconds, written onto every bound entry. */
-  maxAttestationStaleness?: number;
   /** §15.2 — its words, its number of calls, and its tools with their rules. */
   limits: MandateLimits;
   /**
-   * §15.2 — what the reviewer did before issue: the `reviewed` of {@link reviewMandateRequest}, which the issuer
-   * runs first. A request it refused is never built.
+   * §15.2, §15.8 — what the reviewer did before issue: the `review` of {@link reviewMandateRequest}, which the
+   * issuer runs first. A request it refused is never built.
    */
-  reviewed: ReviewerPart;
+  review: Review;
   /** v0.3 §20.4 — who asked for it, when that was not the grantor. */
   initiator?: MandateInitiator;
   evidence?: EvidenceEntry[];
+  /** Written as RFC 3339 in UTC with milliseconds, whatever form it is given in (§15.11). */
   validFrom: string;
   validUntil?: string;
 }
@@ -51,23 +52,21 @@ export function buildLimitsMandate(input: BuildLimitsMandateInput, ctx: MandateL
   if (input.authorizedDIDs.length === 0) throw new Error("mandate requires at least one authorizedDID");
   if (!input.authorizedAgents?.length) throw new Error("this builds a mandate that binds an agent; a consent that binds none is `buildConsentMandate` (v0.4 §15)");
   if (typeof input.grantor !== "string" || !input.grantor) throw new Error("a v0.4 mandate has one grantor (v0.4 §15.5)");
-  const issues = mandateLimitsIssues(input.limits, ctx);
+  if (!input.review || !REVIEW_VERDICTS.includes(input.review.verdict)) throw new Error("a v0.4 mandate says what the reviewer did: `review { id, version, verdict }` (v0.4 §15.8)");
+  if (input.review.verdict === "denied" || input.review.verdict === "unsettled") throw new Error("a request the reviewer refused is never built (v0.4 §15.2)");
+  const issues = [...mandateLimitsIssues(input.limits, ctx), ...v04DescriptionIssues(input.limits.description)];
   if (issues.length) throw new Error(`mandate limits invalid: ${issues.join("; ")}`);
   const authorizedDIDs = input.authorizedDIDs.includes(input.subjectOrg) ? input.authorizedDIDs : [...input.authorizedDIDs, input.subjectOrg];
+  const { id, version, verdict } = input.review;
   const mandate: Mandate = {
     grantor: input.grantor,
-    // §15.2 — a label, set here whatever the request said: an agent writes its own request.
-    scope: AGENT_TOOLS_SCOPE,
-    context: {
-      authorizedDIDs,
-      // Typed as v0.3's entries, which a v0.4 entry is not: it names the key and copies nothing of it (`AgentRef`).
-      authorizedAgents: input.authorizedAgents.map((a, i) => agentRef(a, i, input.maxAttestationStaleness)) as unknown as BoundKey[],
-    },
+    authorizedDIDs,
+    authorizedAgents: input.authorizedAgents.map((a, i) => agentRef(a, i)),
     description: input.limits.description,
     maxExecutions: input.limits.maxExecutions,
     ...(input.limits.rules?.length ? { rules: input.limits.rules } : {}),
     tools: input.limits.tools,
-    reviewed: input.reviewed,
+    review: { ...(id ? { id } : {}), ...(version ? { version } : {}), verdict },
     ...(input.initiator ? { initiator: input.initiator } : {}),
     extensions: [EXT_MAX_EXECUTIONS],
   };
@@ -77,31 +76,66 @@ export function buildLimitsMandate(input: BuildLimitsMandateInput, ctx: MandateL
     type: [TYPE_VC, TYPE_VIA_MANDATE],
     specVersion: LIMITS_SPEC_VERSION,
     issuer: input.issuer ?? VIA_PLATFORM_DID,
-    validFrom: input.validFrom,
-    ...(input.validUntil ? { validUntil: input.validUntil } : {}),
+    validFrom: viaTime(input.validFrom),
+    ...(input.validUntil ? { validUntil: viaTime(input.validUntil) } : {}),
     credentialSubject: { id: input.subjectOrg, mandate },
     ...(input.evidence ? { evidence: input.evidence } : {}),
   };
 }
 
-/** §15.2 — an agent's entry as the mandate signs it: who, which key, and the mandate's own re-attest window. */
-function agentRef(a: AgentRef | BoundKey, i: number, window?: number): AgentRef {
-  if (!a.did) throw new Error(`authorizedAgents[${i}] requires did (§16.4)`);
-  if (a.keyId && !a.keyId.startsWith(`${a.did}#`)) throw new Error(`authorizedAgents[${i}]: keyId (${a.keyId}) is not a key of did (${a.did})`);
-  const windows = [a.maxAttestationStaleness, window].filter((w): w is number => w !== undefined);
-  for (const w of windows) {
-    if (!Number.isSafeInteger(w) || w <= 0) throw new Error(`authorizedAgents[${i}]: maxAttestationStaleness must be a positive whole number of seconds`);
-  }
-  return { did: a.did, ...(a.keyId ? { keyId: a.keyId } : {}), ...(windows.length ? { maxAttestationStaleness: Math.min(...windows) } : {}) };
+/**
+ * §15.2 — what a v0.4 description may not carry, in words: `proposedBy` is the proposer's DID alone, with no
+ * `adopted` (`author` already says whether the draft was kept). Empty when it holds.
+ */
+export function v04DescriptionIssues(description: unknown): string[] {
+  const proposedBy = (description as { proposedBy?: unknown } | undefined)?.proposedBy;
+  if (proposedBy === undefined) return [];
+  return typeof proposedBy === "string" && proposedBy.startsWith("did:") ? [] : ["`description.proposedBy` is the proposer's DID alone, with no `adopted`"];
 }
 
-/** §15.2 — the agents a mandate of limits binds, as it names them. */
+/**
+ * §15.2 — v0.3 §20.2's adoption bar, written as a v0.4 mandate writes it: text the grantor accepted unchanged stays
+ * the agent's (`author: "agent"`), and becomes the grantor's only when they edited it; `proposedBy` is the
+ * proposer's DID alone. v0.3's `adoptDescription` writes `{ actor, adopted }`.
+ */
+export function adoptLimitsDescription(input: { draft: { text: string; lang: string }; proposedBy: string; accepted: string }): MandateDescription {
+  const edited = input.accepted.trim() !== input.draft.text.trim();
+  return { text: input.accepted.trim(), lang: input.draft.lang, author: edited ? "grantor" : "agent", proposedBy: input.proposedBy };
+}
+
+/** §15.2 — an agent's entry as the mandate signs it: who, and which key. Nothing of the key is copied. */
+function agentRef(a: AgentRef | BoundKey, i: number): AgentRef {
+  if (!a.did) throw new Error(`authorizedAgents[${i}] requires did (§16.4)`);
+  if (a.keyId && !a.keyId.startsWith(`${a.did}#`)) throw new Error(`authorizedAgents[${i}]: keyId (${a.keyId}) is not a key of did (${a.did})`);
+  return { did: a.did, ...(a.keyId ? { keyId: a.keyId } : {}) };
+}
+
+/**
+ * §15.2 — the agents a mandate binds, as it names them: `mandate.authorizedAgents` in a v0.4 mandate,
+ * `mandate.context.authorizedAgents` in a v0.2 or v0.3 one and in a v0.4 one a pre-release build signed.
+ */
 export function agentRefsOf(credential: ViaMandateCredential): AgentRef[] {
-  return (credential.credentialSubject.mandate.context.authorizedAgents ?? []).map((a) => ({
+  const m = credential.credentialSubject?.mandate;
+  // Only a document marked 0.4 is read at the top level: a v0.3 mandate's agents are its `context`'s, whatever else it carries.
+  const named = (isLimitsMandate(credential) ? m?.authorizedAgents : undefined) ?? m?.context?.authorizedAgents;
+  const entries: ReadonlyArray<Partial<AgentRef>> = Array.isArray(named) ? named : [];
+  return entries.map((a) => ({
     did: a.did as string,
     ...(a.keyId ? { keyId: a.keyId } : {}),
     ...(a.maxAttestationStaleness !== undefined ? { maxAttestationStaleness: a.maxAttestationStaleness } : {}),
   }));
+}
+
+/**
+ * Who may use a mandate, whichever version signed it: `mandate.authorizedDIDs` in a v0.4 one (§15.2),
+ * `mandate.context.authorizedDIDs` in a v0.2 or v0.3 one and in a v0.4 one a pre-release build signed. Empty when
+ * it names nobody.
+ */
+export function authorizedDIDsOf(credential: Pick<ViaMandateCredential, "credentialSubject" | "specVersion">): string[] {
+  const m = credential.credentialSubject?.mandate;
+  // Only a document marked 0.4 is read at the top level: a v0.3 mandate's list is its `context`'s, whatever else it carries.
+  const named = (isLimitsMandate(credential) ? m?.authorizedDIDs : undefined) ?? m?.context?.authorizedDIDs;
+  return Array.isArray(named) ? named : [];
 }
 
 /** Is this credential a mandate of §15.2's shape? Read from its signed marker, never from its fields (§15.7). */

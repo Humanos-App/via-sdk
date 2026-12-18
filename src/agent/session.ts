@@ -10,6 +10,7 @@ import { toBase64Url, fromBase64Url } from "../crypto/encoding.js";
 import { didFromUrl } from "../did/web.js";
 import type { EventSigner } from "../event/build.js";
 import type { ResolvePublicKey } from "../mandate/build.js";
+import { parsePeriod } from "../limits/format.js";
 
 /** The session's JWS `typ`. */
 export const SESSION_TYP = "via-session+jwt";
@@ -44,7 +45,7 @@ const te = new TextEncoder();
 /**
  * Issue a session (§15.5.2), with the key that signs for `iss`. Its life is the one asked for, within the limit
  * for its kind: a session that names a key lives longer than one that names none.
- * @throws when the life asked for is outside the limit, or the key is not one of `iss`
+ * @throws when the life asked for is no period or is outside the limit, or the key is not one of `iss`
  */
 export function buildSession(
   input: {
@@ -55,16 +56,20 @@ export function buildSession(
     person?: string;
     /** The thumbprint of the key the client signs each call with. */
     jkt?: string;
-    /** Seconds; defaults to, and may not exceed, the limit for its kind. */
-    ttlSeconds?: number;
+    /**
+     * §15.5.2, §15.11 — how long it lives: a period, ISO 8601 with days, hours, minutes and seconds only (`PT15M`).
+     * Defaults to, and may not exceed, the limit for its kind.
+     */
+    validFor?: string;
     iat?: number;
     jti?: string;
   },
   signer: EventSigner,
 ): string {
   const limit = input.jkt ? SESSION_KEYED_LIFETIME : SESSION_LIFETIME;
-  const ttl = input.ttlSeconds ?? limit.default;
-  if (!(Number.isInteger(ttl) && ttl > 0 && ttl <= limit.max)) throw new Error(`a session of this kind lives between 1 and ${limit.max} seconds`);
+  const ttl = input.validFor === undefined ? limit.default : parsePeriod(input.validFor);
+  if (ttl === null) throw new Error("a session's `validFor` is a period of days, hours, minutes and seconds, such as `PT15M` (v0.4 §15.11)");
+  if (!(ttl > 0 && ttl <= limit.max)) throw new Error(`a session of this kind lives between 1 and ${limit.max} seconds`);
   if (didFromUrl(signer.verificationMethod) !== input.iss) throw new Error("the session's key must be a verification method of its iss");
   const iat = input.iat ?? Math.floor(Date.now() / 1000);
   const claims: SessionClaims = {

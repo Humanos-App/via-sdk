@@ -12,7 +12,7 @@ import {
   mayFill,
   policyContextIssues,
   tokensIn,
-  toolDefinitionHash,
+  toolDefinitionDigest,
   toolFillIssues,
   unfilledTokens,
   type LimitsPolicy,
@@ -41,8 +41,8 @@ const policy = (): LimitsPolicy => ({
   default: "deny",
   context: CONTEXT,
   tools: {
-    "crm/send_receipt": { effect: "allow", hash: toolDefinitionHash(SEND), fill: { to: "person.email", body: ["person.name", "org.customer_number"] } },
-    "web/web_fetch": { effect: "allow", hash: toolDefinitionHash(FETCH) },
+    "crm/send_receipt": { effect: "allow", digest: toolDefinitionDigest(SEND), fill: { to: "person.email", body: ["person.name", "org.customer_number"] } },
+    "web/web_fetch": { effect: "allow", digest: toolDefinitionDigest(FETCH) },
   },
 });
 const DEFS: Record<string, ToolDefinition> = { "crm/send_receipt": SEND, "web/web_fetch": FETCH };
@@ -97,7 +97,9 @@ describe("the policy's context and a tool's fill (§14.3)", () => {
     expect(policyContextIssues({ kinds: { "org.x": { pattern: "(" } } }).join()).toMatch(/does not compile/);
     expect(policyContextIssues({ kinds: { "person.nickname": { pattern: "x" } } }).join()).toMatch(/not an organization's own kind/);
     expect(policyContextIssues({ unscanned: "maybe" as never }).join()).toMatch(/`send` or `refuse`/);
-    expect(policyContextIssues({ retention: "one day" }).join()).toMatch(/ISO 8601 duration/);
+    // §15.11 — a period is written with days, hours, minutes and seconds only: a month's and a year's length is not fixed.
+    for (const retention of ["one day", "P1M", "P1Y", "P2W", "PT1.5H", 86400 as never]) expect(policyContextIssues({ retention }).join()).toMatch(/`context.retention` is a period of days, hours, minutes and seconds/);
+    for (const retention of ["P1D", "PT12H", "P30D", "PT15M"]) expect(policyContextIssues({ retention })).toEqual([]);
     expect(policyContextIssues({ modules: { injection: "off" as never } }).join()).toMatch(/`on` or `required`/);
   });
 
@@ -127,7 +129,7 @@ describe("the policy's context and a tool's fill (§14.3)", () => {
 
 describe("`token_unfilled`, and a call's context (§14.5, §14.8)", () => {
   const call = (tool: string, params: Record<string, unknown>, context?: Parameters<typeof decideLimits>[3]) =>
-    decideLimits(policy(), { tool, params, definition: DEFS[tool]!, agent, madeFrom: toolDefinitionHash(DEFS[tool]!) }, undefined, context);
+    decideLimits(policy(), { tool, params, definition: DEFS[tool]!, agent, madeFrom: toolDefinitionDigest(DEFS[tool]!) }, undefined, context);
 
   // @invariant §14.5: a call whose arguments carry a token is denied, with a reason the model reads. An instruction
   // planted in a web page cannot send a person's email out.
@@ -150,11 +152,11 @@ describe("`token_unfilled`, and a call's context (§14.5, §14.8)", () => {
     p.tools["crm/send_receipt"]!.rules = [buildRule([{ left: "context.mode", operator: "==", value: "hosted" }], SEND.inputSchema), buildRule([{ left: "context.proposed", operator: "==", value: true }], SEND.inputSchema)];
     expect(limitsPolicyPublishIssues(p, ctx)).toEqual([]);
     const send = (context?: { context: { mode: "hosted" | "router" | "agent" | "none"; proposed: boolean; filled: Record<string, string[]> } }) =>
-      decideLimits(p, { tool: "crm/send_receipt", params: { to: "maria@x.pt" }, definition: SEND, agent, madeFrom: toolDefinitionHash(SEND) }, undefined, context);
+      decideLimits(p, { tool: "crm/send_receipt", params: { to: "maria@x.pt" }, definition: SEND, agent, madeFrom: toolDefinitionDigest(SEND) }, undefined, context);
     expect(await send({ context: { mode: "hosted", proposed: true, filled: { to: ["person.email"] } } })).toMatchObject({ outcome: "allow" });
-    expect(await send({ context: { mode: "router", proposed: false, filled: {} } })).toMatchObject({ outcome: "deny", reason: "policy_denied" });
+    expect(await send({ context: { mode: "router", proposed: false, filled: {} } })).toMatchObject({ outcome: "deny", reason: "rule_failed" });
     const none = await send();
-    expect(none).toMatchObject({ outcome: "deny", reason: "policy_denied" });
-    expect(none.evaluations.map((e) => e.result)).toEqual(["fail", "fail"]); // a value was there to read: no error
+    expect(none).toMatchObject({ outcome: "deny", reason: "rule_failed" });
+    expect(none.evaluations.map((e) => [e.passed, e.reason])).toEqual([[false, undefined], [false, undefined]]); // a value was there to read: no error
   });
 });

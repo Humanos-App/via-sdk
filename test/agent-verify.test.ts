@@ -122,7 +122,7 @@ it.each([
     verifyAgentDirect(mandate, call, deps({ validateNonce: undefined as never }))],
   ["verifyAgentBinding", async (call: { pop: string; action: string; params: Record<string, unknown> }) =>
     verifyAgentBinding(
-      { authorizedAgents: mandate.credentialSubject.mandate.context.authorizedAgents!, pop: call.pop, verifier: `did:web:${RP}`, mandateId: mandate.id, action: call.action, params: call.params },
+      { authorizedAgents: mandate.credentialSubject.mandate.context!.authorizedAgents!, pop: call.pop, verifier: `did:web:${RP}`, mandateId: mandate.id, action: call.action, params: call.params },
       {} as never,
     )],
 ])("refuses to check a PoP with no nonce check wired — %s", async (_fn, check) => {
@@ -160,7 +160,7 @@ it("keeps the presenting key's rung when the caller's actor projection carries a
 // carries no window of its own, and must not be a way around A8.
 it("accepts a step-0 candidate the mandate never named, held to the signed entry's window", async () => {
   const windowed = structuredClone(mandate);
-  for (const e of windowed.credentialSubject.mandate.context.authorizedAgents!) e.maxAttestationStaleness = 60;
+  for (const e of windowed.credentialSubject.mandate.context!.authorizedAgents!) e.maxAttestationStaleness = 60;
   const params = { amount: 10, action: "transfer" };
   // The rotated successor: not in the mandate, resolved through the actor by the caller.
   const successor = { ...boundKey(impostor.publicJwk, { assurance: "hardware", binding: "attested", root: "aws-nitro" }) };
@@ -275,7 +275,7 @@ const deps = (over: Partial<AgentDirectDeps> = {}): AgentDirectDeps => ({
   validateNonce: () => "ok",
   // §16.7 step 0, as a caller that resolved every entry of the test mandate to itself: no actor here
   // was suspended, merged or rotated, so the candidates are the signed entries.
-  candidates: mandate.credentialSubject.mandate.context.authorizedAgents,
+  candidates: mandate.credentialSubject.mandate.context!.authorizedAgents,
   now,
   ...over,
 });
@@ -305,7 +305,7 @@ describe("verifyAgentDirect — A1–A8 + agent.* CEL (M4)", () => {
   // though the result keeps it, for the decision event's `keyIdEvaluated` (§9.9).
   it("gives no rule agent.keyId, and still names the key in the result", async () => {
     const keyId = `${AGENT_DID}#key-1`;
-    const pinned = mandate.credentialSubject.mandate.context.authorizedAgents!.map((e) => ({ ...e, keyId }));
+    const pinned = mandate.credentialSubject.mandate.context!.authorizedAgents!.map((e) => ({ ...e, keyId }));
     const byKey: ActionDetail = {
       ...ACTION,
       rules: [{ name: "this_key", description: "only this key", conditions: [], expression: `agent.keyId == "${keyId}"` }],
@@ -626,7 +626,7 @@ describe("§20 — enforcement, semantic review, and when a person is asked (S7)
 
 describe("§16.4 binding entry — the wire shape and the two verifiedAt encodings", () => {
   it("buildMandate writes verifiedAt as ISO-8601 and carries did, whatever it was handed", () => {
-    const entries = mandate.credentialSubject.mandate.context.authorizedAgents!;
+    const entries = mandate.credentialSubject.mandate.context!.authorizedAgents!;
     for (const e of entries) {
       expect(e.did).toBe(AGENT_DID);
       expect(typeof e.verifiedAt).toBe("string");
@@ -665,7 +665,7 @@ describe("§16.4 binding entry — the wire shape and the two verifiedAt encodin
       maxAttestationStaleness: 600,
       attestationDigestSRI: "sha256-AAAA",
     } as unknown as BoundKey;
-    const [entry] = buildMandate({ ...base, authorizedAgents: [registered] }).credentialSubject.mandate.context.authorizedAgents!;
+    const [entry] = buildMandate({ ...base, authorizedAgents: [registered] }).credentialSubject.mandate.context!.authorizedAgents!;
     expect(Object.keys(entry!).sort()).toEqual(
       ["assurance", "attestationDigestSRI", "binding", "cnf", "did", "maxAttestationStaleness", "root", "verifiedAt"],
     );
@@ -683,10 +683,10 @@ describe("§16.4 binding entry — the wire shape and the two verifiedAt encodin
     const plain = boundKey(attested.publicJwk, { assurance: "hardware", binding: "attested" });
     const strict = { ...boundKey(custodial.publicJwk, { assurance: "hardware", binding: "custodial" }), maxAttestationStaleness: 60 };
     const entries = buildMandate({ ...base, authorizedAgents: [plain, strict], maxAttestationStaleness: 3600 })
-      .credentialSubject.mandate.context.authorizedAgents!;
+      .credentialSubject.mandate.context!.authorizedAgents!;
     expect(entries.map((e) => e.maxAttestationStaleness)).toEqual([3600, 60]);
     // Absent ⇒ no window (§16.4).
-    const none = buildMandate({ ...base, authorizedAgents: [plain] }).credentialSubject.mandate.context.authorizedAgents!;
+    const none = buildMandate({ ...base, authorizedAgents: [plain] }).credentialSubject.mandate.context!.authorizedAgents!;
     expect(none[0]).not.toHaveProperty("maxAttestationStaleness");
     expect(() => buildMandate({ ...base, authorizedAgents: [plain], maxAttestationStaleness: 0 })).toThrow(/positive whole number/);
   });
@@ -694,26 +694,26 @@ describe("§16.4 binding entry — the wire shape and the two verifiedAt encodin
   it("a v0.2-signed entry (epoch-ms verifiedAt) still verifies, and A8 compares in ms either way", async () => {
     // Bypass buildMandate on purpose: this is an artifact signed while v0.2 was current.
     const legacy = structuredClone(mandate) as ViaMandateCredential;
-    const entry = legacy.credentialSubject.mandate.context.authorizedAgents![0]!;
+    const entry = legacy.credentialSubject.mandate.context!.authorizedAgents![0]!;
     entry.verifiedAt = now.getTime() - 1000; // number, as v0.2 wrote it
     entry.maxAttestationStaleness = 60;      // one minute window; 1 s old → fresh
     const params = { amount: 10, action: "transfer" };
-    const fresh = await verifyAgentDirect(legacy, { pop: await pop(attested, "transfer", params), action: "transfer", params }, deps({ candidates: legacy.credentialSubject.mandate.context.authorizedAgents }));
+    const fresh = await verifyAgentDirect(legacy, { pop: await pop(attested, "transfer", params), action: "transfer", params }, deps({ candidates: legacy.credentialSubject.mandate.context!.authorizedAgents }));
     expect(fresh.decision).toBe("allow");
     expect(fresh.agent?.verifiedAt).toBe(now.getTime() - 1000);
     expect(fresh.agent?.did).toBe(AGENT_DID);
 
     // The same window on the ISO form, now stale.
     const iso = structuredClone(mandate) as ViaMandateCredential;
-    const e2 = iso.credentialSubject.mandate.context.authorizedAgents![0]!;
+    const e2 = iso.credentialSubject.mandate.context!.authorizedAgents![0]!;
     e2.verifiedAt = new Date(now.getTime() - 120_000).toISOString();
     e2.maxAttestationStaleness = 60;
-    const stale = await verifyAgentDirect(iso, { pop: await pop(attested, "transfer", params), action: "transfer", params }, deps({ candidates: iso.credentialSubject.mandate.context.authorizedAgents }));
+    const stale = await verifyAgentDirect(iso, { pop: await pop(attested, "transfer", params), action: "transfer", params }, deps({ candidates: iso.credentialSubject.mandate.context!.authorizedAgents }));
     expect(stale).toMatchObject({ decision: "deny", reason: "attestation_stale" });
 
     // An unreadable instant on an entry WITH a window fails closed.
     e2.verifiedAt = "not-a-date";
-    const bad = await verifyAgentDirect(iso, { pop: await pop(attested, "transfer", params), action: "transfer", params }, deps({ candidates: iso.credentialSubject.mandate.context.authorizedAgents }));
+    const bad = await verifyAgentDirect(iso, { pop: await pop(attested, "transfer", params), action: "transfer", params }, deps({ candidates: iso.credentialSubject.mandate.context!.authorizedAgents }));
     expect(bad).toMatchObject({ decision: "deny", reason: "attestation_stale" });
   });
 });

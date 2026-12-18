@@ -6,6 +6,9 @@ import {
   generateP256Key,
   jwkThumbprint,
   actionHash,
+  limitsActionHash,
+  limitsUnprovenActionHash,
+  policyActionHash,
   buildPoP,
   decodePoP,
   verifyPoPSignature,
@@ -41,6 +44,48 @@ describe("actionHash (§16.6 / §0.5.3)", () => {
     const canonical = canonicalizeRFC8785({ mandateId: "m1", action: "pay", params: { amount: 10 } });
     const expected = "sha256-" + createHash("sha256").update(Buffer.from(canonical, "utf8")).digest("base64");
     expect(actionHash("m1", "pay", { amount: 10 })).toBe(expected);
+  });
+});
+
+// v0.4 §15.3, §15.8 (2026-12-18) — what a proof under a v0.4 policy is made over, written in the names a rule reads.
+describe("the v0.4 action hash (v0.4 §15.3)", () => {
+  const sri = (input: unknown) => "sha256-" + createHash("sha256").update(Buffer.from(canonicalizeRFC8785(input), "utf8")).digest("base64");
+  const params = { amount: 10 };
+
+  it("is over `{ mandate, action, params, toolDigest }` under a mandate", () => {
+    expect(limitsActionHash({ mandate: "urn:via:credential:m1" }, "stripe/create_refund", params, "sha256-def")).toBe(
+      sri({ mandate: "urn:via:credential:m1", action: "stripe/create_refund", params, toolDigest: "sha256-def" }),
+    );
+  });
+
+  it("is over `{ policy, action, params, toolDigest }` with no mandate", () => {
+    expect(limitsActionHash({ policy: "urn:via:policy:p1" }, "wallet.send", params, "sha256-def")).toBe(sri({ policy: "urn:via:policy:p1", action: "wallet.send", params, toolDigest: "sha256-def" }));
+  });
+
+  it("is over `toolUnproven: true` in place of the digest for an agent that proves no definition", () => {
+    expect(limitsUnprovenActionHash({ mandate: "urn:via:credential:m1" }, "crm/search", params)).toBe(sri({ mandate: "urn:via:credential:m1", action: "crm/search", params, toolUnproven: true }));
+    expect(limitsUnprovenActionHash({ policy: "urn:via:policy:p1" }, "crm/search", params)).toBe(sri({ policy: "urn:via:policy:p1", action: "crm/search", params, toolUnproven: true }));
+  });
+
+  // @refusal each kind of call has its own hash: a proof made for one is never read as another's.
+  it("is none of v0.3's hashes, nor the draft's, for the same call", () => {
+    const now = limitsActionHash({ mandate: "m1" }, "pay", params, "sha256-def");
+    expect(now).not.toBe(actionHash("m1", "pay", params));
+    expect(now).not.toBe(sri({ mandateId: "m1", action: "pay", params, toolHash: "sha256-def" }));
+    expect(limitsUnprovenActionHash({ mandate: "m1" }, "pay", params)).not.toBe(sri({ mandateId: "m1", action: "pay", params, toolProven: false }));
+    expect(limitsActionHash({ policy: "p1" }, "pay", params, "sha256-def")).not.toBe(policyActionHash("p1", "pay", params));
+  });
+
+  // @refusal a proof names the mandate or, with none, the policy: exactly one.
+  it("is made over exactly one of a mandate and a policy", () => {
+    for (const authority of [{}, { mandate: "m1", policy: "p1" }, { mandateId: "m1" }, { mandate: "" }]) {
+      expect(() => limitsActionHash(authority as never, "pay", params, "sha256-def")).toThrow(/exactly one/);
+      expect(() => limitsUnprovenActionHash(authority as never, "pay", params)).toThrow(/exactly one/);
+    }
+  });
+
+  it("leaves v0.3's hashes as they were: `mandateId`, and no definition", () => {
+    expect(actionHash("m1", "pay", params)).toBe(sri({ mandateId: "m1", action: "pay", params }));
   });
 });
 

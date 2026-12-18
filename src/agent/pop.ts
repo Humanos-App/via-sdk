@@ -65,22 +65,37 @@ export function policyActionHash(policy: string, action: string, params: Record<
   return computeSRI(canonicalizeRFC8785({ policy, action, params }));
 }
 
+/** v0.4 §15.3 — the authority a v0.4 proof names: the mandate the call is made under, by its URN, or with none the policy. */
+export type LimitsAuthority = { mandate: string } | { policy: string };
+
 /**
- * v0.4 §15.3 — `action_hash` for a call under a v0.4 policy: v0.3's, with the hash of the tool's definition the call
- * was made from. The agent's key then signs which definition it claimed, beside the tool and its inputs.
+ * v0.4 §15.3 — `action_hash` for a call under a v0.4 policy: `JCS({ mandate | policy, action, params, toolDigest })`.
+ * `mandate` is the mandate's URN (v0.3 wrote `mandateId`); `action` is the tool's key as the call names it,
+ * `stripe/create_refund`, or a capability's name, `wallet.send`, so two servers' tools of one name never sign the
+ * same input; `toolDigest` is the digest of the definition the call was made from. The agent's key then signs which
+ * definition it claimed. A proof made as v0.3 makes one carries no v0.4 call.
  */
-export function limitsActionHash(authority: { mandateId: string } | { policy: string }, action: string, params: Record<string, unknown>, toolHash: string): string {
-  return computeSRI(canonicalizeRFC8785({ ...authority, action, params, toolHash }));
+export function limitsActionHash(authority: LimitsAuthority, action: string, params: Record<string, unknown>, toolDigest: string): string {
+  return computeSRI(canonicalizeRFC8785({ ...authorityOf(authority), action, params, toolDigest }));
 }
 
 /**
  * v0.4 §15.7.2 — `action_hash` for a call under a v0.4 policy by an agent that proves no definition (a host that only
- * speaks MCP, its key Humanos's to hold): v0.4's, with `toolProven: false` where the definition's hash would be. It
- * is neither v0.3's hash nor one that names a definition, so a proof made for one kind of call is never read as
+ * speaks MCP, its key Humanos's to hold): v0.4's, with `toolUnproven: true` where the definition's digest would be.
+ * It is neither v0.3's hash nor one that names a definition, so a proof made for one kind of call is never read as
  * another's.
  */
-export function limitsUnprovenActionHash(authority: { mandateId: string } | { policy: string }, action: string, params: Record<string, unknown>): string {
-  return computeSRI(canonicalizeRFC8785({ ...authority, action, params, toolProven: false }));
+export function limitsUnprovenActionHash(authority: LimitsAuthority, action: string, params: Record<string, unknown>): string {
+  return computeSRI(canonicalizeRFC8785({ ...authorityOf(authority), action, params, toolUnproven: true }));
+}
+
+/** Exactly one of `mandate` and `policy`, and nothing else: what the signed input names. */
+function authorityOf(authority: LimitsAuthority): { mandate: string } | { policy: string } {
+  const a = authority as { mandate?: unknown; policy?: unknown };
+  const mandate = typeof a.mandate === "string" && a.mandate ? a.mandate : undefined;
+  const policy = typeof a.policy === "string" && a.policy ? a.policy : undefined;
+  if (!mandate === !policy) throw new TypeError("VIA: a v0.4 proof names the mandate or, with none, the policy — exactly one (v0.4 §15.3)");
+  return mandate ? { mandate } : { policy: policy! };
 }
 
 /**

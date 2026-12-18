@@ -51,7 +51,7 @@ describe("buildMandate — authorizedDIDs", () => {
       validFrom: "2026-01-01T00:00:00.000Z",
       description: { text: "Act for this org within this scope.", lang: "en", author: "grantor" },
       enforcement: "none",
-    }).credentialSubject.mandate.context.authorizedDIDs;
+    }).credentialSubject.mandate.context!.authorizedDIDs;
 
   // @invariant v0.3 §12: the subject organization is always a member — the issuer appends it.
   it("appends the subject organization when the list does not name it", () => {

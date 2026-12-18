@@ -5,8 +5,9 @@
 import { validateDescription } from "../mandate/description.js";
 import { policyContextIssues, toolFillIssues } from "../datalayer/policy.js";
 import { capabilityDefinition, capabilityDigest, capabilityFillIssues, isCapabilityName, type ViaCapability } from "../apps/capability.js";
-import { agentConditionIssue, onlyForIssue, ruleAppliesTo, ruleExpression, ruleIssues } from "./rule.js";
-import { nameOnlyHash, parseToolKey, toolDefinitionHash, wholeServerKey } from "./tool.js";
+import { agentConditionIssue, onlyForIssue, ruleAppliesTo, ruleExpression, ruleFailureCode, ruleIssues, signedConditions } from "./rule.js";
+import { flagIssues, nullFields } from "./format.js";
+import { nameOnlyDigest, parseToolKey, toolDefinitionDigest, wholeServerKey } from "./tool.js";
 import { TOOL_EFFECTS, type LimitCondition, type LimitRule, type LimitsPolicy, type MandateLimits, type PolicyTool, type ToolDefinition } from "./types.js";
 
 /**
@@ -45,11 +46,6 @@ export interface LimitsPublishContext {
   isCut?: (tool: string) => boolean;
   /** §13.1 — a published version of a capability; null when there is none. Needed when `tools` names one. */
   capability?: (name: string, version: number) => ViaCapability | null;
-  /**
-   * §15.7.2 — the definition a tool had before, by its hash: what `earlier` names. Null when Humanos holds none of
-   * that hash for the tool. Needed when a tool names an `earlier` definition.
-   */
-  earlierDefinition?: (tool: string, hash: string) => ToolDefinition | null;
 }
 
 /** §15.3 — what a tool's key is pinned by: a server's tool by its definition, a capability by a version's digest. */
@@ -57,15 +53,15 @@ function pinnedFor(
   key: string,
   version: number | undefined,
   ctx: Pick<LimitsPublishContext, "definition" | "capability">,
-): { definition: ToolDefinition | null; hash?: string; capability?: ViaCapability; issue?: string } {
+): { definition: ToolDefinition | null; digest?: string; capability?: ViaCapability; issue?: string } {
   if (!isCapabilityName(key)) {
     const definition = ctx.definition(key);
-    return { definition, ...(definition ? { hash: toolDefinitionHash(definition) } : {}) };
+    return { definition, ...(definition ? { digest: toolDefinitionDigest(definition) } : {}) };
   }
   if (!Number.isInteger(version)) return { definition: null, issue: "a capability names the `version` a member approved" };
   const capability = ctx.capability?.(key, version!) ?? null;
   if (!capability) return { definition: null };
-  return { definition: capabilityDefinition(capability), hash: capabilityDigest(capability), capability };
+  return { definition: capabilityDefinition(capability), digest: capabilityDigest(capability), capability };
 }
 
 /** v0.3's fields a v0.4 policy does not carry (§15.9). */
@@ -80,9 +76,12 @@ export function limitsPolicyPublishIssues(policy: LimitsPolicy, ctx: LimitsPubli
   if (policy.type !== "VIAPolicy") issues.push("`type` is not VIAPolicy");
   if (typeof policy.$id !== "string" || !policy.$id.startsWith("urn:via:policy:")) issues.push("`$id` is not a urn:via:policy URN");
   if (!Number.isInteger(policy.version) || policy.version < 1) issues.push("`version` is not a whole number of at least 1");
-  if (policy.default !== "mandate" && policy.default !== "deny") {
-    issues.push("`default` is `mandate` or `deny`, never `allow`: a tool nobody reviewed has no pinned definition and no limits");
+  // §15.1 — required: what happens to a tool `tools` does not name is said, never left to an omission.
+  if (policy.default !== "allow" && policy.default !== "deny" && policy.default !== "mandate") {
+    issues.push("`default` is `allow`, `deny` or `mandate`, and is required: it says what happens to a tool `tools` does not name");
   }
+  // §15.11 — a field with no value is absent, never `null`.
+  for (const at of nullFields(policy)) issues.push(`\`${at}\` is null: a field with no value is absent`);
   for (const field of GONE) if (field in policy) issues.push(`\`${field}\` is not in a v0.4 policy`);
   // §15.7 — a policy carries no marker. One stored before 2026-12-10 is still read (`limitsPolicyUnknownFields`); none is published.
   if ("specVersion" in policy) issues.push("`specVersion` is not a field of a v0.4 policy: a policy carries no marker");
@@ -98,7 +97,8 @@ export function limitsPolicyPublishIssues(policy: LimitsPolicy, ctx: LimitsPubli
 
   if (policy.context !== undefined) issues.push(...policyContextIssues(policy.context));
   for (const [i, app] of (Array.isArray(policy.apps) ? policy.apps : []).entries()) {
-    if (app && typeof app === "object" && app.autoUpdate !== undefined && typeof app.autoUpdate !== "boolean") issues.push(`app ${i + 1}: \`autoUpdate\` is true or false`);
+    // §15.11 — a flag is `true` or absent, never `false`.
+    for (const issue of flagIssues(app, ["autoUpdate"])) issues.push(`app ${i + 1}: ${issue}`);
   }
 
   if (!policy.tools || typeof policy.tools !== "object" || Array.isArray(policy.tools)) return [...issues, "`tools` is missing"];
@@ -117,22 +117,25 @@ export function limitsPolicyPublishIssues(policy: LimitsPolicy, ctx: LimitsPubli
       if (entry.effect !== "deny" || Object.keys(entry).length > 1) issues.push(`${at}: a whole server takes \`deny\` and nothing else`);
       continue;
     }
+    // §15.7.2 — a tool pins one definition (2026-12-18): `earlier` is gone, and the agent's SDK recovers from `tool_changed`.
+    if ("earlier" in entry) issues.push(`${at}: \`earlier\` is not a field of a v0.4 policy: a tool pins one definition`);
+    // §15.1, §15.11 — a switch is written `true`, or is absent: never `false`.
+    for (const issue of flagIssues(entry, TOOL_FLAGS)) issues.push(`${at}: ${issue}`);
     const personNeeded = leavesToAPerson(entry);
     if (entry.effect === "deny") {
-      if (entry.rules?.length || entry.consent !== undefined || entry.approvers !== undefined || entry.oneCall !== undefined || entry.reviewerRequired !== undefined || entry.fill !== undefined || entry.earlier !== undefined || entry.proofRequired !== undefined || entry.selfCall !== undefined) {
-        issues.push(`${at}: a denied tool carries no rules, \`consent\`, \`approvers\`, \`oneCall\`, \`reviewerRequired\`, \`fill\`, \`earlier\`, \`proofRequired\` or \`selfCall\``);
+      if (entry.digest !== undefined || entry.rules?.length || entry.consent !== undefined || entry.approvers !== undefined || entry.oneCall !== undefined || entry.reviewerRequired !== undefined || entry.fill !== undefined || entry.proofRequired !== undefined || entry.selfCall !== undefined || entry.nameOnly !== undefined) {
+        issues.push(`${at}: a denied tool carries no \`digest\`, rules, \`consent\`, \`approvers\`, \`oneCall\`, \`reviewerRequired\`, \`fill\`, \`proofRequired\`, \`selfCall\` or \`nameOnly\``);
       }
       continue;
     }
     // §13.0 — a tool known by name only is pinned by its name: no definition to hash, no input to limit or fill.
-    const pinned = entry.nameOnly ? { definition: { name: parsed.name }, hash: nameOnlyHash(key) ?? undefined } : pinnedFor(key, entry.version, ctx);
+    const pinned = entry.nameOnly ? { definition: { name: parsed.name }, digest: nameOnlyDigest(key) ?? undefined } : pinnedFor(key, entry.version, ctx);
     const definition = pinned.definition;
-    if (entry.nameOnly !== undefined && entry.nameOnly !== true) issues.push(`${at}: \`nameOnly\` is true, or absent`);
     if (entry.nameOnly && entry.fill !== undefined) issues.push(`${at}: a tool known by name only takes no \`fill\`: its inputs are not declared`);
     if ("issue" in pinned && pinned.issue) issues.push(`${at}: ${pinned.issue}`);
-    else if (typeof entry.hash !== "string") issues.push(`${at}: it has no \`hash\`: a tool is pinned by the definition a member reviewed`);
+    else if (typeof entry.digest !== "string") issues.push(`${at}: it has no \`digest\`: a tool is pinned by the definition a member reviewed`);
     else if (!definition) issues.push(`${at}: no definition is on record for it`);
-    else if (pinned.hash !== entry.hash) issues.push(`${at}: its \`hash\` is not its definition's`);
+    else if (pinned.digest !== entry.digest) issues.push(`${at}: its \`digest\` is not its definition's`);
     if (entry.fill !== undefined && "capability" in pinned && pinned.capability) for (const issue of capabilityFillIssues(entry.fill, pinned.capability)) issues.push(`${at}: ${issue}`);
     if (ctx.isCut?.(key)) issues.push(`${at}: its definition was cut when it was stored, so nobody reviewed it whole`);
     for (const [i, rule] of (entry.rules ?? []).entries()) {
@@ -150,48 +153,21 @@ export function limitsPolicyPublishIssues(policy: LimitsPolicy, ctx: LimitsPubli
       issues.push(`${at}: \`consent\`, \`approvers\`, \`oneCall\` and \`reviewerRequired\` are for a tool that leaves calls to a person`);
     }
     if (entry.fill !== undefined) for (const issue of toolFillIssues(entry.fill, definition?.inputSchema, policy.context)) issues.push(`${at}: ${issue}`);
-    if (entry.proofRequired !== undefined && entry.proofRequired !== true) issues.push(`${at}: \`proofRequired\` is true, or absent`);
-    if (entry.nameOnly && (entry.earlier !== undefined || entry.proofRequired !== undefined)) issues.push(`${at}: a tool known by name only has no definition: it takes no \`earlier\` and no \`proofRequired\``);
-    else if (entry.earlier !== undefined) issues.push(...earlierIssues(key, entry, policy, ctx).map((issue) => `${at}: ${issue}`));
-    if (entry.oneCall !== undefined && entry.oneCall !== true) issues.push(`${at}: \`oneCall\` is true, or absent`);
-    if (entry.selfCall !== undefined && entry.selfCall !== true) issues.push(`${at}: \`selfCall\` is true, or absent`);
-    if (entry.reviewerRequired !== undefined && entry.reviewerRequired !== true) issues.push(`${at}: \`reviewerRequired\` is true, or absent`);
+    if (entry.nameOnly && entry.proofRequired !== undefined) issues.push(`${at}: a tool known by name only has no definition: it takes no \`proofRequired\``);
   }
   return issues;
 }
 
-/**
- * §15.7.2 — what stops a tool naming an `earlier` definition: it is the one already pinned, Humanos holds none of
- * that hash, or a rule or a `fill` of the tool does not fit it. Every limit must read on both definitions, since a
- * call is decided against whichever of the two it names.
- */
-function earlierIssues(key: string, entry: PolicyTool, policy: LimitsPolicy, ctx: LimitsPublishContext): string[] {
-  const earlier = entry.earlier as unknown;
-  const shaped = !!earlier && typeof earlier === "object" && !Array.isArray(earlier) && typeof (earlier as { hash?: unknown }).hash === "string";
-  if (!shaped) return ["`earlier` is `{ hash }`, the definition the tool had before"];
-  const { hash, version } = earlier as { hash: string; version?: unknown };
-  if (hash === entry.hash) return ["`earlier` names the definition already pinned: it is the one the tool had before"];
-  if (version !== undefined && !Number.isInteger(version)) return ["`earlier.version` is a whole number"];
-  const capability = isCapabilityName(key) ? (Number.isInteger(version) ? ctx.capability?.(key, version as number) ?? null : null) : undefined;
-  const definition = capability === undefined ? ctx.earlierDefinition?.(key, hash) ?? null : capability && capabilityDefinition(capability);
-  if (!definition) return ["no definition is on record for its `earlier` hash"];
-  const held = capability ? capabilityDigest(capability) : toolDefinitionHash(definition);
-  if (held !== hash) return ["its `earlier` hash is not that definition's"];
-  const issues: string[] = [];
-  for (const [i, rule] of (entry.rules ?? []).entries()) {
-    for (const issue of ruleIssues(rule, { document: "policy", root: false, inputs: definition.inputSchema })) issues.push(`rule ${i + 1} does not fit its earlier definition: ${issue}`);
-  }
-  if (entry.fill !== undefined) for (const issue of toolFillIssues(entry.fill, definition.inputSchema, policy.context)) issues.push(`\`fill\` does not fit its earlier definition: ${issue}`);
-  return issues;
-}
+/** §15.1, §15.11 — a tool's switches: each `true`, or absent. */
+const TOOL_FLAGS = ["oneCall", "selfCall", "nameOnly", "reviewerRequired", "proofRequired"] as const;
 
 /** §15.7.3 — the fields a v0.4 policy has, at each level: the closed lists a verifier reads. */
 const POLICY_FIELDS = ["$id", "type", "version", "default", "rules", "tools", "apps", "context"];
 /** §15.7.3 — the fields of a rule this verifier knows. `onlyFor` since 2026-11-20: a verifier before it refuses a version that carries one. */
 export const LIMITS_RULE_FIELDS: readonly string[] = ["conditions", "expression", "otherwise", "onlyFor"];
 const CONDITION_FIELDS = ["left", "operator", "value", "right", "measure"];
-const TOOL_FIELDS = ["effect", "hash", "version", "nameOnly", "rules", "consent", "approvers", "oneCall", "reviewerRequired", "fill", "earlier", "proofRequired", "selfCall"];
-const EARLIER_FIELDS = ["hash", "version"];
+// `hash` (renamed `digest`) and `earlier` (removed) left on 2026-12-18: a version that carries one decides no call.
+const TOOL_FIELDS = ["effect", "digest", "version", "nameOnly", "rules", "consent", "approvers", "oneCall", "reviewerRequired", "fill", "proofRequired", "selfCall"];
 const APP_FIELDS = ["app", "publisher", "version", "digestSRI", "autoUpdate"];
 const CONTEXT_FIELDS = ["tokens", "hints", "kinds", "remove", "unscanned", "retention", "modules"];
 const KIND_FIELDS = ["pattern"];
@@ -227,7 +203,7 @@ export function limitsPolicyUnknownFields(policy: unknown, known: { rule?: reado
     ...(isRecord(tools)
       ? Object.entries(tools).flatMap(([key, entry]) => [
           ...strangers(entry, TOOL_FIELDS, `tools.${key}.`),
-          ...(isRecord(entry) ? [...unknownInRules(entry.rules, `tools.${key}.rules`, ruleFields), ...strangers(entry.earlier, EARLIER_FIELDS, `tools.${key}.earlier.`)] : []),
+          ...(isRecord(entry) ? unknownInRules(entry.rules, `tools.${key}.rules`, ruleFields) : []),
         ])
       : []),
     ...(Array.isArray(apps) ? apps.flatMap((app, i) => strangers(app, APP_FIELDS, `apps[${i}].`)) : []),
@@ -299,7 +275,7 @@ export function mandateLimitsIssues(limits: MandateLimits, ctx: MandateLimitsCon
     const definition = pinned.definition;
     if (pinned.issue) issues.push(`${at}: ${pinned.issue}`);
     else if (!definition) issues.push(`${at}: no definition is on record for it`);
-    else if (pinned.hash !== tool.hash) issues.push(`${at}: its \`hash\` is not its definition's`);
+    else if (pinned.digest !== tool.digest) issues.push(`${at}: its \`digest\` is not its definition's`);
     if (ctx.isCut?.(key)) issues.push(`${at}: its definition was cut when it was stored, so the person cannot be shown it whole`);
     if (!Array.isArray(tool.rules)) {
       issues.push(`${at}: \`rules\` is missing; a tool with no limits carries an empty list`);
@@ -321,12 +297,13 @@ export interface RequestedRule {
 /** §15.2 — a mandate's limits as a requester writes them: every rule by its conditions alone. */
 export interface MandateLimitsRequest extends Omit<MandateLimits, "rules" | "tools"> {
   rules?: RequestedRule[];
-  tools: Record<string, { hash: string; version?: number; rules: RequestedRule[] }>;
+  tools: Record<string, { digest: string; version?: number; rules: RequestedRule[] }>;
 }
 
 /**
  * §15.4 (2026-12-10) — the issuer builds a requested mandate's rules: each rule's `expression` is generated here from
- * its conditions, by `ruleExpression`, and whatever expression the request carried is dropped. The requester decides
+ * its conditions as the issuer signs them (`signedConditions`: `in` with one value is `==`, §15.11), by
+ * `ruleExpression`, and whatever expression the request carried is dropped. The requester decides
  * the limit; how a limit becomes CEL lives with the issuer, and changes without a release of any agent's SDK.
  *
  * Total: conditions no expression can be generated from are kept with an empty one, which `mandateLimitsIssues`
@@ -334,8 +311,9 @@ export interface MandateLimitsRequest extends Omit<MandateLimits, "rules" | "too
  */
 export function limitsFromRequest(request: MandateLimitsRequest, ctx: Pick<MandateLimitsContext, "definition" | "capability">): MandateLimits {
   const built = (rule: RequestedRule, inputs?: ToolDefinition["inputSchema"]): LimitRule => {
-    const conditions = Array.isArray(rule?.conditions) ? rule.conditions : [];
+    let conditions = Array.isArray(rule?.conditions) ? rule.conditions : [];
     try {
+      conditions = signedConditions(conditions);
       return { conditions, expression: ruleExpression(conditions, inputs) };
     } catch {
       return { conditions, expression: "" };
@@ -346,7 +324,7 @@ export function limitsFromRequest(request: MandateLimitsRequest, ctx: Pick<Manda
     const inputs = parseToolKey(key) ? pinnedFor(key, tool?.version, ctx).definition?.inputSchema : undefined;
     tools[key] = {
       ...(tool?.version !== undefined ? { version: tool.version } : {}),
-      hash: tool?.hash,
+      digest: tool?.digest,
       // Not a list: left as it came, for `mandateLimitsIssues` to refuse ("`rules` is missing").
       rules: Array.isArray(tool?.rules) ? tool.rules.map((r) => built(r, inputs)) : (tool?.rules as never),
     };
@@ -362,7 +340,7 @@ export function limitsFromRequest(request: MandateLimitsRequest, ctx: Pick<Manda
 /** One reason a request is refused under the policy, with §15.8's code. */
 export interface RequestRefusal {
   tool: string;
-  reason: "tool_not_covered" | "tool_changed" | "grantor_not_allowed" | "session_required" | "person_required" | "one_call_required" | "policy_denied";
+  reason: "tool_not_covered" | "tool_denied" | "tool_changed" | "grantor_not_allowed" | "session_required" | "person_required" | "one_call_required" | ReturnType<typeof ruleFailureCode>;
   detail: string;
 }
 
@@ -411,12 +389,16 @@ export function mandateRequestRefusals(policy: LimitsPolicy, request: { grantor:
     const found = policyToolFor(policy, tool);
     const entry = found?.entry;
     // A tool under the default has no entry and so nobody to grant it (§15.5): a member names it first.
+    if (entry?.effect === "deny") {
+      refusals.push({ tool, reason: "tool_denied", detail: "the policy denies this tool" });
+      continue;
+    }
     if (!entry || !leavesToAPerson(entry)) {
       refusals.push({ tool, reason: "tool_not_covered", detail: entry ? "the policy never reads a mandate for this tool" : "the policy does not name this tool" });
       continue;
     }
-    // §15.7.2 — a tool being upgraded has two approved definitions: a mandate names either.
-    if (entry?.hash !== undefined && entry.hash !== asked.hash && entry.earlier?.hash !== asked.hash) {
+    // §15.7.2 — a policy's tool pins one definition: a mandate names that one.
+    if (entry?.digest !== undefined && entry.digest !== asked.digest) {
       refusals.push({ tool, reason: "tool_changed", detail: "the policy pins another definition of this tool" });
     }
     const consent = entry?.consent;
@@ -440,7 +422,7 @@ export function mandateRequestRefusals(policy: LimitsPolicy, request: { grantor:
       for (const mine of asked.rules ?? []) {
         const c = mine.conditions[0];
         if (c && c.left === bound.left && !c.measure && looserThan(c, bound)) {
-          refusals.push({ tool, reason: "policy_denied", detail: `its limit on ${c.left} asks more than the policy allows` });
+          refusals.push({ tool, reason: ruleFailureCode(rule), detail: `its limit on ${c.left} asks more than the policy allows` });
         }
       }
     }

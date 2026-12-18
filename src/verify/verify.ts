@@ -7,6 +7,7 @@ import { evaluateRules, type RuleEvaluation } from "../cel/evaluate.js";
 import { domainMatches } from "../presentation/vp.js";
 import { detectSpecVersion, type DetectedSpecVersion } from "../version.js";
 import { consentIssues } from "../limits/consent.js";
+import { agentRefsOf, authorizedDIDsOf } from "../limits/mandate.js";
 import { LIMITS_SPEC_VERSION } from "../limits/types.js";
 import { enforcementFitsShape, enforcementOf } from "../mandate/description.js";
 import { MAX_EXECUTIONS_REACHED, unsupportedCriticalExtension } from "../mandate/build.js";
@@ -92,14 +93,16 @@ async function verifyVpSignature(vp: VerifiablePresentation, deps: VerifyDeps): 
  * v0.4 §15 — a presented consent of v0.4's shape. §0.8's steps that read no action: the issuer's record (status,
  * the window), who may read it, the audience. It carries no rules, so there is nothing to evaluate and
  * `executionParams` is not read; no `enforcement` is reported, the field being gone. A mandate that binds an agent
- * is refused `pop_invalid`, as §16.10 has it; any other document marked 0.4 is not a consent, and is refused as a
- * version this path does not read.
+ * is refused `pop_invalid`, as §16.10 has it; a consent that carries `tools` is refused `consent_invalid` (v0.4
+ * §15.8); any other document marked 0.4 is not a consent, and is refused as a version this path does not read.
  */
 async function consentChecks(vp: VerifiablePresentation, deps: VerifyDeps): Promise<VerifyResult> {
   const credential = vp.verifiableCredential;
   const urn = credential.id;
   const mandate = credential.credentialSubject?.mandate;
-  if (mandate?.context?.authorizedAgents?.length) return denied("pop_invalid", urn);
+  if (agentRefsOf(credential).length) return denied("pop_invalid", urn);
+  // v0.4 §15.8 — `consent_invalid` is the code for a consent that carries `tools`; the others keep theirs.
+  if (mandate?.tools !== undefined) return denied("consent_invalid", urn);
   if (consentIssues(credential).length) return denied("unsupported_spec_version", urn);
   const refused = await standingChecks(vp, deps);
   if (refused) return denied(refused, urn);
@@ -116,8 +119,9 @@ async function standingChecks(vp: VerifiablePresentation, deps: VerifyDeps): Pro
   if (record.status !== "ACTIVE") return record.exhausted ? MAX_EXECUTIONS_REACHED : `credential_${record.status.toLowerCase()}`;
   const now = deps.now ?? new Date();
   if (record.validFrom && new Date(record.validFrom) > now) return "not_yet_valid";
-  if (record.validUntil && new Date(record.validUntil) < now) return "expired";
-  const authorizedDIDs = record.authorizedDIDs ?? mandate.context.authorizedDIDs;
+  // v0.4 §15.11 — a v0.4 mandate past `validUntil` is `credential_expired`; a v0.3 one keeps `expired`.
+  if (record.validUntil && new Date(record.validUntil) < now) return credential.specVersion === LIMITS_SPEC_VERSION ? "credential_expired" : "expired";
+  const authorizedDIDs = record.authorizedDIDs ?? authorizedDIDsOf(credential);
   if (!authorizedDIDs.includes(deps.verifier.did)) return "verifier_not_authorized";
   if (vp.proof?.domain) {
     const verifierDomain = deps.verifier.domain ?? verifierDomainOf(deps.verifier.did);
@@ -160,7 +164,7 @@ async function runChecks(
   //    rejects (`verifier_not_authorized`). authorizedDIDs is the access control; domain is
   //    an *additional* audience binding, not an alternative to it.
   // DB-current list wins over the VP's embedded snapshot (see CredentialRecord.authorizedDIDs).
-  const authorizedDIDs = record.authorizedDIDs ?? mandate.context.authorizedDIDs;
+  const authorizedDIDs = record.authorizedDIDs ?? mandate.context!.authorizedDIDs;
   if (!authorizedDIDs.includes(deps.verifier.did)) {
     return deny("verifier_not_authorized");
   }
@@ -179,7 +183,7 @@ async function runChecks(
   // 4c. agent binding (§16.10): this is the custodial presentation path — it carries no
   //     proof-of-possession. A mandate bound to agents verifies only with one (agent-direct,
   //     §16.11), so here it fails closed rather than falling back to `authorizedDIDs` alone.
-  if (mandate.context.authorizedAgents?.length) return deny("pop_invalid");
+  if (mandate.context!.authorizedAgents?.length) return deny("pop_invalid");
   // 4d. §19.2: this custodial path implements no critical extension — semantic review needs a reader
   //     it does not have — so a mandate that requires one is denied, never evaluated without it.
   if (unsupportedCriticalExtension(mandate, new Set())) return deny("extension_unsupported");

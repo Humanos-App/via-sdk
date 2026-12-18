@@ -54,7 +54,7 @@ export interface AppListing {
   description?: string;
   /** The provider's own page of prices. A price itself is the platform's and is never in a manifest. */
   pricing?: string;
-  moneyHeldBy?: { name: string; licence?: string | null; country?: string | null };
+  moneyHeldBy?: { name: string; licence?: string; country?: string };
   settlement?: string;
   terms?: string;
   privacy?: string;

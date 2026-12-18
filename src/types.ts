@@ -3,7 +3,7 @@ import type { EventFields } from "./event/build.js";
 import type { WrappedUserParam } from "./action/execution-params.js";
 import type { BoundKey } from "./agent/types.js";
 import type { GrantorBinding } from "./grantor/binding.js";
-import type { LimitRule, MandateTool, ReviewerPart } from "./limits/types.js";
+import type { LimitRule, MandateTool, Review } from "./limits/types.js";
 
 export type { EventType } from "./crypto/proof.js";
 
@@ -41,7 +41,10 @@ export const TYPE_VIA_RECEIPT = "VIAReceipt";
 export const TYPE_VP = "VerifiablePresentation";
 
 export const DEFAULT_SCOPE = "humanos.credential.request";
-/** v0.4 §15.2 — the label Humanos writes on a mandate that binds an agent, whatever its request said. Nothing is decided from it. */
+/**
+ * @deprecated v0.4 §15.2 (2026-12-18) — a v0.4 mandate carries no `scope`. The label a pre-release build wrote on a
+ * mandate that binds an agent; kept so such a document is still recognised, never written.
+ */
 export const AGENT_TOOLS_SCOPE = "humanos.agent.tools";
 
 export type CredentialStatus = "DRAFT" | "ACTIVE" | "REJECTED" | "CANCELED" | "REVOKED" | "EXPIRED";
@@ -83,8 +86,11 @@ export interface MandateDescription {
   lang: string;
   /** §20.2 — who WROTE these words. REQUIRED: text that travels without its author is guesswork. */
   author: DescriptionAuthor;
-  /** Who drafted them when that was not the author, and whether the grantor took them as shown. */
-  proposedBy?: { actor: string; adopted?: boolean };
+  /**
+   * Who drafted them when that was not the author. v0.2 and v0.3: `{ actor, adopted }`, with whether the grantor
+   * took them as shown. v0.4 §15.2: the proposer's DID alone — `author` already says whether the draft was kept.
+   */
+  proposedBy?: { actor: string; adopted?: boolean } | string;
 }
 
 /**
@@ -122,23 +128,40 @@ export interface MandateInitiator {
 /**
  * v0.4 §15.2 — an agent as a mandate of limits names it: the actor, and the key of it the mandate pins. No copy of
  * the key's facts (`cnf`, `assurance`, `binding`, `root`, `verifiedAt`): every call reads them from the agent's
- * record. The re-attest window is a term of the mandate, not a fact of the key, and stays. Read a v0.4 mandate's
- * entries as this (`agentRefsOf`): `Mandate.context.authorizedAgents` keeps v0.3's type, whose other fields such an
- * entry does not carry.
+ * record. Read a v0.4 mandate's entries with `agentRefsOf`: they sit in `mandate.authorizedAgents`, or, in one a
+ * pre-release build signed, in `mandate.context.authorizedAgents`.
  */
 export interface AgentRef {
   did: string;
   keyId?: string;
+  /**
+   * @deprecated v0.4 §15.11 (2026-12-18) — a v0.4 mandate carries no window: the issuer publishes one for every
+   * key (`effectiveRung`). Read on a mandate a pre-release build signed, never written.
+   */
   maxAttestationStaleness?: number;
 }
 
+/**
+ * A mandate's body. Two shapes share it, told apart by the credential's `specVersion`:
+ * - v0.2 and v0.3: `scope` and `context { authorizedDIDs, authorizedAgents? }`, both always present;
+ * - v0.4 §15.2: neither. `authorizedDIDs` and `authorizedAgents` sit directly in the mandate.
+ * Read who may use a mandate, and the agents it binds, with `authorizedDIDsOf` and `agentRefsOf`, which know both.
+ */
 export interface Mandate {
   grantor: string | string[];
   /** §17 — the passkey Humanos verified at issuance (optional; absent ⇒ OTP-authorized). */
   grantorBinding?: GrantorBinding;
-  scope: string;
-  /** `authorizedAgents` (§16) — when present, verification additionally requires a per-action PoP. */
-  context: { authorizedDIDs: string[]; authorizedAgents?: BoundKey[] };
+  /** v0.2, v0.3 — a label. Always present there; absent from a v0.4 mandate (§15.2), where nothing is decided from one. */
+  scope?: string;
+  /**
+   * v0.2, v0.3 — who may use the mandate. Always present there; a v0.4 mandate has no `context` box (§15.2, §15.11).
+   * `authorizedAgents` (§16) — when present, verification additionally requires a per-action PoP.
+   */
+  context?: { authorizedDIDs: string[]; authorizedAgents?: BoundKey[] };
+  /** v0.4 §15.2 — who may use the mandate, directly in it. */
+  authorizedDIDs?: string[];
+  /** v0.4 §15.2 — the agents it binds, each by `did` and `keyId`, directly in it. */
+  authorizedAgents?: AgentRef[];
   action?: ActionReference;
   userParams?: Record<string, WrappedUserParam>;
   /**
@@ -166,13 +189,13 @@ export interface Mandate {
   maxExecutions?: number;
   /**
    * v0.4 §15.2 — in a mandate that binds an agent, marked `specVersion: "0.4"`: the tools it covers, each with the
-   * hash of its definition and its rules, in place of `action`, `userParams` and `enforcement`.
+   * digest of its definition and its rules, in place of `action`, `userParams` and `enforcement`.
    */
   tools?: Record<string, MandateTool>;
   /** v0.4 §15.2 — rules on every tool it covers: the agent and its accreditation. */
   rules?: LimitRule[];
-  /** v0.4 §15.2, §15.8 — what the reviewer did when the mandate was issued. */
-  reviewed?: ReviewerPart;
+  /** v0.4 §15.8 — what the reviewer did when the mandate was issued: `{ id, version, verdict }`. */
+  review?: Review;
   /** §19.1 — presence manifest: the registered extensions this mandate uses, e.g. `["maxExecutions"]`. */
   extensions?: string[];
   /**
@@ -248,8 +271,11 @@ export interface ViaEvent {
   "@context": string[];
   id: string;
   type: string[];
-  /** Signed VIA spec-version marker (`"0.3"` now; `"0.2"` on every event in production before it). */
-  specVersion?: SpecVersion;
+  /**
+   * Signed VIA spec-version marker: the version of the document the event is about (v0.4 §15.8). `"0.4"` on a
+   * decision or an outcome under a v0.4 policy or mandate; `"0.3"` otherwise; `"0.2"` on every event in production before it.
+   */
+  specVersion?: SpecVersion | "0.4";
   /** The signer: the DID whose key signs the event (v0.3 §2). */
   issuer: string;
   validFrom: string;
@@ -269,8 +295,9 @@ export interface ViaEvent {
     /** @deprecated A `"0.2"` field naming the signer; a `"0.3"` event has none — `issuer` is the signer (v0.3 §2). */
     actor?: string;
     /**
-     * @deprecated The wrapper actor events carried their fields in before 2026-10-11 (and every `"0.2"`
-     * actor event). Read as a fallback, never written (v0.3 §2.0).
+     * On a `"0.4"` decision (v0.4 §15.8): the key that made the call and how it was graded,
+     * `{ keyId, assurance, binding, root, verifiedAt }`. On an older actor event: the wrapper its fields were carried
+     * in before 2026-10-11 (and on every `"0.2"` actor event), read as a fallback and never written (v0.3 §2.0).
      */
     agent?: Record<string, unknown>;
     /** @deprecated A `"0.2"` term: approval policies that were never built. Not a v0.3 field. */

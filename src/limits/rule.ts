@@ -30,14 +30,22 @@ const TEXT_TESTS: Partial<Record<LimitOperator, string>> = {
   starts_with: "startsWith",
   ends_with: "endsWith",
   contains: "contains",
-  every_starts_with: "startsWith",
-  every_ends_with: "endsWith",
+};
+/** §15.4, §15.11 — what a list itself takes. A condition on its items is written with `[]` on `left` (`tags[]`). */
+const LIST_OPERATORS: readonly LimitOperator[] = ["includes_all"];
+/** §15.11 — the operators removed on 2026-12-18, each a second spelling of a condition written with `[]`. */
+const GONE_OPERATORS: Readonly<Record<string, string>> = {
+  every_in: "in",
+  none_in: "not_in",
+  every_starts_with: "starts_with",
+  every_ends_with: "ends_with",
   every_contains: "contains",
 };
-const ITEM_OPERATORS: readonly LimitOperator[] = ["every_in", "none_in", "includes_all"];
-const ITEM_TEXT_OPERATORS: readonly LimitOperator[] = ["every_starts_with", "every_ends_with", "every_contains"];
 
-/** §15.4 — the operators an input of each kind takes. A list's are on its items; an object takes none. */
+/**
+ * §15.4 — the operators an input of each kind takes. A list takes `includes_all`; a condition on its items names
+ * them with `[]` and takes the item's own operators. An object takes none.
+ */
 export const OPERATORS_BY_KIND: Record<InputKind, readonly LimitOperator[]> = {
   number: [...COMPARISONS, "in", "not_in"],
   integer: [...COMPARISONS, "in", "not_in"],
@@ -45,7 +53,7 @@ export const OPERATORS_BY_KIND: Record<InputKind, readonly LimitOperator[]> = {
   text: ["==", "!=", "in", "not_in", "starts_with", "ends_with", "contains"],
   datetime: ORDERINGS,
   boolean: ["=="],
-  list: [...ITEM_OPERATORS, ...ITEM_TEXT_OPERATORS],
+  list: LIST_OPERATORS,
   object: [],
   unknown: [],
 };
@@ -61,6 +69,9 @@ export const LADDERS: Readonly<Record<string, { levels: readonly string[]; rank:
   "agent.assurance": { levels: ["pop", "device", "hardware"], rank: "assuranceRank" },
   "accreditation.level": { levels: ["unverified", "domain", "verified"], rank: "accreditationRank" },
 };
+
+/** §15.11 — what a ladder takes: an equality, or an order. Never `!=`, `in` or `not_in`: a rung added later between two would pass `>=` and fail the list. */
+const LADDER_OPERATORS: readonly LimitOperator[] = ["==", "<", "<=", ">", ">="];
 
 /** The ladder a condition orders, when its `left` is a ladder's field and its operator an ordering one. */
 function ladderOrdered(condition: LimitCondition, operand: LeftOperand): { levels: readonly string[]; rank: string } | undefined {
@@ -87,8 +98,9 @@ export interface LeftOperand {
  * else is one of the tool's inputs. `checks.{capability}.{field}`: the field is the last part, the capability the
  * rest.
  *
- * A tool may name an input `agent`, `context` or `checks` itself. Written bare, those words keep their meaning
- * here, so such an input is written `params.agent.team`: `params.` always names an input, whatever comes after.
+ * A tool may name an input `agent`, `accreditation`, `context` or `checks` itself. Written bare, those words keep
+ * their meaning here, so such an input is written `params.agent.team`, and that is its one spelling. Any other
+ * input is written bare and only bare (§15.11): `params.amount` names nothing.
  */
 export function parseOperand(operand: string): LeftOperand | null {
   if (typeof operand !== "string" || operand.length === 0) return null;
@@ -96,7 +108,7 @@ export function parseOperand(operand: string): LeftOperand | null {
   const head = dot < 0 ? "" : operand.slice(0, dot);
   if (head === "params") {
     const path = operand.slice(dot + 1);
-    return parseInputPath(path) ? { scope: "params", path } : null;
+    return prefixedInput(path) && parseInputPath(path) ? { scope: "params", path } : null;
   }
   if (!(RULE_SCOPES as readonly string[]).includes(head)) return parseInputPath(operand) ? { scope: "params", path: operand } : null;
   const rest = operand.slice(dot + 1);
@@ -104,6 +116,19 @@ export function parseOperand(operand: string): LeftOperand | null {
   if (head !== "checks") return { scope: head as RuleScope, path: rest };
   const last = rest.lastIndexOf(".");
   return last <= 0 ? null : { scope: "checks", capability: rest.slice(0, last), path: rest.slice(last + 1) };
+}
+
+/** Is this path's first input one of the four words a rule keeps for itself, so that it is written with `params.`? */
+function prefixedInput(path: string): boolean {
+  const first = path.split(".")[0]!.replace(/\[\]$/, "");
+  return (RULE_SCOPES as readonly string[]).includes(first);
+}
+
+/** §15.11 — `left` is an input written with `params.` that is written bare: the bare name, else null. */
+function needlessPrefix(left: unknown): string | null {
+  if (typeof left !== "string" || !left.startsWith("params.")) return null;
+  const path = left.slice("params.".length);
+  return path && !prefixedInput(path) ? path : null;
 }
 
 /** A reference and the tests that it is there, innermost value last. */
@@ -207,17 +232,6 @@ function conditionExpression(condition: LimitCondition, inputs: JsonSchema | und
       case "contains":
         comparison = `${values()}.exists(s, ${left.ref}.${test}(s))`;
         break;
-      case "every_starts_with":
-      case "every_ends_with":
-      case "every_contains":
-        comparison = `${left.ref}.all(item, ${values()}.exists(s, item.${test}(s)))`;
-        break;
-      case "every_in":
-        comparison = `${left.ref}.all(item, ${typed("item", of)} in ${values()})`;
-        break;
-      case "none_in":
-        comparison = `!${left.ref}.exists(item, ${typed("item", of)} in ${values()})`;
-        break;
       case "includes_all":
         comparison = of === "decimal" ? `${values()}.all(value, ${left.ref}.exists(item, decimal(item) == value))` : `${values()}.all(value, value in ${left.ref})`;
         break;
@@ -239,12 +253,61 @@ export function ruleExpression(conditions: LimitCondition[], inputs?: JsonSchema
   return parts.length === 1 ? parts[0]! : parts.map((p) => `(${p})`).join(" || ");
 }
 
+/** Is this condition on `agent.did`? */
+function onAgentDid(condition: LimitCondition): boolean {
+  const operand = condition && typeof condition.left === "string" ? parseOperand(condition.left) : null;
+  return operand?.scope === "agent" && operand.path === "did";
+}
+
+/** A condition written `in` or `not_in` with exactly one value, which §15.11 signs as `==` or `!=`. */
+function oneValueList(condition: LimitCondition): boolean {
+  return (
+    !!condition &&
+    (condition.operator === "in" || condition.operator === "not_in") &&
+    condition.right === undefined &&
+    condition.measure === undefined &&
+    Array.isArray(condition.value) &&
+    condition.value.length === 1 &&
+    !onAgentDid(condition)
+  );
+}
+
 /**
- * A rule from its conditions, with the expression they generate. `onlyFor` (§15.4) is written beside the expression
- * and changes nothing in it: the expression is what the conditions say, of whoever the rule applies to.
+ * §15.11 — conditions as the issuer signs them: `in` with exactly one value is written `==`, and `not_in` as `!=`,
+ * so one meaning signs one rule. A condition on `agent.did` is the exception and keeps `in` with one DID: §15.4
+ * allows an exception no other form. Anything else is returned as it came.
+ */
+export function signedConditions(conditions: LimitCondition[]): LimitCondition[] {
+  return conditions.map((c) => (oneValueList(c) ? { ...c, operator: c.operator === "in" ? ("==" as const) : ("!=" as const), value: (c.value as unknown[])[0] } : c));
+}
+
+/**
+ * A rule from its conditions, with the expression they generate, as the issuer signs it ({@link signedConditions}).
+ * `onlyFor` (§15.4) is written beside the expression and changes nothing in it: the expression is what the
+ * conditions say, of whoever the rule applies to.
  */
 export function buildRule(conditions: LimitCondition[], inputs?: JsonSchema, otherwise?: "mandate", onlyFor?: string[]): LimitRule {
-  return { conditions, expression: ruleExpression(conditions, inputs), ...(otherwise ? { otherwise } : {}), ...(onlyFor ? { onlyFor } : {}) };
+  const signed = signedConditions(conditions);
+  return { conditions: signed, expression: ruleExpression(signed, inputs), ...(otherwise ? { otherwise } : {}), ...(onlyFor ? { onlyFor } : {}) };
+}
+
+/**
+ * §15.8 — the code a failed rule answers, by what it is about and whichever document held it: a rule on
+ * `agent.did` alone is `agent_not_allowed`; on the key's binding, `agent_binding_insufficient`; on its root,
+ * `root_not_accepted` (v0.3's codes for those two); on any other field of the agent, `agent_assurance_insufficient`;
+ * on the operator's accreditation, `accreditation_insufficient`; anything else — a rule that reads an input, the
+ * call's context or a check, alone or beside those — `rule_failed`.
+ */
+export function ruleFailureCode(rule: Pick<LimitRule, "conditions">): "agent_not_allowed" | "agent_binding_insufficient" | "root_not_accepted" | "agent_assurance_insufficient" | "accreditation_insufficient" | "rule_failed" {
+  const lefts = (Array.isArray(rule?.conditions) ? rule.conditions : []).map((c) => (c && typeof c.left === "string" ? c.left : ""));
+  if (lefts.length === 0) return "rule_failed";
+  const every = (test: (left: string) => boolean) => lefts.every(test);
+  if (every((l) => l === "agent.did")) return "agent_not_allowed";
+  if (every((l) => l === "agent.binding")) return "agent_binding_insufficient";
+  if (every((l) => l === "agent.root")) return "root_not_accepted";
+  if (every((l) => l.startsWith("accreditation."))) return "accreditation_insufficient";
+  if (every((l) => l.startsWith("agent."))) return "agent_assurance_insufficient";
+  return "rule_failed";
 }
 
 const isScalar = (v: unknown) => typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v));
@@ -261,7 +324,7 @@ function valueIssue(condition: LimitCondition, kind: InputKind, items: InputKind
     : isScalar(v);
   if (condition.measure) return Number.isInteger(value) && (value as number) >= 0 ? null : "a length or a count is compared with a whole number";
   const of = kind === "list" ? (items ?? "unknown") : kind;
-  const many = operator === "in" || operator === "not_in" || ITEM_OPERATORS.includes(operator);
+  const many = operator === "in" || operator === "not_in" || LIST_OPERATORS.includes(operator);
   const anyOf = operator in TEXT_TESTS;
   if (many) return Array.isArray(value) && value.length > 0 && value.every((v) => fits(v, of)) ? null : `\`${operator}\` takes a list of values of the input's kind`;
   if (anyOf) {
@@ -290,9 +353,6 @@ export function agentConditionIssue(condition: LimitCondition, conditions: numbe
   if (condition.right !== undefined) return "an exception names the agents that get it in the rule itself, never by a check's answer";
   return null;
 }
-
-/** What a skipped rule's evaluation says (§15.4 `onlyFor`). */
-export const ONLY_FOR_SKIPPED = "the rule applies only to agents it names, and the caller is not one";
 
 /** §15.4 — does a rule apply to this agent? One with no `onlyFor` applies to every agent. */
 export function ruleAppliesTo(rule: Pick<LimitRule, "onlyFor">, agentDid: unknown): boolean {
@@ -338,7 +398,27 @@ export function ruleIssues(rule: LimitRule, place: RulePlace): string[] {
     const at = `condition on ${JSON.stringify(c?.left)}`;
     const operand = c ? parseOperand(c.left) : null;
     if (!operand) {
-      issues.push(`${at}: \`left\` names nothing`);
+      const bare = needlessPrefix(c?.left);
+      issues.push(bare ? `${at}: an input is written by its bare name, \`${bare}\`; \`params.\` is only for an input named ${RULE_SCOPES.join(", ")}` : `${at}: \`left\` names nothing`);
+      continue;
+    }
+    const gone = GONE_OPERATORS[c.operator as string];
+    if (gone) {
+      issues.push(`${at}: \`${c.operator}\` is gone: a condition on a list's items is written with \`[]\` on \`left\` and \`${gone}\``);
+      continue;
+    }
+    // §15.11 — a key's runtime is read as the record writes it.
+    if (operand.scope === "agent" && (operand.path === "runtime" || operand.path === "runtimeAt")) {
+      issues.push(`${at}: a key's runtime is read as \`agent.runtime.class\` and \`agent.runtime.at\``);
+      continue;
+    }
+    // §15.11 — one meaning signs one rule.
+    if (oneValueList(c)) {
+      issues.push(`${at}: \`${c.operator}\` with one value is written \`${c.operator === "in" ? "==" : "!="}\``);
+      continue;
+    }
+    if (c.measure === undefined && LADDERS[`${operand.scope}.${operand.path}`] && !LADDER_OPERATORS.includes(c.operator)) {
+      issues.push(`${at}: a ladder takes \`==\`, \`<\`, \`<=\`, \`>\` and \`>=\`, never \`${c.operator}\``);
       continue;
     }
     if ((c.value === undefined) === (c.right === undefined)) issues.push(`${at}: carries a \`value\` or a \`right\`, and only one`);
@@ -370,7 +450,7 @@ export function ruleIssues(rule: LimitRule, place: RulePlace): string[] {
     } else {
       const allowed =
         operand.scope !== "params" ? SCOPED_OPERATORS
-        : kind === "list" ? (items === "text" ? OPERATORS_BY_KIND.list : items === "unknown" || items === "object" || items === "list" || items === undefined ? [] : ITEM_OPERATORS)
+        : kind === "list" ? (items === "unknown" || items === "object" || items === "list" || items === undefined ? [] : LIST_OPERATORS)
         : OPERATORS_BY_KIND[kind];
       if (!allowed.includes(c.operator)) issues.push(`${at}: \`${c.operator}\` is not an operator for ${kind === "unknown" ? "an input of no declared kind" : `the kind ${kind}`}`);
     }
@@ -406,8 +486,11 @@ export interface RuleEnv {
   checks?: Record<string, Record<string, unknown>>;
 }
 
-/** §15.4, §15.8 — run one rule, and say where it stands. Anything but `true` is not a pass. */
-export function evaluateLimitRule(rule: LimitRule, env: RuleEnv, at: Pick<LimitEvaluation, "in" | "tool" | "rule">): LimitEvaluation {
+/**
+ * §15.4, §15.8 — run one rule, and record it: the document that held it, its tool, its own CEL, and whether it
+ * passed. Anything but `true` is not a pass; an expression that errored keeps its error in `reason`.
+ */
+export function evaluateLimitRule(rule: LimitRule, env: RuleEnv, at: Pick<LimitEvaluation, "in" | "app" | "tool">): LimitEvaluation {
   const ran = evaluateCel(rule.expression, { ...env, accreditation: env.accreditation ?? {}, context: env.context ?? {}, checks: env.checks ?? {} });
-  return { ...at, result: ran.result, ...(ran.reason ? { reason: ran.reason } : {}) };
+  return { ...at, expression: rule.expression, passed: ran.result === "pass", ...(ran.reason ? { reason: ran.reason } : {}) };
 }

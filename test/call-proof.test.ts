@@ -154,15 +154,18 @@ describe("§16.16 the call proof", () => {
     expect(await check(proof(), { call })).toEqual({ ok: false, reason: "action_hash_mismatch" });
   });
 
-  // v0.4 §15.3 (decided 2026-11-19): under a v0.4 policy the proof covers the hash of the tool's definition, as the
+  // A proof of a call decided under a v0.4 policy names its decision's event as `decisionEvent` (v0.4 §15.8).
+  const v04 = (over: Partial<Parameters<typeof buildCallProof>[0]> = {}) => proof({ decision: undefined, decisionEvent: "urn:via:event:d1", ...over });
+
+  // v0.4 §15.3 (decided 2026-11-19): under a v0.4 policy the proof covers the digest of the tool's definition, as the
   // agent's own proof does.
-  it("covers the tool's definition under a v0.4 policy: the receiver checks the call with the hash of the definition it serves", async () => {
-    const call = { ...CALL, toolHash: "sha256-def" };
-    const token = proof({ call });
+  it("covers the tool's definition under a v0.4 policy: the receiver checks the call with the digest of the definition it serves", async () => {
+    const call = { ...CALL, toolDigest: "sha256-def" };
+    const token = v04({ call });
     const claims = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")) as { action_hash: string };
-    expect(claims.action_hash).toBe(limitsActionHash({ mandateId: MANDATE }, CALL.action, CALL.params, "sha256-def"));
+    expect(claims.action_hash).toBe(limitsActionHash({ mandate: MANDATE }, CALL.action, CALL.params, "sha256-def"));
     expect((await check(token, { call })).ok).toBe(true);
-    const underPolicy = proof({ call, mandate: undefined, policy: "urn:via:policy:p1", policyDigest: "sha256-p" } as never);
+    const underPolicy = v04({ call, mandate: undefined, policy: "urn:via:policy:p1", policyDigest: "sha256-p" } as never);
     expect(JSON.parse(Buffer.from(underPolicy.split(".")[1]!, "base64url").toString("utf8")).action_hash).toBe(
       limitsActionHash({ policy: "urn:via:policy:p1" }, CALL.action, CALL.params, "sha256-def"),
     );
@@ -170,19 +173,56 @@ describe("§16.16 the call proof", () => {
 
   // v0.4 §15.7.2: an agent that proves no definition has a proof that names none, and says so.
   it("covers a call that names no definition under a v0.4 policy with the hash that says so", async () => {
-    const call = { ...CALL, toolProven: false as const };
-    const token = proof({ call });
-    expect(JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")).action_hash).toBe(limitsUnprovenActionHash({ mandateId: MANDATE }, CALL.action, CALL.params));
+    const call = { ...CALL, toolUnproven: true as const };
+    const token = v04({ call });
+    expect(JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")).action_hash).toBe(limitsUnprovenActionHash({ mandate: MANDATE }, CALL.action, CALL.params));
     expect((await check(token, { call })).ok).toBe(true);
     expect(await check(token, { call: CALL })).toEqual({ ok: false, reason: "action_hash_mismatch" });
   });
 
   // @refusal
   it.each([
-    ["another definition of the tool", { ...CALL, toolHash: "sha256-other" }],
+    ["another definition of the tool", { ...CALL, toolDigest: "sha256-other" }],
     ["no definition named", CALL],
   ])("refuses a v0.4 proof for a call made from %s", async (_name, call) => {
-    expect(await check(proof({ call: { ...CALL, toolHash: "sha256-def" } }), { call })).toEqual({ ok: false, reason: "action_hash_mismatch" });
+    expect(await check(v04({ call: { ...CALL, toolDigest: "sha256-def" } }), { call })).toEqual({ ok: false, reason: "action_hash_mismatch" });
+  });
+
+  // v0.4 §15.8 (2026-12-18): the event that recorded the decision is `decisionEvent` under a v0.4 policy; a v0.3
+  // proof keeps `decision`. Exactly one, by the kind of call.
+  it("names the decision's event as `decisionEvent` under a v0.4 policy, and as `decision` under v0.3", async () => {
+    const call = { ...CALL, toolDigest: "sha256-def" };
+    const claimsOf = (token: string) => JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")) as Record<string, unknown>;
+    const under = claimsOf(v04({ call }));
+    expect(under.decisionEvent).toBe("urn:via:event:d1");
+    expect(under).not.toHaveProperty("decision");
+    const read = await check(v04({ call }), { call });
+    expect(read).toMatchObject({ ok: true, claims: { decisionEvent: "urn:via:event:d1" } });
+    const before = claimsOf(proof());
+    expect(before.decision).toBe("urn:via:event:d1");
+    expect(before).not.toHaveProperty("decisionEvent");
+  });
+
+  // @refusal
+  it("is not built with the other version's name for the decision's event, with both, or with neither", () => {
+    const call = { ...CALL, toolDigest: "sha256-def" };
+    expect(() => proof({ call })).toThrow(/names `decisionEvent`, and no `decision`/);
+    expect(() => proof({ call, decisionEvent: "urn:via:event:d1" })).toThrow(/names `decisionEvent`, and no `decision`/);
+    expect(() => proof({ call, decision: undefined })).toThrow(/names `decisionEvent`/);
+    expect(() => proof({ decisionEvent: "urn:via:event:d1" })).toThrow(/names `decision`, and no `decisionEvent`/);
+    expect(() => proof({ decision: undefined })).toThrow(/names `decision`/);
+  });
+
+  // @refusal a v0.3 proof is not read as a v0.4 one, nor the reverse, whatever its hash is over.
+  it("refuses a token that names both events, or neither", async () => {
+    const forge = (claims: Record<string, unknown>) => {
+      const [h, p] = v04({ call: { ...CALL, toolDigest: "sha256-def" } }).split(".");
+      const body = { ...(JSON.parse(Buffer.from(p!, "base64url").toString("utf8")) as Record<string, unknown>), ...claims };
+      return `${h}.${Buffer.from(JSON.stringify(body)).toString("base64url")}.AAAA`;
+    };
+    for (const claims of [{ decision: "urn:via:event:d1" }, { decisionEvent: undefined }]) {
+      expect(await check(forge(claims), { call: { ...CALL, toolDigest: "sha256-def" } })).toMatchObject({ ok: false });
+    }
   });
 
   // @refusal
@@ -258,6 +298,22 @@ describe("§16.16 the platform signs: the decision token's verifier, and the rec
     const c = claimsOf(record);
     expect(header).toEqual({ alg: "EdDSA", typ: AGENT_RECORD_TYP, kid: PVM });
     expect(c).toEqual({ iss: PLATFORM, sub: SUB, aud: AUD, jti: "j-1", iat: IAT, exp: IAT + 60, agent: AGENT });
+  });
+
+  // v0.4 §15.8 (2026-12-18): for a call decided under a v0.4 policy the record names the key that made it and the
+  // operator's accreditation in the names the decision's record uses.
+  it("names the key and the operator's accreditation as the decision's record does, where they are given", async () => {
+    const d = decision();
+    const agent: AgentRecordSummary = { ...AGENT, keyId: `${SUB}#key-1`, root: "aws-nitro", verifiedAt: "2026-12-01T00:00:00.000Z" };
+    const accreditation = { level: "verified" as const, method: "kyb-registry" as const, registrar: PLATFORM };
+    const record = buildAgentRecord(d, agent, platformSigner, accreditation);
+    expect(claimsOf(record)).toMatchObject({ agent, accreditation });
+    const r = await checkWith(d, { agentRecord: record });
+    expect(r).toMatchObject({ ok: true, agent, accreditation });
+    // A record that names none says nothing of it, and writes no `null`.
+    expect(claimsOf(buildAgentRecord(d, AGENT, platformSigner))).not.toHaveProperty("accreditation");
+    const levelless = resign(record, (_h, c) => (c.accreditation = { method: "kyb-registry" }), platformKey.privateKey);
+    expect(await checkWith(d, { agentRecord: levelless })).toEqual({ ok: false, reason: "agent_record_invalid" });
   });
 
   // @invariant §16.16: nothing in the record token names a person — only the summary's fields are signed.
