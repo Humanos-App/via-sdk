@@ -10,7 +10,8 @@
 import { buildEvent, signEvent, verifyEvent } from "../event/build.js";
 import { didFromUrl } from "../did/web.js";
 import type { ViaEvent } from "../types.js";
-import { claimValidUntil } from "./types.js";
+import { isSupportedSpecVersion } from "../version.js";
+import { claimHasLegacyLapse, claimValidUntil } from "./types.js";
 import type { AccreditationRevocationReason, AffiliationRelation } from "./types.js";
 
 export interface AffiliationSigner {
@@ -133,7 +134,8 @@ export async function verifyAffiliation(
   expected: { subject: string; org?: string; relation?: AffiliationRelation; now?: Date },
 ): Promise<{ valid: boolean; reason?: string }> {
   const cs = event.credentialSubject;
-  // An affiliation signed before 2026-10-11 says `AFFILIATION`: read as `ACTOR_AFFILIATED` (v0.3 §3.4).
+  // Fail closed (v0.4 §11.2): an event of a version this SDK does not read is refused.
+  if (!isSupportedSpecVersion(event.specVersion)) return { valid: false, reason: `unsupported_spec_version: ${String(event.specVersion ?? "none")}` };
   if (cs.event !== "ACTOR_AFFILIATED") return { valid: false, reason: "not an ACTOR_AFFILIATED event" };
   if (cs.id !== expected.subject) return { valid: false, reason: "affiliation subject mismatch" };
 
@@ -153,7 +155,8 @@ export async function verifyAffiliation(
     return { valid: false, reason: "affiliation signing key does not belong to the named org" };
   }
 
-  // The lapse, `validUntil`.
+  // The lapse, `validUntil`. Under its old name, `expiresAt`, it is refused, never read as no lapse.
+  if (claimHasLegacyLapse(op)) return { valid: false, reason: "affiliation names its lapse `expiresAt`, which is not read" };
   const until = claimValidUntil(op);
   if (until && (expected.now ?? new Date()) > new Date(until)) {
     return { valid: false, reason: "affiliation expired" };

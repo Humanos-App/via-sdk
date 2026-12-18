@@ -1,6 +1,6 @@
 // v0.4 §13.2 — the five events of an app: built and signed by the organization, and read by the fold.
 import { describe, expect, it } from "vitest";
-import { ACTOR_FOLD_VERSION, EVENT_SCOPE, buildAppEvent, eventChainLink, foldActorChain, generateEd25519Key, verifyEvent, type ViaEvent } from "../src/index.js";
+import { ACTOR_FOLD_VERSION, EVENT_SCOPE, VIA_SPEC_VERSION, buildAppEvent, eventChainLink, foldActorChain, generateEd25519Key, verifyEvent, type ViaEvent } from "../src/index.js";
 
 const ORG = "did:web:acme.example";
 const OTHER_ORG = "did:web:other.example";
@@ -20,7 +20,7 @@ function chain(subject: string, steps: Step[]): ViaEvent[] {
       "@context": ["https://www.w3.org/ns/credentials/v2", "https://via.humanos.tech/ns/v1"],
       id: `urn:via:event:app-${i}`,
       type: ["VerifiableCredential", "VIAEvent"],
-      specVersion: "0.3",
+      specVersion: VIA_SPEC_VERSION,
       issuer,
       validFrom: `2026-12-${String(i + 10)}T00:00:00.000Z`,
       credentialSubject: { id: subject, event, previousEvent: prev ? eventChainLink(prev) : null, ...fields },

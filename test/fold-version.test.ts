@@ -8,6 +8,7 @@ import {
   canonicalizeRFC8785,
   eventChainLink,
   foldActorChain,
+  VIA_SPEC_VERSION,
   type ViaEvent,
 } from "../src/index.js";
 
@@ -49,7 +50,7 @@ function chain(subject: string, issuer: string, steps: [string, Record<string, u
       "@context": ["https://www.w3.org/ns/credentials/v2", "https://via.humanos.tech/ns/v1"],
       id: `urn:via:event:golden-${subject.split(":").pop()}-${i + 1}`,
       type: ["VerifiableCredential", "VIAEvent"],
-      specVersion: "0.3",
+      specVersion: VIA_SPEC_VERSION,
       issuer: signer,
       validFrom: `2026-01-${String(i + 1).padStart(2, "0")}T00:00:00.000Z`,
       credentialSubject: {

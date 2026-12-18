@@ -16,7 +16,8 @@ import { verifyEvent } from "../event/build.js";
 import { verifyAffiliation } from "./affiliation.js";
 import { VIA_PLATFORM_DID } from "../did/web.js";
 import type { ViaEvent } from "../types.js";
-import { claimValidUntil } from "./types.js";
+import { isSupportedSpecVersion } from "../version.js";
+import { claimHasLegacyLapse, claimValidUntil } from "./types.js";
 import type {
   AccreditationClaims,
   AccreditationEnv,
@@ -87,11 +88,23 @@ export async function verifyAccreditation(input: AccreditationVerifyInput, deps:
   const ev = input.accreditation;
   const cs = ev.credentialSubject as unknown as {
     id: string;
+    event?: string;
     accreditation?: AccreditationClaims;
   };
+  // Fail closed (v0.4 §11.2): an event of a version this SDK does not read, or of another kind, is no accreditation.
+  if (!isSupportedSpecVersion(ev.specVersion)) {
+    return { ok: false, accreditation: { ...UNVERIFIED }, reason: "accreditation_signature_invalid", detail: `unsupported_spec_version: ${String(ev.specVersion ?? "none")}` };
+  }
+  if (cs.event !== "ACTOR_ACCREDITED") {
+    return { ok: false, accreditation: { ...UNVERIFIED }, reason: "accreditation_signature_invalid", detail: "not an ACTOR_ACCREDITED event" };
+  }
   const claims = cs.accreditation;
   if (!claims) {
     return { ok: false, accreditation: { ...UNVERIFIED }, reason: "accreditation_signature_invalid", detail: "event carries no accreditation" };
+  }
+  // A lapse under its old name is refused, never read as no lapse.
+  if (claimHasLegacyLapse(claims)) {
+    return { ok: false, accreditation: { ...UNVERIFIED }, reason: "accreditation_signature_invalid", detail: "the claim names its lapse `expiresAt`, which is not read" };
   }
 
   // O1 — the registrar's signature, through the SAME verify routine every other event uses. A

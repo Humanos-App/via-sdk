@@ -79,6 +79,14 @@ export function claimValidUntil(claim: { validUntil?: unknown } | null | undefin
   return typeof v === "string" && v ? v : undefined;
 }
 
+/**
+ * Does a claim name its lapse `expiresAt`, the name before `validUntil`? Such a claim is refused, never read: a
+ * reader that took it for a claim with no lapse would hold an expired accreditation or affiliation valid forever.
+ */
+export function claimHasLegacyLapse(claim: unknown): boolean {
+  return !!claim && typeof claim === "object" && "expiresAt" in claim;
+}
+
 /** The registrar's verification claims about one operator. */
 export interface AccreditationClaims {
   /** The operator (organization or individual) this credential is about. */

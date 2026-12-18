@@ -34,7 +34,8 @@ import type { ViaEvent } from "../types.js";
 import type { Assurance, Binding, RuntimeAttestation } from "../agent/types.js";
 import { BINDINGS, assuranceRank, isAssurance, isBinding } from "../agent/types.js";
 import type { Jwk } from "../crypto/p256.js";
-import { claimValidUntil, WITHDRAWAL_REASONS, type AccreditationRevocationReason } from "../operator/types.js";
+import { claimHasLegacyLapse, claimValidUntil, WITHDRAWAL_REASONS, type AccreditationRevocationReason } from "../operator/types.js";
+import { isSupportedSpecVersion } from "../version.js";
 
 // ── Types (v0.3 §3.1 — assurance fields FLAT, §16 tokens verbatim) ───────────
 
@@ -364,9 +365,9 @@ function keyMaterial(detail: Record<string, unknown>): { publicKeyJwk?: Jwk; pub
   return jwk ? { publicKeyJwk: jwk } : {};
 }
 
-/** An event's JWK, `publicKeyJwk`. */
+/** An event's JWK under either name — `publicKeyJwk` (2026-10-11 on) or `jwk` (signed before), v0.4 §2.3. */
 function eventJwk(detail: Record<string, unknown>): Jwk | undefined {
-  const jwk = detail.publicKeyJwk;
+  const jwk = detail.publicKeyJwk ?? detail.jwk;
   return jwk && typeof jwk === "object" ? (jwk as Jwk) : undefined;
 }
 
@@ -512,14 +513,17 @@ export function actorSummaryFloor(
  * (v0.4 §13.2) folded into an organization's `apps` and an agent's `assignedApps`, refused on another actor,
  * `app_on_non_organization` / `app_on_non_agent`, or when not the organization's to sign, out of order or
  * misshapen, `app_invalid`; 20 = an installation's environment and features (v0.4 §13.2, 2026-12-14); 21 = its account
- * (`credentials`), and both lists keyed by the installation's own URN, which every `APP_` event names.
+ * (`credentials`), and both lists keyed by the installation's own URN, which every `APP_` event names; 22 = v0.4
+ * alone (§11.2): an event of another version is refused, `unsupported_spec_version`, and an accreditation or an
+ * affiliation naming its lapse `expiresAt` is refused, `accreditation_invalid` / `affiliation_invalid` — a record
+ * an older fold wrote from such a chain is not a seed.
  *
  * A stored record (a checkpoint) is only as current as the fold that wrote it. Seeding a fold from
  * one written by an older version would silently omit whatever the newer fold adds, so a
  * checkpointed read MUST seed only from a record written by this version and replay the whole
  * chain otherwise.
  */
-export const ACTOR_FOLD_VERSION = 21;
+export const ACTOR_FOLD_VERSION = 22;
 
 /** v0.4 §13.2 — an app as an organization's record holds it: the manifest version installed, and who took it. */
 export interface InstalledApp {
@@ -611,6 +615,13 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
     const cs = e.credentialSubject;
     const kind = cs.event as ActorEventType;
     const detail = detailOf(e);
+
+    // v0.4 §11.2 — fail closed: an event of a version this SDK does not read folds nothing, and neither does the chain.
+    if (!isSupportedSpecVersion(e.specVersion)) return fail("unsupported_spec_version", i);
+    // The `agent` wrapper events carried before 2026-10-11 is not read: refused, never folded as an event whose
+    // fields — a lapse among them — are absent.
+    const wrapper = (cs as unknown as { agent?: unknown }).agent;
+    if (wrapper !== null && typeof wrapper === "object") return fail("unsupported_spec_version", i);
 
     // §16.3 tokens only, checked once for every writer. An unknown rung ranks as NaN and every
     // floor comparison against NaN is false — which is fail-OPEN, so a token typo must not fold.
@@ -923,6 +934,8 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         // set the operator POINTER to this org-signed event — never inline. §18 names the claim's
         // field, `credentialSubject.operator`.
         const op = (cs.operator ?? {}) as { org?: unknown; relation?: unknown; validUntil?: unknown };
+        // A lapse under its old name, `expiresAt`, is refused — never read as no lapse.
+        if (claimHasLegacyLapse(op) || claimHasLegacyLapse(detail)) return fail("affiliation_invalid", i);
         const org = op.org ?? e.issuer;
         const relation = op.relation;
         // §18.4: the lapse, `validUntil`.
@@ -980,6 +993,8 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         if (!a || typeof a.level !== "string" || !ACCREDITATION_LEVELS.has(a.level)) {
           return fail("accreditation_invalid", i);
         }
+        // A lapse under its old name, `expiresAt`, is refused — never read as no lapse.
+        if (claimHasLegacyLapse(a)) return fail("accreditation_invalid", i);
         // `level` and `method` cohere (v0.3 §18.2): a registrar cannot claim `verified` by DNS.
         const allowed = ACCREDITATION_METHODS_BY_LEVEL[a.level as keyof typeof ACCREDITATION_METHODS_BY_LEVEL];
         if (a.level === "unverified" ? a.method !== undefined : !a.method || !allowed.has(a.method)) {
@@ -1094,7 +1109,7 @@ const KEY_EVENTS: ReadonlySet<string> = new Set(["KEY_ADDED", "KEY_ROTATED", "KE
 export interface MergedKey {
   /** The id the key has on the SURVIVOR — the value of its `keySuccession` entry. */
   keyId: string;
-  /** Written as `publicKeyJwk`. */
+  /** Written as `publicKeyJwk`; a claim signed before 2026-10-11 may say `jwk`, and is read as written. */
   publicKeyJwk?: Jwk;
   publicKeyMultibase?: string;
   /** `active` or `rotated`: a revoked key does not survive a merge and is never carried. */

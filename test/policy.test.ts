@@ -32,6 +32,7 @@ import {
   type ViaEvent,
   type ViaMandateCredential,
   type ViaPolicy,
+  VIA_SPEC_VERSION,
 } from "../src/index.js";
 
 /**
@@ -727,7 +728,7 @@ describe("POLICY_PUBLISHED in the fold (§5, §21.2)", () => {
         "@context": ["https://www.w3.org/ns/credentials/v2", "https://via.humanos.tech/ns/v1"],
         id: `urn:via:event:policy-${i}`,
         type: ["VerifiableCredential", "VIAEvent"],
-        specVersion: "0.3",
+        specVersion: VIA_SPEC_VERSION,
         issuer,
         validFrom: `2026-10-${String(i + 10)}T00:00:00.000Z`,
         credentialSubject: { id: subject, event, previousEvent: prev ? eventChainLink(prev) : null, ...fields },

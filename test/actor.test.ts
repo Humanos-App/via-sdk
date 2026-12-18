@@ -30,7 +30,7 @@ import {
 } from "../src/actor/model.js";
 import { EVENT_TYPES } from "../src/crypto/proof.js";
 import { eventChainLink } from "../src/event/build.js";
-import type { ViaEvent } from "../src/types.js";
+import { VIA_SPEC_VERSION, type ViaEvent } from "../src/types.js";
 
 const ACTOR = "did:web:humanos.tech:agent:a1";
 const JWK = { kty: "EC", crv: "P-256", x: "x", y: "y" } as const;
@@ -52,7 +52,7 @@ function ev(
     "@context": ["https://www.w3.org/ns/credentials/v2", "https://via.humanos.tech/ns/v1"],
     id: `urn:via:event:${++seq}`,
     type: ["VerifiableCredential", "VIAEvent"],
-    specVersion: "0.3",
+    specVersion: VIA_SPEC_VERSION,
     issuer: "did:web:humanos.tech",
     validFrom: opts.at ?? "2026-09-01T00:00:00.000Z",
     // v0.3 §2.0: the kind's own fields directly in credentialSubject — no `agent` wrapper, no `actor`.
@@ -90,6 +90,24 @@ function chain(...steps: ((prev: ViaEvent) => ViaEvent)[]): ViaEvent[] {
 }
 
 // ── genesis ──────────────────────────────────────────────────────────────────
+
+describe("foldActorChain — the version an event names (v0.4 §11.2)", () => {
+  // @invariant Fail closed: an event of a version the SDK does not read folds nothing, and neither does its chain.
+  it.each([["0.2"], ["9.9"], [undefined]])("refuses an event marked %s, `unsupported_spec_version`", (marker) => {
+    const g = genesis();
+    const add = ev("KEY_ADDED", { keyId: "k2", publicKeyJwk: JWK }, { prev: g });
+    if (marker === undefined) delete (add as { specVersion?: unknown }).specVersion;
+    else (add as { specVersion?: unknown }).specVersion = marker;
+    expect(foldActorChain([g, add])).toMatchObject({ ok: false, reason: "unsupported_spec_version", at: 1 });
+    expect(foldActorRecord([g, add])).toMatchObject({ ok: false, reason: "unsupported_spec_version" });
+  });
+
+  it("refuses an event in the `agent` wrapper written before 2026-10-11, never folding it as one without its fields", () => {
+    const g = genesis();
+    const aff = evNamed("ACTOR_AFFILIATED", { agent: { org: "did:web:acme.example", relation: "operates", expiresAt: "2026-09-30T00:00:00.000Z" } }, g, "did:web:acme.example");
+    expect(foldActorChain([g, aff])).toMatchObject({ ok: false, reason: "unsupported_spec_version", at: 1 });
+  });
+});
 
 describe("foldActorChain — genesis", () => {
   // `lineage` left the v0.3 record with delegation (v0.4 §8): a genesis that carries one, written
@@ -682,6 +700,16 @@ describe("detail fields — each event kind reads the field the spec names", () 
     expect(r2.subject.operator).not.toHaveProperty("validUntil");
   });
 
+  // @invariant Dropping a lapse's old name refuses the old claim — never read as one with no lapse.
+  it("refuses an AFFILIATION or an ACCREDITED that names its lapse `expiresAt`", () => {
+    const g = genesis();
+    const aff = evNamed("ACTOR_AFFILIATED", { operator: { org: "did:web:acme.example", relation: "operates", expiresAt: "2026-09-30T00:00:00.000Z" } }, g, "did:web:acme.example");
+    expect(foldActorChain([g, aff])).toMatchObject({ ok: false, reason: "affiliation_invalid", at: 1 });
+    const org = genesis({ actorType: "organization" });
+    const acc = evNamed("ACTOR_ACCREDITED", { accreditation: { level: "verified", method: "kyb-registry", expiresAt: "2026-09-30T00:00:00.000Z" } }, org);
+    expect(foldActorChain([org, acc])).toMatchObject({ ok: false, reason: "accreditation_invalid", at: 1 });
+  });
+
   it("ACCREDITED reads the accreditation from its own `accreditation` field", () => {
     const g = genesis({ actorType: "organization" });
     const acc = evNamed("ACTOR_ACCREDITED", { accreditation: { level: "verified", method: "kyb-registry", registrar: "humanos" } }, g);
@@ -719,30 +747,35 @@ describe("detail fields — each event kind reads the field the spec names", () 
 
 // ── an agent key's JWK: one name in the record (v0.3 §3.1, 2026-10-11) ─────────
 
-describe("an agent key's JWK — `publicKeyJwk` in the record", () => {
+describe("an agent key's JWK — `publicKeyJwk` in the record, read from either name", () => {
   const recordKey = (events: ViaEvent[], id: string) => {
     const r = foldActorChain(events);
     if (!r.ok) throw new Error(r.reason);
     return r.subject.keys.find((k) => k.id === id)!;
   };
 
-  it("ACTOR_REGISTERED, KEY_ADDED and KEY_ROTATED fold to `publicKeyJwk`", () => {
-    const key = (n: number) => ({ publicKeyJwk: { ...JWK, x: `x${n}` } });
+  // v0.4 §2.3: a fold MUST read `jwk`, in an event written before 2026-10-11, as `publicKeyJwk`.
+  it.each<[string, string]>([
+    ["an event written from 2026-10-11", "publicKeyJwk"],
+    ["an event signed before, as written", "jwk"],
+  ])("ACTOR_REGISTERED, KEY_ADDED and KEY_ROTATED from %s fold to `publicKeyJwk`", (_case, name) => {
+    const key = (n: number) => ({ [name]: { ...JWK, x: `x${n}` } });
     const g = ev("ACTOR_REGISTERED", { keyId: "k1", ...key(1), actorType: "agent", assurance: "hardware", binding: "attested", bootstrapAnchor: "api_key" }, { prev: null });
     const add = ev("KEY_ADDED", { keyId: "k2", ...key(2) }, { prev: g });
     const rot = ev("KEY_ROTATED", { predecessorId: "k2", keyId: "k3", ...key(3) }, { prev: add });
     for (const [id, n] of [["k1", 1], ["k2", 2], ["k3", 3]] as const) {
       const k = recordKey([g, add, rot], id);
       expect(k.publicKeyJwk).toEqual({ ...JWK, x: `x${n}` });
+      expect(k).not.toHaveProperty("jwk");
     }
   });
 
-  it("a MERGED key folds to `publicKeyJwk`", () => {
+  it.each(["publicKeyJwk", "jwk"])("a MERGED key written with `%s` folds to `publicKeyJwk`", (name) => {
     const g = genesis();
     const m = ev("ACTOR_MERGED", {}, { prev: g });
     (m.credentialSubject as unknown as { merge: unknown }).merge = {
       absorbed: "did:web:humanos.tech:agent:b2",
-      keys: [{ keyId: "did:web:humanos.tech:agent:b2#key-1", publicKeyJwk: { ...JWK, x: "xb" }, status: "active" }],
+      keys: [{ keyId: "did:web:humanos.tech:agent:b2#key-1", [name]: { ...JWK, x: "xb" }, status: "active" }],
     };
     const k = recordKey([g, m], "did:web:humanos.tech:agent:b2#key-1");
     expect(k.publicKeyJwk).toEqual({ ...JWK, x: "xb" });
@@ -1531,15 +1564,17 @@ describe("§3.6c MERGED — the survivor's half of a merge, in one event", () =>
       expect(checkMergeClaim(merge, { id: ACTOR, actorType: "agent" }, retired)).toEqual({ ok: false, reason: "merge_target_invalid" });
     });
 
-    // v0.3 §3.1: a claim is written with `publicKeyJwk` — the material must still be the absorbed key's own.
-    it("writes `publicKeyJwk` in the claim, and checks it against the absorbed key", () => {
+    // v0.4 §2.3: a claim is written with `publicKeyJwk`; one signed before 2026-10-11 says `jwk`,
+    // and is checked the same way — the material must still be the absorbed key's own.
+    it("writes `publicKeyJwk` in the claim, and checks a claim that says `jwk` the same way", () => {
       const live = absorbedChain();
       const { merge, keySuccession } = buildMergeClaim(fold(live));
       expect(merge.keys[0]).toHaveProperty("publicKeyJwk", { ...JWK, x: "x1" });
+      expect(merge.keys[0]).not.toHaveProperty("jwk");
       const retired = fold([...live, bEv("ACTOR_RETIRED", { succeededBy: ACTOR, keySuccession }, live.at(-1)!)]);
       const asWritten = (x1: string) => ({
         ...merge,
-        keys: merge.keys.map((k) => (k.keyId === K(1) ? { ...k, publicKeyJwk: { ...JWK, x: x1 } } : k)),
+        keys: merge.keys.map(({ publicKeyJwk, ...k }) => ({ ...k, jwk: k.keyId === K(1) ? { ...JWK, x: x1 } : publicKeyJwk })),
       }) as never;
       const survivor = fold(chain(merged(asWritten("x1"))));
       expect(survivor.keys.find((k) => k.id === K(1))).toHaveProperty("publicKeyJwk", { ...JWK, x: "x1" });

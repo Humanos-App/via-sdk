@@ -230,6 +230,70 @@ describe("§18 O1–O4 + the ∧ composition", () => {
     expect(link.operator).not.toHaveProperty("expiresAt");
   });
 
+  // @invariant Dropping a lapse's old name refuses the old claim — it is never read as one with no lapse, which
+  // would hold an expired accreditation or affiliation valid forever.
+  describe("a claim that names its lapse `expiresAt` is refused, never read as having none", () => {
+    const signedBy = (event: ViaEvent, key: Ed25519KeyPair, vm: string) => signEvent(event, { privateKey: key.privateKey, verificationMethod: vm });
+    const oldAccreditation = () =>
+      signedBy(
+        buildEvent({
+          subject: ACME, event: "ACTOR_ACCREDITED", issuer: REGISTRAR, previousEvent: null, validFrom: "2026-01-01T00:00:00.000Z",
+          accreditation: { level: "verified", method: "kyb-registry", subjectType: "organization", verifiedAt: "2026-01-01T00:00:00.000Z", expiresAt: "2026-02-01T00:00:00.000Z" },
+        }),
+        registrar, VM_REG,
+      );
+    const oldLink = () =>
+      signedBy(
+        buildEvent({
+          subject: AGENT, event: "ACTOR_AFFILIATED", issuer: ACME, previousEvent: null, validFrom: "2026-01-01T00:00:00.000Z",
+          operator: { org: ACME, relation: "operates", expiresAt: "2026-02-01T00:00:00.000Z" },
+        }),
+        acme, VM_ACME,
+      );
+
+    it("an accreditation", async () => {
+      const r = await verifyAccreditation({ agentDid: AGENT, accreditation: oldAccreditation(), affiliation: acmeLink() }, { resolvePublicKey, now });
+      expect(r).toMatchObject({ ok: false, reason: "accreditation_signature_invalid", accreditation: { level: "unverified" } });
+      expect(r.detail).toContain("expiresAt");
+    });
+
+    it("an affiliation", async () => {
+      const r = await verifyAccreditation({ agentDid: AGENT, accreditation: acmeVerified(), affiliation: oldLink() }, { resolvePublicKey, now });
+      expect(r).toMatchObject({ ok: false, reason: "affiliation_invalid", accreditation: { level: "unverified" } });
+      expect(r.detail).toContain("expiresAt");
+      const alone = await verifyAccreditation({ agentDid: AGENT, affiliation: oldLink() }, { resolvePublicKey, now });
+      expect(alone).toMatchObject({ ok: false, reason: "affiliation_invalid" });
+    });
+  });
+
+  // @invariant v0.4 §11.2: fail closed — an event of a version the SDK does not read, or of another kind, is no
+  // accreditation and no affiliation, however well signed.
+  describe("an accreditation or an affiliation of an unsupported version, or another kind, is refused", () => {
+    const remarked = (event: ViaEvent, marker: string | undefined, key: Ed25519KeyPair, vm: string) => {
+      const { proof: _p, ...unsigned } = event as ViaEvent & { proof?: unknown };
+      const edited = { ...unsigned } as Record<string, unknown>;
+      if (marker === undefined) delete edited.specVersion;
+      else edited.specVersion = marker;
+      return signEvent(edited as unknown as ViaEvent, { privateKey: key.privateKey, verificationMethod: vm });
+    };
+
+    it.each([["0.2"], ["9.9"], [undefined]])("specVersion %s", async (marker) => {
+      const acc = remarked(acmeVerified(), marker, registrar, VM_REG);
+      const r = await verifyAccreditation({ agentDid: AGENT, accreditation: acc, affiliation: acmeLink() }, { resolvePublicKey, now });
+      expect(r).toMatchObject({ ok: false, reason: "accreditation_signature_invalid" });
+      expect(r.detail).toContain("unsupported_spec_version");
+      const link = remarked(acmeLink(), marker, acme, VM_ACME);
+      const a = await verifyAccreditation({ agentDid: AGENT, accreditation: acmeVerified(), affiliation: link }, { resolvePublicKey, now });
+      expect(a).toMatchObject({ ok: false, reason: "affiliation_invalid" });
+      expect(a.detail).toContain("unsupported_spec_version");
+    });
+
+    it("an event of another kind presented as the accreditation", async () => {
+      const r = await verifyAccreditation({ agentDid: AGENT, accreditation: acmeLink(), affiliation: acmeLink() }, { resolvePublicKey, now });
+      expect(r).toMatchObject({ ok: false, reason: "accreditation_signature_invalid", detail: "not an ACTOR_ACCREDITED event" });
+    });
+  });
+
   it("claimValidUntil reads `validUntil`", () => {
     expect(claimValidUntil({ validUntil: "2027-01-01T00:00:00.000Z" })).toBe("2027-01-01T00:00:00.000Z");
     expect(claimValidUntil({})).toBeUndefined();
