@@ -26,7 +26,12 @@ export interface BuildAffiliationInput {
   subject: string;
   /** The org asserting it (also the signer). */
   org: string;
-  relation: AffiliationRelation;
+  /**
+   * v0.3 — `operates` | `vouches`, written when given. v0.4 §15.11 (2026-12-18): a v0.4 writer leaves it out and
+   * none is written — an agent acts only for the organization that operates it. A reader takes an affiliation
+   * with none as `operates`.
+   */
+  relation?: AffiliationRelation;
   /** Affiliations decay too — a vendor relationship ends, staff leave. */
   validUntil?: string;
   eventId?: string;
@@ -45,7 +50,7 @@ export function buildAffiliation(input: BuildAffiliationInput, signer: Affiliati
     previousEvent: input.previousEvent ?? null,
     operator: {
       org: input.org,
-      relation: input.relation,
+      ...(input.relation ? { relation: input.relation } : {}),
       ...(input.validUntil ? { validUntil: input.validUntil } : {}),
     },
   });
@@ -142,7 +147,8 @@ export async function verifyAffiliation(
   const op = (cs.operator ?? cs.agent ?? {}) as { org?: string; relation?: string; validUntil?: string; expiresAt?: string };
   if (!op.org) return { valid: false, reason: "affiliation names no org" };
   if (expected.org && op.org !== expected.org) return { valid: false, reason: "affiliation org mismatch" };
-  if (expected.relation && op.relation !== expected.relation) return { valid: false, reason: "affiliation relation mismatch" };
+  // v0.4 §15.11 — an affiliation that names no relation is the operator's own.
+  if (expected.relation && (op.relation ?? "operates") !== expected.relation) return { valid: false, reason: "affiliation relation mismatch" };
 
   // The org must have signed it ITSELF — this is what makes inheritance unforgeable.
   // Checking the `issuer` LABEL is not enough: anyone can write `issuer: acme`. The

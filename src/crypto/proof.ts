@@ -37,9 +37,9 @@ export const EVENT_TYPES = [
   "VERIFICATION_DENIED",
   "AGENT_REGISTERED",
   // §18 operator verification — an org's signed link to an agent/operator
-  // (`relation: operates|vouches`); a regulator's licence claim is reserved (parked in v0.4 §10).
+  // (`relation: operates|vouches`). `ACTOR_REGULATED`, `SNAPSHOT_ISSUED` and `DELEGATED` are not kinds
+  // (v0.4 §15.11, 2026-12-18): no production chain carries one, and the fold refuses them as unknown.
   "ACTOR_AFFILIATED",
-  "ACTOR_REGULATED",
   // v0.3 §2.1 two-phase outcomes — the execution result after a
   // VERIFICATION_APPROVED decision (agent-attested, gateway-signed).
   // CREDENTIAL-scoped: they name a credential URN, never an actor DID.
@@ -76,9 +76,6 @@ export const EVENT_TYPES = [
   // and its live keys with their own state. Replaces `ALIAS_ADDED (merge)` + a `KEY_ADDED` per key.
   "ACTOR_MERGED",
   "RUNTIME_ATTESTED",
-  "SNAPSHOT_ISSUED",
-  // reserved; delegation is parked in v0.4 §8 — accepted on a chain, state-neutral
-  "DELEGATED",
   // v0.3 §21.2 — a new version of an organization's `VIAPolicy`, signed by the organization and accepted
   // by a member (`publishedBy`). Rare by design: a change of rules, never a call (§9.5).
   "POLICY_PUBLISHED",
@@ -100,7 +97,8 @@ export type EventType = (typeof EVENT_TYPES)[number];
 /**
  * Names of the day, read as today's (v0.3 §3.4, renamed 2026-10-11). Every actor kind names what
  * happened to the actor (`<OBJECT>_<VERB, past>`); eight did not, and were renamed. A reader MUST read
- * the old name as the new one — on a `"0.2"` event (where `AFFILIATION` and `REGULATORY` were defined)
+ * the old name as the new one — on a `"0.2"` event (where `AFFILIATION` was defined; `REGULATORY`, defined
+ * beside it, names a kind that no longer exists and is refused as unknown, v0.4 §15.11)
  * and on a `"0.3"` event written before that date. A writer writes only the new name. Mandate kinds
  * keep their names.
  */
@@ -111,7 +109,6 @@ export const LEGACY_EVENT_NAMES = {
   MERGED: "ACTOR_MERGED",
   ACCREDITED: "ACTOR_ACCREDITED",
   AFFILIATION: "ACTOR_AFFILIATED",
-  REGULATORY: "ACTOR_REGULATED",
   FORK_EVIDENCE: "FORK_DETECTED",
 } as const satisfies Record<string, EventType>;
 

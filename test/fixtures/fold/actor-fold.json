@@ -1,5 +1,5 @@
 {
-  "version": 21,
+  "version": 22,
   "chains": {
     "organization": {
       "accreditation": {
@@ -15,7 +15,7 @@
           "app": "urn:via:app:golden-wallets",
           "by": "did:web:humanos.tech",
           "digestSRI": "sha256-golden-app-5",
-          "event": "sha256-l/4PKezhqrbWo0l4jdWa42s04MprlwhV5I4jHGFobJE=",
+          "event": "sha256-2jvnWowY97HJXqjeS92lvGA1G7TRa4IXuhngN3mXYVU=",
           "publisher": "did:web:humanos.tech",
           "version": 5,
           "with": "vetted"
@@ -42,7 +42,7 @@
         "relation": "sandbox_of"
       },
       "policy": {
-        "event": "sha256-H5aQBp4F5YD9Pq6xDhmLUI1d24ZpL3e6R8sDhaH3I9Q=",
+        "event": "sha256-Gj5v/0x/u7sDjv+K8ZlwbF+ZLYPdPVaSQ10Fc4xVQ2c=",
         "id": "urn:via:policy:golden",
         "policyDigest": "sha256-golden-policy-v04",
         "publishedBy": "did:web:humanos.tech:user:golden-email",
@@ -57,7 +57,7 @@
         "urn:via:installation:golden-wallets": {
           "app": "urn:via:app:golden-wallets",
           "assignedBy": "did:web:humanos.tech:user:golden-email",
-          "event": "sha256-PFi84KIkLAd2SykirFOv6BsHI3nn9SarQN7vAuBPVXg="
+          "event": "sha256-7458uzUB1Y7z9Nm5FVZl8WvtWNJ/hGwp5Wic/3SbieE="
         }
       },
       "assurance": "hardware",

@@ -76,10 +76,8 @@ const GOLDEN: Record<string, ViaEvent[]> = {
     ["ACCREDITED", { accreditation: { level: "verified", method: "kyb-registry", registrar: HUMANOS, verifiedAt: "2026-01-02T00:00:00.000Z", validUntil: "2028-01-02T00:00:00.000Z" } }],
     // Graduation's link, written on dev and stage until 2026-10-15; v0.3 no longer has it (§3.6f).
     ["AFFILIATION", { operator: { org: "did:web:golden-prod.example", relation: "sandbox_of" } }, "did:web:golden-prod.example"],
-    ["REGULATORY", { agent: { licence: "PT-GOLDEN-1" } }],
     ["SUSPENDED", { reason: "review" }],
     ["RESUMED", { reason: "cleared" }],
-    ["SNAPSHOT_ISSUED", { agent: { sequence: 3 } }],
     // §21.2 — a version of the organization's policy, signed by the organization, accepted by a member.
     ["POLICY_PUBLISHED", { policy: "urn:via:policy:golden", version: 1, policyDigest: "sha256-golden-policy", publishedBy: PERSON }, ORG],
     // Written by a pre-release v0.4 build: a marker the event no longer has, ignored as any unknown field is.
@@ -101,7 +99,6 @@ const GOLDEN: Record<string, ViaEvent[]> = {
     ["RUNTIME_ATTESTED", { agent: { runtime: { class: "tee", mechanism: "nitro", measurementId: "m-golden" } } }],
     ["KEY_REVOKED", { agent: { keyId: `${AGENT}#key-2` } }],
     ["FORK_EVIDENCE", { agent: { evidence: "sha256-fork" } }],
-    ["DELEGATED", { agent: { child: "did:web:humanos.tech:agent:golden-child" } }],
     // Reserved: written by a pre-release v0.4 build, removed on 2026-12-10. Accepted, and folds nothing.
     ["ACTOR_VERSION_SET", { specVersion: "0.4", movedBy: PERSON, movedWith: "webauthn" }, ORG],
     // v0.4 §13.2 — two apps given to the agent by its organization, one taken back.

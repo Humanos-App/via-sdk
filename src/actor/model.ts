@@ -315,7 +315,6 @@ export const EVENT_SCOPE = {
   STEP_UP_APPROVED: "credential",
   STEP_UP_DECLINED: "credential",
   AGENT_REGISTERED: "credential",
-  ACTOR_REGULATED: "actor", // §3.4: a regulator's claim about THIS actor — reserved, parked in v0.4 §10
   // actor-scoped — about the actor itself
   ACTOR_REGISTERED: "actor",
   KEY_ADDED: "actor",
@@ -325,7 +324,6 @@ export const EVENT_SCOPE = {
   ASSURANCE_UPDATED: "actor",
   FORK_DETECTED: "actor",
   ACTOR_AFFILIATED: "actor",
-  DELEGATED: "actor",
   ACTOR_SUSPENDED: "actor",
   ACTOR_RESUMED: "actor",
   ACTOR_RETIRED: "actor",
@@ -333,7 +331,6 @@ export const EVENT_SCOPE = {
   ALIAS_ADDED: "actor",
   ACTOR_MERGED: "actor",
   RUNTIME_ATTESTED: "actor",
-  SNAPSHOT_ISSUED: "actor",
   POLICY_PUBLISHED: "actor",
   ACTOR_VERSION_SET: "actor",
   APP_INSTALLED: "actor",
@@ -522,14 +519,16 @@ export function actorSummaryFloor(
  * (v0.4 §13.2) folded into an organization's `apps` and an agent's `assignedApps`, refused on another actor,
  * `app_on_non_organization` / `app_on_non_agent`, or when not the organization's to sign, out of order or
  * misshapen, `app_invalid`; 20 = an installation's environment and features (v0.4 §13.2, 2026-12-14); 21 = its account
- * (`credentials`), and both lists keyed by the installation's own URN, which every `APP_` event names.
+ * (`credentials`), and both lists keyed by the installation's own URN, which every `APP_` event names; 22 =
+ * `DELEGATED`, `SNAPSHOT_ISSUED` and `ACTOR_REGULATED` (`REGULATORY`) are no longer kinds: a chain that carries one
+ * is refused `unknown_event_type` where it folded before, state-neutral (v0.4 §15.11, 2026-12-18).
  *
  * A stored record (a checkpoint) is only as current as the fold that wrote it. Seeding a fold from
  * one written by an older version would silently omit whatever the newer fold adds, so a
  * checkpointed read MUST seed only from a record written by this version and replay the whole
  * chain otherwise.
  */
-export const ACTOR_FOLD_VERSION = 21;
+export const ACTOR_FOLD_VERSION = 22;
 
 /** v0.4 §13.2 — an app as an organization's record holds it: the manifest version installed, and who took it. */
 export interface InstalledApp {
@@ -809,13 +808,8 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         break;
       }
       case "FORK_DETECTED":
-      case "SNAPSHOT_ISSUED":
-      case "ACTOR_REGULATED":
         // state-neutral: evidence/audit events POINT (they live on the
         // chain); any state change arrives via the events they trigger
-        break;
-      case "DELEGATED":
-        // reserved; delegation is parked in v0.4 §8 — accepted, nothing folded
         break;
       case "POLICY_PUBLISHED": {
         // §21.2 — only an organization has a policy, and only it publishes one: signed by the
