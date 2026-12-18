@@ -121,7 +121,7 @@ export interface BoundKey {
    * The agent's DID (§16.4) — IDENTITY, never authentication: the PoP is checked against `cnf`,
    * and the DID says whose key that is, whichever way it is pinned. Exposed to rules as
    * `agent.did`. OPTIONAL on this type only because registration (§16.5) produces a key before a
-   * DID exists for it; `buildMandate` REQUIRES it on every entry it signs, so a signed mandate
+   * DID exists for it; `buildLimitsMandate` REQUIRES it on every entry it signs, so a signed mandate
    * always carries it. When `keyId` is present it is a key OF this actor (`<did>#key-N`).
    */
   did?: string;

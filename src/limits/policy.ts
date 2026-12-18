@@ -2,12 +2,19 @@
  * v0.4 §15.1 — the organization's policy without VIAAction: what stops a version being published, and the entry
  * that speaks for a tool.
  */
+import { canonicalizeRFC8785 } from "../crypto/canonicalize.js";
+import { computeSRI } from "../crypto/digest.js";
 import { validateDescription } from "../mandate/description.js";
 import { policyContextIssues, toolFillIssues } from "../datalayer/policy.js";
 import { capabilityDefinition, capabilityDigest, capabilityFillIssues, isCapabilityName, type ViaCapability } from "../apps/capability.js";
 import { agentConditionIssue, onlyForIssue, ruleAppliesTo, ruleExpression, ruleIssues } from "./rule.js";
 import { nameOnlyHash, parseToolKey, toolDefinitionHash, wholeServerKey } from "./tool.js";
 import { TOOL_EFFECTS, type LimitCondition, type LimitRule, type LimitsPolicy, type MandateLimits, type PolicyTool, type ToolDefinition } from "./types.js";
+
+/** The digest a `POLICY_PUBLISHED` names (chapter 5): the `digestSRI` of the version's JCS form. */
+export function policyDigest(policy: LimitsPolicy): string {
+  return computeSRI(canonicalizeRFC8785(policy));
+}
 
 /**
  * Is this policy version of v0.4's shape? A policy carries no marker (§15.7, 2026-12-10): one policy is in force and

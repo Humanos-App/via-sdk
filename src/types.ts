@@ -1,6 +1,5 @@
 import type { DataIntegrityProof, EventType } from "./crypto/proof.js";
 import type { EventFields } from "./event/build.js";
-import type { WrappedUserParam } from "./action/execution-params.js";
 import type { BoundKey } from "./agent/types.js";
 import type { GrantorBinding } from "./grantor/binding.js";
 import type { LimitRule, MandateTool, ReviewerPart } from "./limits/types.js";
@@ -16,13 +15,13 @@ export const VIA_CONTEXTS = [VC_V2_CONTEXT, VIA_CONTEXT] as const;
  * marker — distinct from the package version and the JSON-LD context version
  * ({@link VIA_CONTEXT_VERSION}). See `spec/VERSIONING.md`.
  */
-export const VIA_SPEC_VERSION = "0.3";
+export const VIA_SPEC_VERSION = "0.4";
 
 /**
  * Spec versions this SDK issues / verifies natively: {@link VIA_SPEC_VERSION} alone. Any other marker, or none,
  * is refused as unsupported.
  */
-export const SUPPORTED_SPEC_VERSIONS = ["0.3"] as const;
+export const SUPPORTED_SPEC_VERSIONS = ["0.4"] as const;
 
 export type SpecVersion = (typeof SUPPORTED_SPEC_VERSIONS)[number];
 
@@ -40,24 +39,7 @@ export const AGENT_TOOLS_SCOPE = "humanos.agent.tools";
 
 export type CredentialStatus = "DRAFT" | "ACTIVE" | "REJECTED" | "CANCELED" | "REVOKED" | "EXPIRED";
 
-export interface ActionReference {
-  id: string;
-  digestSRI: string;
-  location: string;
-  /**
-   * §20.5 — WHICH published version is pinned, readable without resolving the catalog.
-   * Informative: `digestSRI` is the pin, and a verifier MUST NOT rely on this.
-   */
-  version?: number;
-}
-
-/**
- * §20.1 — the words the person was shown, as a signed field of the mandate.
- *
- * On every mandate, both kinds of §16.4. What varies is its JOB, which {@link Mandate.enforcement}
- * names: on a `rules` mandate it is the human-readable version of what the pinned CEL allows; on a
- * `semantic` or `none` mandate it IS the grant.
- */
+/** §20.1 — the words the person was shown, as a signed field of the mandate. */
 export interface MandateDescription {
   /** The words. Exactly one normative text per mandate (§20.1). */
   text: string;
@@ -70,29 +52,11 @@ export interface MandateDescription {
 }
 
 /**
- * §20.2. `issuer` — derived from what governs (the only author a `rules` mandate may carry).
+ * §20.2. `issuer` — derived from what governs.
  * `grantor` — the person wrote or edited them. `agent` — drafted by the requester and accepted as
  * shown, which under §20.2's narrowing rule may deny or escalate a call, never allow one.
  */
 export type DescriptionAuthor = "issuer" | "agent" | "grantor";
-
-/** §20.3 — which machinery governs this mandate. */
-export type Enforcement = "rules" | "semantic" | "none";
-
-/** §20.3, §21.3 — what governed a decision: a mandate's enforcement, or `policy` for a call with no mandate. */
-export type DecisionEnforcement = Enforcement | "policy";
-
-/** §17.4 — who may demand a fresh grantor co-sign for a call under this mandate. */
-export type StepUpTrigger = "action" | "mandate" | "verifier" | "policy";
-
-/**
- * §17.4 — the mandate's own step-up declaration. The ONLY way an action-less mandate can ask for a
- * co-sign, and what permits a verifier-side escalation (§20.6) to raise `rechallenge`.
- */
-export interface MandateStepUp {
-  triggers?: StepUpTrigger[];
-  reasons?: string[];
-}
 
 /** §20.4 — who asked for the mandate, when that was not the grantor (§16.14). */
 export interface MandateInitiator {
@@ -121,25 +85,10 @@ export interface Mandate {
   scope: string;
   /** `authorizedAgents` (§16) — when present, verification additionally requires a per-action PoP. */
   context: { authorizedDIDs: string[]; authorizedAgents?: BoundKey[] };
-  action?: ActionReference;
-  userParams?: Record<string, WrappedUserParam>;
-  /**
-   * §20.1 — the words the person was shown. Optional on the TYPE because artifacts issued before
-   * §20 exist and must keep verifying (§0.13); §20.3's validity rules are enforced by
-   * `validateMandateDescription`, not by the type.
-   */
+  /** §20.1 — the words the person was shown. */
   description?: MandateDescription;
-  /**
-   * §20.3 — which machinery governs. Absent on pre-§20 artifacts, where it is DERIVED
-   * (`enforcementOf`): an action means `rules`, no action means `none`. A verifier returns it on
-   * every decision so that `allow` stops meaning both "no rules ran" and "rules ran and matched
-   * nothing".
-   */
-  enforcement?: Enforcement;
   /** §20.4 — who asked for this mandate (§16.14's agent-initiated request is the case that matters). */
   initiator?: MandateInitiator;
-  /** §17.4 — the mandate's own step-up declaration. */
-  stepUp?: MandateStepUp;
   /**
    * Bounded-Use extension (§19.5) — the grant is usable at most N times; absent ⇒ unbounded.
    * Positive safe integer ≥ 1. The count (`executionsUsed`) is issuer state, never in the
@@ -199,11 +148,8 @@ export interface ViaMandateCredential {
   "@context": string[];
   id: string;
   type: string[];
-  /**
-   * Signed VIA spec-version marker. `"0.4"` marks v0.4 §15.2's
-   * mandate for an agent; it is no {@link SpecVersion}, so every v0.3 path refuses it as a version it does not know.
-   */
-  specVersion?: SpecVersion | "0.4";
+  /** Signed VIA spec-version marker. */
+  specVersion?: SpecVersion;
   issuer: string;
   validFrom: string;
   validUntil?: string;

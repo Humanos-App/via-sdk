@@ -6,23 +6,18 @@ import {
   buildLimitsVerificationEvent,
   buildOutcomeEvent,
   limitsPolicyPublishIssues,
-  buildMandate,
   buildPoP,
   buildRule,
   generateEd25519Key,
   generateP256Key,
   jwkThumbprint,
   limitsActionHash,
-  policyActionHash,
   policyDigest,
   reviewMandateRequest,
   stampMandate,
   toolDefinitionHash,
-  verifyAgentCall,
-  verifyAgentDirect,
   verifyEvent,
   verifyLimitsCall,
-  type AgentCallDeps,
   type BoundKey,
   type LimitsCallDeps,
   type LimitsPolicy,
@@ -130,30 +125,6 @@ describe("a v0.4 mandate (§15.2, §15.7)", () => {
     expect(() => issue({ limits: limits({ tools: {} }) })).toThrow(/lists no tool/);
     expect(() => issue({ authorizedAgents: [] })).toThrow(/binds an agent/);
   });
-
-  // @invariant §15.7: every v0.3 path refuses it as a version it does not know, and never reads it as a plain authorization.
-  it("is refused by v0.3's verifiers", async () => {
-    const params = { amount: 9000 };
-    const direct = await verifyAgentDirect(mandate, { pop: await popFor(actionHash(mandate.id, TOOL, params)), action: TOOL, params }, {
-      verifier: { did: VERIFIER },
-      resolvePublicKey: () => HUMANOS.publicKey,
-      loadRecord: () => ({ status: "ACTIVE" }),
-      candidates: [keyOf(supportKey)],
-      loadActionVersion: () => null,
-      validateNonce: () => "ok",
-      now,
-    } as never);
-    expect(direct).toMatchObject({ decision: "deny", reason: "unsupported_spec_version" });
-  });
-
-  // @invariant §15.7: a v0.4 policy is never read as v0.3's, where it would fall to its default for every tool.
-  it("keeps a v0.4 policy out of verifyAgentCall", async () => {
-    const call = verifyAgentCall(
-      { agentDid: SUPPORT, policy: POLICY_URN, pop: await popFor(policyActionHash(POLICY_URN, TOOL, {})), action: TOOL, params: {} },
-      { ...deps(), loadActionVersion: () => null } as unknown as AgentCallDeps,
-    );
-    await expect(call).rejects.toThrow(/verifyLimitsCall/);
-  });
 });
 
 describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
@@ -227,12 +198,13 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     expect(await underMandate({ amount: 100 }, {}, three)).toMatchObject({ decision: "allow" });
   });
 
-  // @invariant §15.7: under a v0.4 policy a mandate of v0.3's shape never opens a tool.
-  it("does not count a v0.3 plain authorization, and refuses an edited or exhausted mandate", async () => {
-    const plain = sign(
-      buildMandate({ subjectOrg: ORG, grantor: ANA, authorizedDIDs: [VERIFIER], authorizedAgents: [keyOf(supportKey)], validFrom: "2026-01-01T00:00:00.000Z", description: { text: "Do refunds.", lang: "en", author: "issuer" }, enforcement: "none" }),
-    );
-    expect(await underMandate({ amount: 100 }, {}, plain)).toMatchObject({ decision: "deny", reason: "mandate_required", credentialId: plain.id, tool: TOOL, approvers: [ANA] });
+  // @invariant v0.4 §11.2: a mandate of another version never opens a tool — a "0.3" one, validly stamped, included.
+  it("refuses a mandate marked 0.3 as unsupported, and an edited or exhausted mandate", async () => {
+    const unsigned = structuredClone(mandate);
+    delete unsigned.proof;
+    unsigned.specVersion = "0.3" as never;
+    const old = sign(unsigned);
+    expect(await underMandate({ amount: 100 }, {}, old)).toMatchObject({ decision: "deny", reason: "unsupported_spec_version", credentialId: old.id });
     const edited = structuredClone(mandate);
     edited.credentialSubject.mandate.maxExecutions = 500;
     expect(await underMandate({ amount: 100 }, {}, edited)).toMatchObject({ decision: "deny", reason: "credential_stamp_invalid" });

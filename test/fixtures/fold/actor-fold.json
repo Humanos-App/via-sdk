@@ -15,7 +15,7 @@
           "app": "urn:via:app:golden-wallets",
           "by": "did:web:humanos.tech",
           "digestSRI": "sha256-golden-app-5",
-          "event": "sha256-BmSODBcDMJBnZfCGRHX+yoZCiRFek1JxVu6qabb/oAY=",
+          "event": "sha256-kgEgcwNYfppHldEATx4pDmA/HJLonKWOlEAIEh0DRM0=",
           "publisher": "did:web:humanos.tech",
           "version": 5,
           "with": "vetted"
@@ -37,12 +37,12 @@
         }
       ],
       "operator": {
-        "affiliationEvent": "sha256-s3V93yqTiirSjBkji1H+ChaOK1y+3elmgwDOmi4gEKs=",
+        "affiliationEvent": "sha256-aP2OyyI7sFYXiQGy8CpdiW+h0az6SCpr3svcAof2UV8=",
         "org": "did:web:golden-prod.example",
         "relation": "sandbox_of"
       },
       "policy": {
-        "event": "sha256-z+E0iUfmQvRbOSM4yM+aFgZD+dySxi07RszvxIZQGEc=",
+        "event": "sha256-3JyHK5DVC+yobdzhqvBH80Dap0RrGxAKw6SuQa3L5t0=",
         "id": "urn:via:policy:golden",
         "policyDigest": "sha256-golden-policy-v04",
         "publishedBy": "did:web:humanos.tech:user:golden-email",
@@ -57,7 +57,7 @@
         "urn:via:installation:golden-wallets": {
           "app": "urn:via:app:golden-wallets",
           "assignedBy": "did:web:humanos.tech:user:golden-email",
-          "event": "sha256-KHMyYTAvSc8ZyggsZSKmMtvTN0Fo/N/dR8BAc+a2ZIs="
+          "event": "sha256-t2GZ4rGMC9W29cqkkQedT56z5IFRozJsJ+swXs5viyY="
         }
       },
       "assurance": "hardware",
@@ -69,7 +69,7 @@
         {
           "assurance": "hardware",
           "attestation": {
-            "event": "sha256-zQ1BZd8b2oNjQjHaXrPYUSuxhBiRK3b7wisNp2uPRvg=",
+            "event": "sha256-RPSmqQsBirMMF6Cfc8LLbfvOwUJydS9dKrqTPH1glgc=",
             "kind": "attestation-eat"
           },
           "binding": "attested",
@@ -107,7 +107,7 @@
         {
           "assurance": "hardware",
           "attestation": {
-            "event": "sha256-/Ip9k6WP8eYYa6+lx/6Dw5dziscPGY59qMsDtQwJc1c=",
+            "event": "sha256-gU3nXPbvwkeoZgiot1ZeBuC5350TCNnBWFoPoFu3cOA=",
             "kind": "attestation-eat"
           },
           "binding": "attested",
@@ -123,7 +123,7 @@
         }
       ],
       "operator": {
-        "affiliationEvent": "sha256-E5gBaLUanCyRd/OJWcrSb3f8JqmxJH6AItcqoxgpWvo=",
+        "affiliationEvent": "sha256-6N8YR5bzyMMiEuZNJ1XQWHyJf9rzb2Edus2wJbvLbwY=",
         "org": "did:web:golden.example",
         "relation": "operates"
       },

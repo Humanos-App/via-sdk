@@ -9,7 +9,7 @@ import {
   buildEvidence,
   MEDIA_TYPE_PATTERN,
   computeSRI,
-  buildMandate,
+  buildConsentMandate,
   stampMandate,
   verifyStamp,
 } from "../src/index.js";
@@ -27,13 +27,13 @@ describe("resolveVerificationKey", () => {
     expect(() => resolveVerificationKey(doc, `${did}#key-2`)).toThrow();
   });
   it("composes as a resolvePublicKey for verifyStamp", async () => {
-    let m = buildMandate({
+    let m = buildConsentMandate({
       subjectOrg: did,
       grantor: "did:web:humanos.tech:user:u",
+      scope: "humanos.credential.request",
       authorizedDIDs: ["did:web:v.example"],
       validFrom: "2026-01-01T00:00:00.000Z",
       description: { text: "Act for this org within this scope.", lang: "en", author: "grantor" },
-      enforcement: "none",
     });
     m = stampMandate(m, { privateKey: k.privateKey, verificationMethod: `${did}#key-1` });
     const r = await verifyStamp(m, (vmId) => resolveVerificationKey(doc, vmId, "assertionMethod"));
@@ -41,16 +41,16 @@ describe("resolveVerificationKey", () => {
   });
 });
 
-describe("buildMandate — authorizedDIDs", () => {
+describe("buildConsentMandate — authorizedDIDs", () => {
   const ORG = "did:web:humanos.tech:org:o";
   const build = (authorizedDIDs: string[]) =>
-    buildMandate({
+    buildConsentMandate({
       subjectOrg: ORG,
       grantor: "did:web:humanos.tech:user:u",
+      scope: "humanos.credential.request",
       authorizedDIDs,
       validFrom: "2026-01-01T00:00:00.000Z",
       description: { text: "Act for this org within this scope.", lang: "en", author: "grantor" },
-      enforcement: "none",
     }).credentialSubject.mandate.context.authorizedDIDs;
 
   // @invariant v0.3 §12: the subject organization is always a member — the issuer appends it.

@@ -14,7 +14,6 @@ import {
   buildEvent,
   buildChainedEvent,
   auditEventChain,
-  signEvent,
   verifyEvent,
   type BuildEventInput,
   type BuildChainedEventInput,

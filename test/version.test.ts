@@ -1,9 +1,9 @@
 /**
  * Spec-version readiness guards.
  *
- * Pins: builders stamp the signed `specVersion` marker; the marker is covered by
- * the signature; `detectSpecVersion` routes mandates/receipts/VPs; and a verifier
- * fails CLOSED on a spec version it does not support (forward-compat safety).
+ * Pins: v0.4 is VIA's first version, so builders stamp `"0.4"` and nothing else is read; the marker is covered by
+ * the signature; `detectSpecVersion` routes mandates and VPs; and every reader fails CLOSED on a spec version it does
+ * not support — `"0.3"` included (v0.4 §11.2).
  */
 import { describe, it, expect, beforeAll } from "vitest";
 import {
@@ -15,12 +15,19 @@ import {
   generateEd25519Key,
   generateViaDID,
   VIA_PLATFORM_DID,
-  buildMandate,
+  buildAccreditation,
+  buildAffiliation,
+  buildConsentMandate,
+  buildEvent,
   buildPresentation,
+  foldActorChain,
+  signEvent,
   stampMandate,
   verify,
+  verifyAccreditation,
   type Ed25519KeyPair,
   type VerifyDeps,
+  type ViaEvent,
   type ViaMandateCredential,
 } from "../src/index.js";
 import { verifyDataIntegrityProof } from "../src/crypto/proof.js";
@@ -28,71 +35,80 @@ import { verifyDataIntegrityProof } from "../src/crypto/proof.js";
 const vmPlatform = `${VIA_PLATFORM_DID}#key-1`;
 const verifierDid = "did:web:verifier.example";
 const newMandate = () =>
-  buildMandate({
+  buildConsentMandate({
     subjectOrg: generateViaDID("org", { uuid: "o" }),
     grantor: generateViaDID("user", { uuid: "u" }),
+    scope: "humanos.credential.request",
     authorizedDIDs: [verifierDid],
     validFrom: "2026-01-01T00:00:00.000Z",
-    // §20.3 — with no action, the words ARE the grant, so the builder requires them.
     description: { text: "Act for Acme within this scope.", lang: "en", author: "grantor" },
-    enforcement: "none",
   });
+
+/** The same artefact marked another version, unsigned: sign it again and only the marker differs. */
+const remarked = <T extends { specVersion?: unknown; proof?: unknown }>(artefact: T, marker: string): T => {
+  const { proof: _signed, ...unsigned } = structuredClone(artefact);
+  return { ...unsigned, specVersion: marker } as T;
+};
 
 describe("version identity", () => {
   it("exposes the spec version, supported set, and context version", () => {
-    expect(VIA_SPEC_VERSION).toBe("0.3");
-    expect(SUPPORTED_SPEC_VERSIONS).toEqual(["0.3"]);
+    expect(VIA_SPEC_VERSION).toBe("0.4");
+    expect(SUPPORTED_SPEC_VERSIONS).toEqual(["0.4"]);
     expect(VIA_CONTEXT_VERSION).toBe("v1");
   });
   it("isSupportedSpecVersion gates on the supported set", () => {
-    expect(isSupportedSpecVersion("0.3")).toBe(true);
+    expect(isSupportedSpecVersion("0.4")).toBe(true);
+    expect(isSupportedSpecVersion("0.3")).toBe(false);
     expect(isSupportedSpecVersion("0.2")).toBe(false);
-    expect(isSupportedSpecVersion("0.4")).toBe(false);
     expect(isSupportedSpecVersion(undefined)).toBe(false);
   });
 });
 
 describe("builders stamp the marker", () => {
-  it("buildMandate stamps specVersion", () => {
-    expect(newMandate().specVersion).toBe("0.3");
+  it("a consent, an event, an accreditation and an affiliation carry 0.4", () => {
+    const key = generateEd25519Key();
+    const signer = { privateKey: key.privateKey, verificationMethod: vmPlatform };
+    expect(newMandate().specVersion).toBe("0.4");
+    expect(buildEvent({ subject: "urn:via:credential:x", event: "ISSUE", issuer: VIA_PLATFORM_DID, previousEvent: null }).specVersion).toBe("0.4");
+    expect(buildAccreditation({ subject: "did:web:acme.com", level: "domain", method: "dns-challenge", registrarDid: VIA_PLATFORM_DID }, signer).specVersion).toBe("0.4");
+    expect(buildAffiliation({ subject: "did:web:humanos.tech:agent:a", org: "did:web:acme.com", relation: "operates" }, signer).specVersion).toBe("0.4");
   });
 });
 
-
 describe("detectSpecVersion — supported (marker present & known)", () => {
-  it("mandate with marker → 0.3", () => {
-    expect(detectSpecVersion(newMandate())).toBe("0.3");
+  it("mandate with marker → 0.4", () => {
+    expect(detectSpecVersion(newMandate())).toBe("0.4");
   });
-  it("real signed presentation delegates to its credential → 0.3", () => {
+  it("real signed presentation delegates to its credential → 0.4", () => {
     const vp = buildPresentation({
       credential: newMandate(),
       holder: VIA_PLATFORM_DID,
       privateKey: generateEd25519Key().privateKey,
       verificationMethod: vmPlatform,
     });
-    expect(detectSpecVersion(vp)).toBe("0.3");
+    expect(detectSpecVersion(vp)).toBe("0.4");
   });
-  it("presentation as a plain object delegates to its credential → 0.3", () => {
-    expect(detectSpecVersion({ verifiableCredential: { specVersion: "0.3" } })).toBe("0.3");
+  it("presentation as a plain object delegates to its credential → 0.4", () => {
+    expect(detectSpecVersion({ verifiableCredential: { specVersion: "0.4" } })).toBe("0.4");
   });
-  it("a 0.2 marker → unknown: 0.2 is no longer read", () => {
-    expect(detectSpecVersion({ verifiableCredential: { specVersion: "0.2" } })).toBe("unknown");
+  it.each(["0.3", "0.2"])("a %s marker → unknown: it is no longer read", (marker) => {
+    expect(detectSpecVersion({ verifiableCredential: { specVersion: marker } })).toBe("unknown");
+    expect(detectSpecVersion({ specVersion: marker })).toBe("unknown");
   });
 });
 
-
 describe("detectSpecVersion — unknown (marker PRESENT but unsupported/malformed → fail closed)", () => {
   it("future version string → unknown", () => {
-    expect(detectSpecVersion({ specVersion: "0.4" })).toBe("unknown");
+    expect(detectSpecVersion({ specVersion: "0.5" })).toBe("unknown");
   });
   it("presentation wrapping a future-version credential → unknown", () => {
-    expect(detectSpecVersion({ verifiableCredential: { specVersion: "0.4" } })).toBe("unknown");
+    expect(detectSpecVersion({ verifiableCredential: { specVersion: "0.5" } })).toBe("unknown");
   });
   it("empty-string marker → unknown (not legacy: a marker IS present)", () => {
     expect(detectSpecVersion({ specVersion: "" } as unknown as Record<string, unknown>)).toBe("unknown");
   });
   it("non-string marker (number) → unknown (spec requires a string)", () => {
-    expect(detectSpecVersion({ specVersion: 0.2 } as unknown as Record<string, unknown>)).toBe("unknown");
+    expect(detectSpecVersion({ specVersion: 0.4 } as unknown as Record<string, unknown>)).toBe("unknown");
   });
 });
 
@@ -102,7 +118,7 @@ describe("the marker is signed (tamper-evident)", () => {
     const signed = stampMandate(newMandate(), { privateKey: key.privateKey, verificationMethod: vmPlatform });
     const proof = signed.proof!;
     expect(verifyDataIntegrityProof(signed as unknown as Record<string, unknown>, proof, key.publicKey)).toBe(true);
-    const tampered = { ...signed, specVersion: "0.4" };
+    const tampered = { ...signed, specVersion: "0.3" };
     expect(verifyDataIntegrityProof(tampered as unknown as Record<string, unknown>, proof, key.publicKey)).toBe(false);
   });
 });
@@ -116,33 +132,66 @@ describe("verify is forward-safe (fails closed on unsupported versions)", () => 
       verifier: { did: verifierDid },
       resolvePublicKey: async () => platform.publicKey,
       loadCredentialRecord: async () => ({ status: "ACTIVE", validFrom: "2026-01-01T00:00:00.000Z" }),
-      loadActionVersion: async () => null,
       now: new Date("2026-06-23T12:00:00.000Z"),
     };
   });
+  const present = (credential: ViaMandateCredential) =>
+    buildPresentation({
+      credential: stampMandate(credential, { privateKey: platform.privateKey, verificationMethod: vmPlatform }),
+      holder: VIA_PLATFORM_DID,
+      privateKey: platform.privateKey,
+      verificationMethod: vmPlatform,
+    });
 
   it("allows a current-version VP and reports its specVersion", async () => {
-    const vp = buildPresentation({ credential: newMandate(), holder: VIA_PLATFORM_DID, privateKey: platform.privateKey, verificationMethod: vmPlatform });
-    const r = await verify({ presentation: vp }, deps);
+    const r = await verify({ presentation: present(newMandate()) }, deps);
     expect(r.decision).toBe("allow");
-    expect(r.specVersion).toBe("0.3");
+    expect(r.specVersion).toBe("0.4");
   });
 
-
-  it("denies a validly-signed VP whose credential declares a future spec version", async () => {
-    // The signature is valid, but the model is unknown.
-    const future = { ...newMandate(), specVersion: "0.5" } as unknown as ViaMandateCredential;
-    const vp = buildPresentation({ credential: future, holder: VIA_PLATFORM_DID, privateKey: platform.privateKey, verificationMethod: vmPlatform });
-    const r = await verify({ presentation: vp }, deps);
-    expect(r.decision).toBe("deny");
-    expect(r.reason).toBe("unsupported_spec_version");
-    expect(r.specVersion).toBe("unknown");
+  // @invariant v0.4 §11.2: 0.3 is not read — a consent of today's shape, validly signed, marked 0.3 is refused.
+  it.each(["0.3", "0.2", "0.5"])("denies a validly-signed VP whose credential is marked %s", async (marker) => {
+    const r = await verify({ presentation: present(remarked(newMandate(), marker)) }, deps);
+    expect(r).toMatchObject({ decision: "deny", reason: "unsupported_spec_version", specVersion: "unknown" });
   });
 
-  // v0.4 §15 — the marker 0.4 is read for a consent of v0.4's shape alone: a v0.3 body under it is no such thing.
-  it("denies a v0.3 mandate's body marked 0.4: it is read as neither", async () => {
-    const mixed = { ...newMandate(), specVersion: "0.4" } as unknown as ViaMandateCredential;
-    const vp = buildPresentation({ credential: mixed, holder: VIA_PLATFORM_DID, privateKey: platform.privateKey, verificationMethod: vmPlatform });
-    expect(await verify({ presentation: vp }, deps)).toMatchObject({ decision: "deny", reason: "unsupported_spec_version", specVersion: "0.4" });
+  it("denies a credential with no marker at all", async () => {
+    const { specVersion: _none, ...unmarked } = newMandate();
+    const r = await verify({ presentation: present(unmarked as ViaMandateCredential) }, deps);
+    expect(r).toMatchObject({ decision: "deny", reason: "unsupported_spec_version", specVersion: "unknown" });
+  });
+});
+
+describe("an event marked 0.3 is refused (v0.4 §11.2)", () => {
+  const registrar = generateEd25519Key();
+  const signer = { privateKey: registrar.privateKey, verificationMethod: vmPlatform };
+  const resign = (event: ViaEvent) => signEvent(remarked(event, "0.3"), signer);
+
+  it("by the actor fold", () => {
+    const genesis = signEvent(
+      buildEvent({
+        subject: "did:web:acme.com",
+        event: "ACTOR_REGISTERED",
+        issuer: VIA_PLATFORM_DID,
+        previousEvent: null,
+        actorType: "organization",
+        keyId: "did:web:acme.com#key-1",
+        publicKeyMultibase: "z6MkAcme",
+        bootstrapAnchor: "manual",
+      }),
+      signer,
+    );
+    expect(foldActorChain([genesis])).toMatchObject({ ok: true });
+    expect(foldActorChain([resign(genesis)])).toMatchObject({ ok: false, reason: "unsupported_spec_version", at: 0 });
+  });
+
+  it("by the accreditation verifier", async () => {
+    const accreditation = buildAccreditation({ subject: "did:web:acme.com", level: "domain", method: "dns-challenge", registrarDid: VIA_PLATFORM_DID }, signer);
+    const r = await verifyAccreditation(
+      { agentDid: "did:web:humanos.tech:agent:a", accreditation: resign(accreditation) },
+      { resolvePublicKey: () => registrar.publicKey },
+    );
+    expect(r).toMatchObject({ ok: false, accreditation: { level: "unverified" } });
+    expect(r.detail).toContain("unsupported_spec_version");
   });
 });

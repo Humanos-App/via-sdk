@@ -10,7 +10,7 @@
  * Signatures are deliberately out of scope here (that is `auditEventChain`); these tests exercise
  * linkage and transition semantics only, which is the split the module documents.
  */
-import { evaluateRules } from "../src/cel/evaluate.js";
+import { evaluateCel } from "../src/cel/evaluate.js";
 import { describe, it, expect } from "vitest";
 import {
   chooseSurvivor,
@@ -31,6 +31,9 @@ import {
 import { EVENT_TYPES } from "../src/crypto/proof.js";
 import { eventChainLink } from "../src/event/build.js";
 import { VIA_SPEC_VERSION, type ViaEvent } from "../src/types.js";
+
+/** A rule over `agent.*`, as v0.4 runs one: allow only on `pass`. */
+const decide = (expression: string, agent: Record<string, unknown>) => (evaluateCel(expression, { agent }).result === "pass" ? "allow" : "deny");
 
 const ACTOR = "did:web:humanos.tech:agent:a1";
 const JWK = { kty: "EC", crv: "P-256", x: "x", y: "y" } as const;
@@ -93,7 +96,7 @@ function chain(...steps: ((prev: ViaEvent) => ViaEvent)[]): ViaEvent[] {
 
 describe("foldActorChain — the version an event names (v0.4 §11.2)", () => {
   // @invariant Fail closed: an event of a version the SDK does not read folds nothing, and neither does its chain.
-  it.each([["0.2"], ["9.9"], [undefined]])("refuses an event marked %s, `unsupported_spec_version`", (marker) => {
+  it.each([["0.3"], ["0.2"], ["9.9"], [undefined]])("refuses an event marked %s, `unsupported_spec_version`", (marker) => {
     const g = genesis();
     const add = ev("KEY_ADDED", { keyId: "k2", publicKeyJwk: JWK }, { prev: g });
     if (marker === undefined) delete (add as { specVersion?: unknown }).specVersion;
@@ -1037,26 +1040,14 @@ describe("projectAgentContext (§9 / KYA A.3) — the agent.* CEL namespace", ()
     // §16's `maxAttestationStaleness` bounds a raw-pinned BoundKey. On the actor path the rung is
     // resolved THROUGH the actor, so the bound belongs to the mandate that cares. This is the
     // projection that lets it be written at all.
-    const rule = [
-      // epoch ms, as A8 compares (§9.3): a rule bounds an instant by a fixed date, never by `now` (§16.8)
-      { name: "fresh", description: "attestation too old", expression: `agent.verifiedAt >= ${Date.parse("2026-07-15T00:00:00.000Z")}` },
-    ];
-    const fresh = evaluateRules(rule, { userParams: {}, executionParams: {}, agent: projectAgentContext(subject()) });
-    expect(fresh.decision).toBe("allow");
-
-    const stale = evaluateRules(rule, {
-      userParams: {},
-      executionParams: {},
-      agent: projectAgentContext(subject({ verifiedAt: "2026-01-01T00:00:00.000Z" })),
-    });
-    expect(stale.decision).toBe("deny");
+    // epoch ms, as A8 compares (§9.3): a rule bounds an instant by a fixed date, never by `now` (§16.8)
+    const rule = `agent.verifiedAt >= ${Date.parse("2026-07-15T00:00:00.000Z")}`;
+    expect(decide(rule, projectAgentContext(subject()))).toBe("allow");
+    expect(decide(rule, projectAgentContext(subject({ verifiedAt: "2026-01-01T00:00:00.000Z" })))).toBe("deny");
   });
 
   it("a suspended actor is visible to a rule", () => {
-    const rule = [{ name: "active", description: "actor not active", expression: 'agent.status == "active"' }];
-    expect(
-      evaluateRules(rule, { userParams: {}, executionParams: {}, agent: projectAgentContext(subject({ status: "suspended" })) }).decision,
-    ).toBe("deny");
+    expect(decide('agent.status == "active"', projectAgentContext(subject({ status: "suspended" })))).toBe("deny");
   });
 
   it("a key carries ITS OWN rung — the weakest key no longer inherits the strongest", () => {
@@ -1102,10 +1093,9 @@ describe("projectAgentContext (§9 / KYA A.3) — the agent.* CEL namespace", ()
     expect(k1.verifiedAt).toBe(NEW);
     expect(k2.verifiedAt).toBe(OLD); // untouched — it was not re-attested
 
-    const bound = [{ name: "fresh", description: "too old", expression: `agent.verifiedAt >= ${Date.parse("2026-10-01T00:00:00.000Z")}` }];
-    const ctx = (k: typeof k1) => ({ userParams: {}, executionParams: {}, agent: projectAgentContext(folded.subject, k) });
-    expect(evaluateRules(bound, ctx(k1)).decision).toBe("allow");
-    expect(evaluateRules(bound, ctx(k2)).decision).toBe("deny");
+    const bound = `agent.verifiedAt >= ${Date.parse("2026-10-01T00:00:00.000Z")}`;
+    expect(decide(bound, projectAgentContext(folded.subject, k1))).toBe("allow");
+    expect(decide(bound, projectAgentContext(folded.subject, k2))).toBe("deny");
   });
 
   // @invariant §9.1bis rule 4: a key with no rung of its own is possession only — it never inherits
@@ -1732,5 +1722,52 @@ describe("the event's own fields", () => {
     const r = foldActorChain([g]);
     if (!r.ok) throw new Error(r.reason);
     expect(r.subject).toMatchObject({ existedSince: "2026-09-03T00:00:00.000Z", bootstrapAnchor: "manual" });
+  });
+});
+
+describe("POLICY_PUBLISHED in the fold (§5, §21.2)", () => {
+  const ORG = "did:web:acme.example";
+  const ANA = "did:web:humanos.tech:user:ana";
+  const RUI = "did:web:humanos.tech:user:rui";
+  const POLICY_URN = "urn:via:policy:acme";
+  function chain(subject: string, steps: [string, Record<string, unknown>, string][]): ViaEvent[] {
+    const out: ViaEvent[] = [];
+    steps.forEach(([event, fields, issuer], i) => {
+      const prev = out[out.length - 1];
+      out.push({
+        "@context": ["https://www.w3.org/ns/credentials/v2", "https://via.humanos.tech/ns/v1"],
+        id: `urn:via:event:policy-${i}`,
+        type: ["VerifiableCredential", "VIAEvent"],
+        specVersion: VIA_SPEC_VERSION,
+        issuer,
+        validFrom: `2026-10-${String(i + 10)}T00:00:00.000Z`,
+        credentialSubject: { id: subject, event, previousEvent: prev ? eventChainLink(prev) : null, ...fields },
+      } as unknown as ViaEvent);
+    });
+    return out;
+  }
+  const genesis = (actorType: string): [string, Record<string, unknown>, string] =>
+    ["ACTOR_REGISTERED", { actorType, keyId: `${ORG}#key-1`, publicKeyMultibase: "z6MkAcme", bootstrapAnchor: "manual" }, "did:web:humanos.tech"];
+  const published = (version: number, over: Record<string, unknown> = {}, issuer = ORG): [string, Record<string, unknown>, string] =>
+    ["POLICY_PUBLISHED", { policy: POLICY_URN, version, policyDigest: `sha256-v${version}`, publishedBy: ANA, ...over }, issuer];
+
+  it("records the current version, and who accepted it", () => {
+    const r = foldActorChain(chain(ORG, [genesis("organization"), published(1), published(2, { publishedBy: RUI })]));
+    expect(r.ok).toBe(true);
+    expect(r.ok && r.subject.policy).toMatchObject({ id: POLICY_URN, version: 2, policyDigest: "sha256-v2", publishedBy: RUI });
+  });
+
+  it("refuses one out of sequence, of another policy, unsigned by the organization, or with no member", () => {
+    const refused = (steps: [string, Record<string, unknown>, string][]) => foldActorChain(chain(ORG, [genesis("organization"), ...steps]));
+    expect(refused([published(2)])).toMatchObject({ ok: false, reason: "policy_invalid", at: 1 });
+    expect(refused([published(1), published(3)])).toMatchObject({ ok: false, reason: "policy_invalid", at: 2 });
+    expect(refused([published(1), published(2, { policy: "urn:via:policy:other" })])).toMatchObject({ ok: false, reason: "policy_invalid" });
+    expect(refused([published(1, {}, "did:web:humanos.tech")])).toMatchObject({ ok: false, reason: "policy_invalid" });
+    expect(refused([published(1, { publishedBy: undefined })])).toMatchObject({ ok: false, reason: "policy_invalid" });
+  });
+
+  it("refuses a policy on an agent or a person", () => {
+    const agent = "did:web:humanos.tech:agent:x";
+    expect(foldActorChain(chain(agent, [genesis("agent"), published(1, {}, agent)]))).toMatchObject({ ok: false, reason: "policy_on_non_organization" });
   });
 });

@@ -1,26 +1,5 @@
 import { Environment, evaluate as celEvaluate, parse as celParse } from "@marcbachmann/cel-js";
-import type { ActionRule } from "../action/types.js";
 import { rewriteCelTimestamps } from "./timestamps.js";
-
-export interface CelContext {
-  /** The mandate's values, unwrapped to `{ name: value }`. */
-  userParams: Record<string, unknown>;
-  /** v0.3 §0.6.3 — the action version's constants, `{ name: value }` (`constantValues`). */
-  constants?: Record<string, unknown>;
-  /** Verifier-supplied runtime values. */
-  executionParams: Record<string, unknown>;
-  /** §16.8 — the acting agent's verified rung `{ assurance, binding, root, verifiedAt, did }`. Present only under agent binding. */
-  agent?: Record<string, unknown>;
-  /**
-   * §18 — the operator's accreditation `{ level, method, registrar, verifiedAt }` (v0.3 §18.5/§18.6),
-   * resolved from the operator's own actor. Present only when a rule asked for it and it resolved.
-   *
-   * Named for the AXIS, not the role. `agent.operator.org` is a different thing — the actor's
-   * relationship pointer, saying who an agent acts for. One word meaning both is what this
-   * rename removed.
-   */
-  accreditation?: Record<string, unknown>;
-}
 
 export interface RuleEvaluation {
   rule: string;
@@ -31,11 +10,6 @@ export interface RuleEvaluation {
    */
   result: "pass" | "fail" | "error" | "skip";
   reason?: string;
-}
-
-export interface EvaluationResult {
-  decision: "allow" | "deny";
-  evaluations: RuleEvaluation[];
 }
 
 /**
@@ -121,14 +95,14 @@ const ASSURANCE_RANK: Record<string, number> = { pop: 1, device: 2, hardware: 3 
 const OPERATOR_RANK_RE = /accreditationRank\(([^()]*)\)/g;
 const ACCREDITATION_RANK: Record<string, number> = { unverified: 1, domain: 2, verified: 3 };
 
-function resolveAssuranceArg(ref: string, ctx: CelContext): unknown {
+function resolveAssuranceArg(ref: string, ctx: Record<string, unknown>): unknown {
   const t = ref.trim();
   if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) return t.slice(1, -1);
   return resolveRef(t, ctx);
 }
 
-/** Resolve a dotted ref (`executionParams.when`) against the context; undefined if not a plain path. */
-function resolveRef(ref: string, ctx: CelContext): unknown {
+/** Resolve a dotted ref (`agent.assurance`) against the context; undefined if not a plain path. */
+function resolveRef(ref: string, ctx: Record<string, unknown>): unknown {
   let cur: unknown = ctx;
   for (const part of ref.split(".")) {
     if (cur == null || typeof cur !== "object") return undefined;
@@ -147,11 +121,11 @@ function resolveRef(ref: string, ctx: CelContext): unknown {
  * `binding`, `bootstrapAnchor` and `runtime` are CATEGORICAL and "MUST be matched categorically —
  * never passed to a rank helper".
  *
- * So throwing is the whole fix: `evaluateRule` catches it as `result: "error"`, `evaluateRules`
- * denies on anything that is not `pass`, and the verifier reports the rule. That is the same
- * fail-closed reading the fold already takes on an unknown rung (`invalid_assurance`).
+ * So throwing is the whole fix: `evaluateCel` catches it as `result: "error"`, a caller denies on
+ * anything that is not `pass`, and the verifier reports the rule. That is the same fail-closed
+ * reading the fold already takes on an unknown rung (`invalid_assurance`).
  */
-const rank = (table: Record<string, number>, fn: string, inner: string, ctx: CelContext): string => {
+const rank = (table: Record<string, number>, fn: string, inner: string, ctx: Record<string, unknown>): string => {
   const v = resolveAssuranceArg(inner, ctx);
   if (typeof v !== "string" || !(v in table)) {
     throw new Error(
@@ -163,7 +137,7 @@ const rank = (table: Record<string, number>, fn: string, inner: string, ctx: Cel
   return String(table[v]);
 };
 
-function prepare(expression: string, ctx: CelContext): string {
+function prepare(expression: string, ctx: Record<string, unknown>): string {
   let withRanks = expression.replace(ASSURANCE_RANK_RE, (_whole, inner: string) => rank(ASSURANCE_RANK, "assuranceRank", inner, ctx));
   withRanks = withRanks.replace(OPERATOR_RANK_RE, (_whole, inner: string) => rank(ACCREDITATION_RANK, "accreditationRank", inner, ctx));
   return rewriteCelTimestamps(withRanks);
@@ -209,134 +183,16 @@ export function validateCelExpression(expression: string): { ok: true } | { ok: 
 }
 
 /**
- * The `executionParams` fields an expression reads, from its parse tree — `executionParams.amount` and
- * `executionParams["max-results"]`, never the same words inside a string. Null when it does not parse.
- * v0.3 §21.1: an `everyCall` rule is `skip` on a call that carries none of one of them.
- */
-export function executionParamsRead(expression: string): string[] | null {
-  return fieldsRead(expression, "executionParams");
-}
-
-/**
- * v0.3 §0.6.1 — the constants an expression reads, from its parse tree: `constants.cap` and `constants["cap"]`.
- * Null when it does not parse.
- */
-export function constantsRead(expression: string): string[] | null {
-  return fieldsRead(expression, "constants");
-}
-
-/**
- * v0.3 §0.6.1, §21.1 — does an expression read `userParams` at all: a field, a key, or the whole map? From its parse
- * tree, so never the word inside a string. Null when it does not parse. A policy runs its rules with none.
- */
-export function readsUserParams(expression: string): boolean | null {
-  let ast: unknown;
-  try {
-    ast = celParse(expression).ast;
-  } catch {
-    return null;
-  }
-  const visit = (node: unknown): boolean => {
-    if (!node || typeof node !== "object") return false;
-    if (Array.isArray(node)) return node.some(visit);
-    const { op, args } = node as { op?: unknown; args?: unknown };
-    if (op === "id" && args === "userParams") return true;
-    return typeof op === "string" && visit(args);
-  };
-  return visit(ast);
-}
-
-/** The fields of one variable an expression reads, by name or by a literal key. Null when it does not parse. */
-function fieldsRead(expression: string, variable: string): string[] | null {
-  let ast: unknown;
-  try {
-    ast = celParse(expression).ast;
-  } catch {
-    return null;
-  }
-  const read = new Set<string>();
-  const isScope = (n: unknown) => (n as { op?: unknown; args?: unknown })?.op === "id" && (n as { args?: unknown }).args === variable;
-  const visit = (node: unknown): void => {
-    if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) {
-      node.forEach(visit);
-      return;
-    }
-    const { op, args } = node as { op?: unknown; args?: unknown };
-    if (typeof op !== "string") return;
-    if ((op === "." || op === ".?") && Array.isArray(args) && isScope(args[0]) && typeof args[1] === "string") read.add(args[1]);
-    if (op === "[]" && Array.isArray(args) && isScope(args[0])) {
-      const key = args[1] as { op?: unknown; args?: unknown };
-      if (key?.op === "value" && typeof key.args === "string") read.add(key.args);
-    }
-    visit(args);
-  };
-  visit(ast);
-  return [...read];
-}
-
-/**
  * v0.4 §15.4 — run one generated expression over the variables it names. `pass` only on `true`; `false` is `fail`;
  * anything else — a value that is not a boolean, a variable that is not there — is `error`. A caller denies on both.
  */
 export function evaluateCel(expression: string, variables: Record<string, unknown>): { result: "pass" | "fail" | "error"; reason?: string } {
   try {
     // `prepare` also ranks a ladder's levels (§15.4): a level off the ladder throws, so the rule is an error.
-    const value = CEL_ENVIRONMENT.evaluate(prepare(expression, variables as unknown as CelContext), variables);
+    const value = CEL_ENVIRONMENT.evaluate(prepare(expression, variables), variables);
     if (typeof value !== "boolean") return { result: "error", reason: `rule did not return a boolean (got ${typeof value})` };
     return value ? { result: "pass" } : { result: "fail" };
   } catch (e) {
     return { result: "error", reason: (e as Error).message };
   }
-}
-
-export function evaluateRule(rule: Pick<ActionRule, "name" | "description" | "expression">, ctx: CelContext): RuleEvaluation {
-  try {
-    const value = CEL_ENVIRONMENT.evaluate(prepare(rule.expression, ctx), ctx as unknown as Record<string, unknown>);
-    if (typeof value !== "boolean") {
-      return { rule: rule.name, result: "error", reason: `rule did not return a boolean (got ${typeof value})` };
-    }
-    return value
-      ? { rule: rule.name, result: "pass" }
-      : { rule: rule.name, result: "fail", reason: rule.description ?? "constraint not satisfied" };
-  } catch (e) {
-    return { rule: rule.name, result: "error", reason: (e as Error).message };
-  }
-}
-
-/**
- * Does this rule govern this call (S13)? `appliesTo` names the tools it governs; absent, it governs
- * everything.
- */
-function governs(rule: Pick<ActionRule, "appliesTo">, ctx: CelContext): boolean {
-  if (!rule.appliesTo || rule.appliesTo.length === 0) return true;
-  const tool = ctx.executionParams?.tool;
-  return typeof tool === "string" && rule.appliesTo.includes(tool);
-}
-
-/**
- * Evaluate all rules; `allow` only if every rule that GOVERNS this call passes.
- *
- * Two S13 behaviours sit here:
- *
- *   - a rule the call is outside of (`appliesTo`) is recorded `skip` and does not decide;
- *   - a rule that governs the call and names `requires` DENIES when the call omits one of those
- *     parameters, rather than letting the limit be skipped. The old shape expressed the same
- *     intent as `!has(executionParams.p) || …`, which is the permissive direction: omit the
- *     parameter and the person's allowlist never runs.
- */
-export function evaluateRules(
-  rules: Pick<ActionRule, "name" | "description" | "expression" | "appliesTo" | "requires">[],
-  ctx: CelContext,
-): EvaluationResult {
-  const evaluations = rules.map((r): RuleEvaluation => {
-    if (!governs(r, ctx)) return { rule: r.name, result: "skip", reason: "tool not governed by this rule" };
-    const missing = (r.requires ?? []).find((param) => ctx.executionParams?.[param] === undefined);
-    if (missing !== undefined) {
-      return { rule: r.name, result: "fail", reason: `required_param_missing:${missing}` };
-    }
-    return evaluateRule(r, ctx);
-  });
-  const decision = evaluations.every((e) => e.result === "pass" || e.result === "skip") ? "allow" : "deny";
-  return { decision, evaluations };
 }

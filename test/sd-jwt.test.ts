@@ -3,10 +3,8 @@ import {
   generateEd25519Key,
   generateViaDID,
   VIA_PLATFORM_DID,
-  buildActionVersion,
-  buildActionReference,
-  wrapUserParamsWithAction,
-  buildMandate,
+  buildConsentMandate,
+  buildEvidence,
   buildSdJwtMandate,
   presentSdJwt,
   verifySdJwtPresentation,
@@ -26,26 +24,14 @@ beforeAll(async () => {
   const orgDid = generateViaDID("org", { uuid: "o" });
   const userDid = generateViaDID("user", { uuid: "u" });
 
-  const action = buildActionVersion({
-    $id: "urn:via:action:a1",
-    version: "1",
-    userParams: {
-      maxAmount: { type: "number", required: true, description: "cap" },
-      secretNote: { type: "string", required: false, description: "private" },
-    },
-    executionParams: { amount: { type: "number", required: true } },
-    rules: [{ name: "amt", conditions: [{ left: "executionParams.amount", operator: "<=", right: "userParams.maxAmount" }] }],
-  });
-
-  credential = buildMandate({
+  credential = buildConsentMandate({
     subjectOrg: orgDid,
     grantor: userDid,
+    scope: "humanos.credential.request",
     authorizedDIDs: ["did:web:verifier.example"],
-    action: buildActionReference(action, "https://api.humanos.tech/actions/a1"),
-    userParams: wrapUserParamsWithAction(action, { maxAmount: 500, secretNote: "do-not-reveal" }),
     validFrom: "2026-01-01T00:00:00.000Z",
-    description: { text: "Act within the pinned action.", lang: "en", author: "issuer" },
-    enforcement: "rules",
+    description: { text: "Share my signed policy with the verifier.", lang: "en", author: "grantor" },
+    evidence: [buildEvidence({ location: "https://api.humanos.tech/documents/policy.pdf", content: "the policy", mediaType: "application/pdf" })],
   });
 
   sdJwt = await buildSdJwtMandate({
@@ -64,33 +50,23 @@ describe("SD-JWT VC presentation (D-f)", () => {
     expect(sdJwt.split("~").length).toBeGreaterThan(1); // has disclosures
   });
 
-  it("discloses only the requested userParam; verifies with key binding", async () => {
-    const presentation = await presentSdJwt({
-      sdJwt,
-      holderPrivateKey: holder.privateKey,
-      disclose: { userParams: ["maxAmount"] }, // reveal maxAmount, hide secretNote
-      audience: "did:web:verifier.example",
-      nonce: "n-1",
-    });
-    const result = await verifySdJwtPresentation({
-      presentation,
-      issuerPublicKey: issuer.publicKey,
-      nonce: "n-1",
-      audience: "did:web:verifier.example",
-    });
-    expect(result.valid).toBe(true);
-    expect(result.nonce).toBe("n-1");
-    const mandate = (result.claims.credentialSubject as { mandate: { userParams?: Record<string, unknown>; action?: unknown } }).mandate;
-    expect(mandate.userParams?.maxAmount).toBeDefined(); // disclosed
-    expect(mandate.userParams?.secretNote).toBeUndefined(); // withheld
-    expect(mandate.action).toBeDefined(); // always present
+  it("discloses the evidence only when asked; verifies with key binding", async () => {
+    const present = (evidence: boolean, nonce: string) =>
+      presentSdJwt({ sdJwt, holderPrivateKey: holder.privateKey, disclose: { evidence }, audience: "did:web:verifier.example", nonce });
+    const shown = await verifySdJwtPresentation({ presentation: await present(true, "n-1"), issuerPublicKey: issuer.publicKey, nonce: "n-1", audience: "did:web:verifier.example" });
+    expect(shown.valid).toBe(true);
+    expect(shown.nonce).toBe("n-1");
+    expect(shown.claims.evidence).toEqual(credential.evidence); // disclosed
+    expect((shown.claims.credentialSubject as { mandate: { description?: unknown } }).mandate.description).toBeDefined(); // always present
+    const withheld = await verifySdJwtPresentation({ presentation: await present(false, "n-0"), issuerPublicKey: issuer.publicKey, nonce: "n-0", audience: "did:web:verifier.example" });
+    expect(withheld.claims.evidence).toBeUndefined();
   });
 
   it("rejects a replayed/wrong nonce", async () => {
     const presentation = await presentSdJwt({
       sdJwt,
       holderPrivateKey: holder.privateKey,
-      disclose: { userParams: ["maxAmount"] },
+      disclose: { evidence: true },
       audience: "did:web:verifier.example",
       nonce: "good",
     });
@@ -110,7 +86,7 @@ describe("SD-JWT VC presentation (D-f)", () => {
     const presentation = await presentSdJwt({
       sdJwt,
       holderPrivateKey: holder.privateKey,
-      disclose: { userParams: ["maxAmount"] },
+      disclose: { evidence: true },
       audience: "did:web:verifier.example",
       nonce: "n-3",
     });
@@ -130,7 +106,7 @@ describe("SD-JWT VC presentation (D-f)", () => {
     const presentation = await presentSdJwt({
       sdJwt,
       holderPrivateKey: holder.privateKey,
-      disclose: { userParams: ["maxAmount"] },
+      disclose: { evidence: true },
       audience: "did:web:verifier.example",
       nonce: "n-2",
     });

@@ -8,32 +8,31 @@
  * `in`; a typo is an authoring mistake. Both now deny.
  */
 import { describe, expect, it } from "vitest";
-import { evaluateRule, evaluateRules } from "../src/index.js";
+import { evaluateCel } from "../src/cel/evaluate.js";
 
-const ctx = (agent: Record<string, unknown>) => ({ userParams: {}, executionParams: {}, agent });
-const rule = (expression: string) => ({ name: "floor", description: "assurance floor", expression });
+const ctx = (agent: Record<string, unknown>) => ({ agent });
 
 describe("assuranceRank / accreditationRank fail closed", () => {
   it("ranks the ordinal axis it is for", () => {
-    expect(evaluateRule(rule('assuranceRank(agent.assurance) >= assuranceRank("device")'), ctx({ assurance: "hardware" }))).toMatchObject({ result: "pass" });
-    expect(evaluateRule(rule('assuranceRank(agent.assurance) >= assuranceRank("device")'), ctx({ assurance: "pop" }))).toMatchObject({ result: "fail" });
+    expect(evaluateCel('assuranceRank(agent.assurance) >= assuranceRank("device")', ctx({ assurance: "hardware" }))).toMatchObject({ result: "pass" });
+    expect(evaluateCel('assuranceRank(agent.assurance) >= assuranceRank("device")', ctx({ assurance: "pop" }))).toMatchObject({ result: "fail" });
   });
 
   it("refuses a CATEGORICAL axis instead of ranking it 0 >= 0", () => {
-    const r = evaluateRule(rule('assuranceRank(agent.runtime) >= assuranceRank("tee")'), ctx({ assurance: "pop", runtime: "none" }));
+    const r = evaluateCel('assuranceRank(agent.runtime) >= assuranceRank("tee")', ctx({ assurance: "pop", runtime: "none" }));
     expect(r.result).toBe("error");
     expect(r.reason).toContain("not on the ladder");
-    // …and the rule set therefore DENIES, where it used to allow everything.
-    expect(evaluateRules([rule('assuranceRank(agent.runtime) >= assuranceRank("tee")')], ctx({ runtime: "none" })).decision).toBe("deny");
+    // …and the rule therefore is no `pass`: it denies, where it used to allow everything.
+    expect(evaluateCel('assuranceRank(agent.runtime) >= assuranceRank("tee")', ctx({ runtime: "none" })).result).not.toBe("pass");
   });
 
   it("refuses a typo'd floor, and an absent value", () => {
-    expect(evaluateRule(rule('assuranceRank(agent.assurance) >= assuranceRank("hardwaer")'), ctx({ assurance: "hardware" })).result).toBe("error");
-    expect(evaluateRule(rule('assuranceRank(agent.assurance) >= assuranceRank("pop")'), ctx({})).result).toBe("error");
+    expect(evaluateCel('assuranceRank(agent.assurance) >= assuranceRank("hardwaer")', ctx({ assurance: "hardware" })).result).toBe("error");
+    expect(evaluateCel('assuranceRank(agent.assurance) >= assuranceRank("pop")', ctx({})).result).toBe("error");
   });
 
   it("holds for the accreditation ladder too", () => {
-    expect(evaluateRule(rule('accreditationRank(accreditation.level) >= accreditationRank("verified")'), { userParams: {}, executionParams: {}, accreditation: { level: "verified" } })).toMatchObject({ result: "pass" });
-    expect(evaluateRule(rule('accreditationRank(accreditation.level) >= accreditationRank("verified")'), { userParams: {}, executionParams: {}, accreditation: { level: "gold" } }).result).toBe("error");
+    expect(evaluateCel('accreditationRank(accreditation.level) >= accreditationRank("verified")', { accreditation: { level: "verified" } })).toMatchObject({ result: "pass" });
+    expect(evaluateCel('accreditationRank(accreditation.level) >= accreditationRank("verified")', { accreditation: { level: "gold" } }).result).toBe("error");
   });
 });

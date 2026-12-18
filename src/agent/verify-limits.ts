@@ -1,10 +1,9 @@
 /**
  * v0.4 §15 — one agent tool call under a policy of v0.4's shape: the proof once, the policy's limits, and a person's
- * mandate only where the policy leaves the call to one. `verifyAgentCall` decides every other policy.
+ * mandate only where the policy leaves the call to one.
  */
 import { jwkThumbprint } from "../crypto/p256.js";
 import { MAX_EXECUTIONS_REACHED, unsupportedCriticalExtension, verifyStamp } from "../mandate/build.js";
-import { isSupportedSpecVersion } from "../version.js";
 import { decideLimits, type LimitsDecision } from "../limits/decide.js";
 import { limitsPolicyAgentRuleIssues, limitsPolicyUnknownFields } from "../limits/policy.js";
 import { isLimitsMandate, limitsOf } from "../limits/mandate.js";
@@ -180,7 +179,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   if (!unproven && (typeof req.toolHash !== "string" || !req.toolHash)) return onLane("deny", { reason: "tool_changed", detail: "the call names no definition of the tool" });
 
   // v0.3 §16.7 A1–A6 + A8 — once, against the agent's own keys, over the authority the PoP names. The tool's own
-  // inputs are the params: a tool may name one `action` or `tool`, so v0.3's discriminator check does not run.
+  // inputs are the params: a tool may name one `action` or `tool`.
   const authority = req.mandateId ? { mandateId: req.mandateId } : { policy: req.policy };
   const pop = await verifyAgentBinding(
     { authorizedAgents: deps.candidates, pop: req.pop, verifier: deps.verifier.did, ...authority, action: req.tool, params: req.params, ...(unproven ? notProven : { toolHash: req.toolHash }) },
@@ -260,12 +259,8 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
 
   // The mandate's own authority (v0.3 §16.11 steps 1–4): its stamp first — a copy edited after issue verifies nothing.
   if (!(await verifyStamp(mandate, deps.resolvePublicKey)).valid) return refuse("credential_stamp_invalid");
-  // §15.7 — under a v0.4 policy only a mandate of §15.2's shape opens a tool. v0.3's has no list of tools, and its
-  // plain authorization would open them all: it does not count, and the agent is told what to ask for.
-  if (!isLimitsMandate(mandate)) {
-    if (isSupportedSpecVersion(mandate.specVersion)) return refuse("mandate_required", { tool: req.tool, ...(first.consent ? { consent: first.consent } : {}), ...(first.approvers !== undefined ? { approvers: first.approvers } : {}) });
-    return refuse("unsupported_spec_version");
-  }
+  // §15.7 — only a mandate of §15.2's shape opens a tool; one of any other version is refused (v0.4 §11.2).
+  if (!isLimitsMandate(mandate)) return refuse("unsupported_spec_version");
   const limits = limitsOf(mandate);
   if (!limits || typeof m.grantor !== "string") return refuse("unsupported_spec_version");
   if (unsupportedCriticalExtension(m, new Set())) return refuse("extension_unsupported");

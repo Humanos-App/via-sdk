@@ -1,7 +1,6 @@
 /**
  * v0.4 §15 — limits per tool. For an agent's tool call there is no VIAAction: each tool's limits are rules written
- * in the organization's policy and in the mandate a person accepted. v0.3's policy (`../policy`) and action
- * (`../action`) are untouched: a mandate says which it is by its `specVersion`, a policy by its shape (`isLimitsPolicy`).
+ * in the organization's policy and in the mandate a person accepted.
  */
 import type { MandateDescription } from "../types.js";
 import type { PolicyContext, ToolFill } from "../datalayer/policy.js";

@@ -46,7 +46,8 @@ export interface BuildSdJwtMandateInput {
 /** Issue the SD-JWT VC (Humanos-signed, all disclosures attached). */
 export async function buildSdJwtMandate(input: BuildSdJwtMandateInput): Promise<string> {
   const c = input.credential;
-  const userParams = c.credentialSubject.mandate.userParams;
+  // Chapter 7.6: each parameter is disclosable. Read by name: no mandate this SDK builds carries `userParams`.
+  const userParams = (c.credentialSubject.mandate as { userParams?: Record<string, unknown> }).userParams;
   const payload: Record<string, unknown> = {
     iss: c.issuer,
     vct: input.vct ?? VIA_VCT,

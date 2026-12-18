@@ -116,6 +116,7 @@ export function isLimitsMandate(credential: Pick<ViaMandateCredential, "specVers
 export function limitsOf(credential: ViaMandateCredential): MandateLimits | null {
   const m = credential.credentialSubject.mandate;
   if (!isLimitsMandate(credential) || !m.description || !Number.isInteger(m.maxExecutions) || !m.tools || typeof m.tools !== "object") return null;
-  if (m.action !== undefined || m.enforcement !== undefined || m.userParams !== undefined || m.stepUp !== undefined) return null;
+  const removed = m as unknown as Record<string, unknown>;
+  if (removed.action !== undefined || removed.enforcement !== undefined || removed.userParams !== undefined || removed.stepUp !== undefined) return null;
   return { description: m.description, maxExecutions: m.maxExecutions!, ...(m.rules ? { rules: m.rules } : {}), tools: m.tools };
 }

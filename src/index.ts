@@ -1,5 +1,5 @@
 /**
- * VIA Protocol SDK — the VIA Protocol v0.3 (the v0.4 draft on the `v04` branch).
+ * VIA Protocol SDK — the VIA Protocol v0.4, its first version.
  *
  * Functions-only: W3C VC 2.0, `eddsa-jcs-2022`, Ed25519 and P-256. No HTTP, DB, or KMS — all I/O
  * is injected. See DESIGN.md.
@@ -22,7 +22,7 @@ export {
   fromMultibaseBase58,
 } from "./crypto/encoding.js";
 export { canonicalizeRFC8785 } from "./crypto/canonicalize.js";
-export { sha256, sha256Hex, computeSRI, verifySRI, actionVersionPinSRI } from "./crypto/digest.js";
+export { sha256, sha256Hex, computeSRI, verifySRI } from "./crypto/digest.js";
 export { viaUrn, type ViaUrnType } from "./urn.js";
 export {
   generateEd25519Key,
@@ -89,78 +89,33 @@ export {
   type JsonWebKeyMethod,
 } from "./did/document.js";
 
-// Action & CEL
-export * from "./action/types.js";
+// CEL
 export {
-  validateParams,
-  validateExecutionParams,
-  validateUserParams,
-  validateConstants,
-  constantValues,
-  wrapUserParamsWithAction,
-  unwrapUserParamValues,
-  type WrappedUserParam,
-} from "./action/execution-params.js";
-export { operatorsByType, buildTypeResolver, buildMapValueResolver, generateCelExpression, celRef, expressionMismatches } from "./action/cel.js";
-export {
-  buildActionVersion,
-  actionPublishIssues,
-  actionToolIssues,
-  actionForIssues,
-  mandateMayPin,
-  policyMayName,
-  actionDigestSRI,
-  buildActionReference,
-  verifyActionReference,
-  type BuildActionVersionInput,
-} from "./action/build.js";
-export {
-  evaluateRule,
-  evaluateRules,
-  executionParamsRead,
-  constantsRead,
-  readsUserParams,
   validateCelExpression,
   CEL_EXPRESSION_MAX_LENGTH,
-  type CelContext,
   type RuleEvaluation,
-  type EvaluationResult,
 } from "./cel/evaluate.js";
 export { rewriteCelTimestamps } from "./cel/timestamps.js";
 
 // Mandate
 export {
-  buildMandate,
-  normalizeMandateStepUp,
-  // §20 — the mandate description (spec §20.1–§20.3)
   buildEvidence,
   MEDIA_TYPE_PATTERN,
   stampMandate,
   verifyStamp,
   validateMaxExecutions,
   EXT_MAX_EXECUTIONS,
-  EXT_SEMANTIC_REVIEW,
   unsupportedCriticalExtension,
   MAX_EXECUTIONS_REACHED,
-  type BuildMandateInput,
   type BuildEvidenceInput,
   type StampSigner,
   type ResolvePublicKey,
 } from "./mandate/build.js";
-export type {
-  DescriptionAuthor,
-  Enforcement,
-  MandateDescription,
-  MandateInitiator,
-  MandateStepUp,
-  StepUpTrigger,
-} from "./types.js";
+// §20 — the mandate description
+export type { DescriptionAuthor, MandateDescription, MandateInitiator } from "./types.js";
 export {
   DESCRIPTION_MAX_LENGTH,
   validateDescription,
-  validateMandateDescription,
-  enforcementOf,
-  enforcementFitsShape,
   descriptionOf,
   adoptDescription,
   mayWidenAuthority,
@@ -319,20 +274,9 @@ export {
   type RegProofPayload,
 } from "./agent/registration-proof.js";
 
-// Agent Binding (§16) — constraints (structured → CEL) + the verify path (A1–A8)
-export {
-  assertNoUnverifiedClientRefs,
-  unverifiedClientRefs,
-  UNVERIFIED_CLIENT_FIELDS,
-  constraintToRule,
-  constraintsToRules,
-  agentReasonForRule,
-  type Constraint,
-} from "./agent/constraints.js";
+// Agent Binding (§16) — the PoP checks (A1–A8)
 export {
   verifyAgentBinding,
-  verifyAgentDirect,
-  verifyAgentCall,
   projectAccreditation,
   ACCREDITATION_ENV_FIELDS,
   type AgentEnv,
@@ -340,10 +284,6 @@ export {
   type PopCheckDeps,
   type PopCheckResult,
   type AgentDirectDeps,
-  type AgentDirectResult,
-  type AgentCallRequest,
-  type AgentCallResult,
-  type AgentCallDeps,
   type HeldMandate,
   type SemanticReviewInput,
   type SemanticReviewVerdict,
@@ -352,7 +292,6 @@ export {
 
 // Agent Binding (§16) — audit (§16.9, signed VIAEvents). `EventSigner` now lives in event/build.js.
 export {
-  buildVerificationEvent,
   buildLimitsVerificationEvent,
   buildOutcomeEvent,
   outcomeParams,
@@ -478,13 +417,7 @@ export {
   type ActorAudit,
 } from "./actor/model.js";
 
-// The organization's policy (v0.3 §21)
-export * from "./policy/types.js";
-export { policyDefault, policyDigest, policyEntriesFor, policyPublishIssues, type GuardrailTools, type PolicyPublishContext } from "./policy/build.js";
-export { evaluatePolicy, policyReadsAuthorization, toolsNotLeftToMandate, type PolicyCall, type PolicyEvaluation, type PolicyEvaluationDeps } from "./policy/evaluate.js";
-
-
-// v0.4 §15 — limits per tool: the policy and the mandate without VIAAction. Not read by verify yet.
+// v0.4 §15 — limits per tool: the policy and the mandate without VIAAction.
 export * from "./limits/index.js";
 export { verifyLimitsCall, type LimitsCallRequest, type LimitsCallDeps, type LimitsCallResult } from "./agent/verify-limits.js";
 

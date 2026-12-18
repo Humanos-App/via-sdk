@@ -10,11 +10,7 @@ import {
   verifyAccreditation,
   accreditationRank,
   meetsAccreditation,
-  constraintsToRules,
-  evaluateRules,
-  agentReasonForRule,
   type Ed25519KeyPair,
-  type Constraint,
 } from "../src/index.js";
 
 const AGENT = "did:web:agents.acme.com:atlas-7";
@@ -277,7 +273,7 @@ describe("§18 O1–O4 + the ∧ composition", () => {
       return signEvent(edited as unknown as ViaEvent, { privateKey: key.privateKey, verificationMethod: vm });
     };
 
-    it.each([["0.2"], ["9.9"], [undefined]])("specVersion %s", async (marker) => {
+    it.each([["0.3"], ["0.2"], ["9.9"], [undefined]])("specVersion %s", async (marker) => {
       const acc = remarked(acmeVerified(), marker, registrar, VM_REG);
       const r = await verifyAccreditation({ agentDid: AGENT, accreditation: acc, affiliation: acmeLink() }, { resolvePublicKey, now });
       expect(r).toMatchObject({ ok: false, reason: "accreditation_signature_invalid" });
@@ -307,38 +303,5 @@ describe("§18 O1–O4 + the ∧ composition", () => {
     const r = await verifyAccreditation({ agentDid: AGENT, accreditation: direct }, { resolvePublicKey, now });
     expect(r).toMatchObject({ ok: false, reason: "accreditation_on_agent" });
     expect(r.accreditation.level).toBe("unverified");
-  });
-});
-
-describe("§18 O5 — CEL floors over operator.*", () => {
-  const CONSTRAINTS: Constraint[] = [
-    { type: "accreditation_required", min: "verified", whenAmountAbove: 100 },
-    { type: "accreditation_method_in", methods: ["kyb-registry", "eidas-high"] },
-  ];
-  const rules = constraintsToRules(CONSTRAINTS);
-  const evalWith = (accreditation: Record<string, unknown>, amount: number) =>
-    evaluateRules(rules, { userParams: {}, executionParams: { amount, action: "purchase" }, accreditation });
-
-  it("verified operator clears the floor on a high-value action", () => {
-    expect(evalWith({ level: "verified", method: "kyb-registry" }, 500).decision).toBe("allow");
-  });
-
-  it("unverified operator is blocked above the threshold → operator_insufficient", () => {
-    const r = evalWith({ level: "unverified" }, 500);
-    expect(r.decision).toBe("deny");
-    const failed = r.evaluations.find((e) => e.result !== "pass")!;
-    expect(agentReasonForRule(failed.rule)).toBe("accreditation_insufficient");
-  });
-
-  it("the floor does not fire below the threshold (guarded)", () => {
-    // method still matches, and the level floor is guarded by amount
-    expect(evalWith({ level: "unverified", method: "kyb-registry" }, 50).decision).toBe("allow");
-  });
-
-  it("a non-accepted method is rejected categorically", () => {
-    const r = evalWith({ level: "verified", method: "dns-challenge" }, 500);
-    expect(r.decision).toBe("deny");
-    const failed = r.evaluations.find((e) => e.rule.startsWith("accreditation_method_in"))!;
-    expect(failed.result).toBe("fail");
   });
 });

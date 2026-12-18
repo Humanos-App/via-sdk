@@ -17,10 +17,8 @@ import {
   policyActionHash,
   policyDigest,
   toolDefinitionHash,
-  verifyAgentCall,
   verifyEvent,
   verifyLimitsCall,
-  type AgentCallDeps,
   type BoundKey,
   type LimitsCallDeps,
   type LimitsPolicy,
@@ -90,13 +88,6 @@ describe("one policy in force, with no marker (§15.7, §15.7.1)", () => {
 
   it("decides a call with nothing said of a version the agent is under", async () => {
     expect(await call(NOW, deps())).toMatchObject({ decision: "allow" });
-  });
-
-  // @refusal
-  it("does not decide a policy of v0.4's shape as a v0.3 policy", async () => {
-    const d: AgentCallDeps = { verifier: { did: ORG }, resolvePublicKey: () => HUMANOS.publicKey, candidates: [bound()], policy: versionOf(policyOf()) as never, validateNonce: () => "ok", loadActionVersion: () => null, now };
-    const params = { tool: "search", q: "ana" };
-    await expect(verifyAgentCall({ agentDid: AGENT, policy: POLICY_URN, pop: await popFor(policyActionHash(POLICY_URN, "search", params)), action: "search", params }, d)).rejects.toThrow(/verifyLimitsCall/);
   });
 
   it("still reads a version stored with the marker a policy had before 2026-12-10, and decides under it", async () => {
