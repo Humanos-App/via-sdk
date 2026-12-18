@@ -15,6 +15,7 @@ import {
   jwkThumbprint,
   limitsActionHash,
   policyDigest,
+  projectAccreditation,
   reviewMandateRequest,
   stampMandate,
   toolDefinitionDigest,
@@ -308,6 +309,35 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     const foreign = issue({ authorizedAgents: [{ ...keyOf(other), did: "did:web:humanos.tech:agent:sales" }] });
     const theirs = { loadMandate: () => ({ mandate: foreign, record: { status: "ACTIVE" as const }, candidates: [{ ...keyOf(other), did: "did:web:humanos.tech:agent:sales" }] }) };
     expect(await underMandate({ amount: 100 }, theirs, foreign)).toMatchObject({ decision: "deny", reason: "agent_not_bound", credentialId: foreign.id });
+  });
+});
+
+// Moved from the v0.3 verifier's tests when it went: the proof's checks every v0.4 call still runs (verifyAgentBinding).
+describe("the agent's proof on a v0.4 call", () => {
+  // @invariant A5: a verifier with no nonce check is misconfigured, so it throws rather than deny the agent.
+  it("throws when no nonce check is wired", async () => {
+    await expect(underPolicy("stripe/list_refunds", { limit: 5 }, { validateNonce: undefined as never })).rejects.toThrow(/validateNonce/);
+  });
+
+  it("refuses a proof whose nonce was already used, `pop_replayed`", async () => {
+    expect(await underPolicy("stripe/list_refunds", { limit: 5 }, { validateNonce: () => "pop_replayed" })).toMatchObject({ decision: "deny", reason: "pop_replayed" });
+  });
+
+  it("refuses a key attested longer ago than its window, `attestation_stale`", async () => {
+    const stale = { ...keyOf(supportKey), maxAttestationStaleness: 60, verifiedAt: now.getTime() - 3_600_000 };
+    expect(await underPolicy("stripe/list_refunds", { limit: 5 }, { candidates: [stale] })).toMatchObject({ decision: "deny", reason: "attestation_stale" });
+  });
+
+  it("refuses a mandate whose agents could not be resolved, `actor_unresolvable`", async () => {
+    const unresolved = { loadMandate: () => ({ mandate, record: { status: "ACTIVE" as const } }) };
+    expect(await underMandate({ amount: 100 }, unresolved as never)).toMatchObject({ decision: "deny", reason: "actor_unresolvable" });
+  });
+
+  // @invariant A rule reads the four listed fields of an accreditation and nothing else a loader returned.
+  it("projects an accreditation's four fields and nothing else; none is `unverified`", () => {
+    const loaded = { level: "verified", method: "kyb", registrar: "did:web:registrar.example", verifiedAt: "2026-01-01T00:00:00.000Z", expiresAt: "2027-01-01T00:00:00.000Z", org: ORG, notes: null };
+    expect(projectAccreditation(loaded)).toEqual({ level: "verified", method: "kyb", registrar: "did:web:registrar.example", verifiedAt: "2026-01-01T00:00:00.000Z" });
+    expect(projectAccreditation({})).toEqual({ level: "unverified" });
   });
 });
 
