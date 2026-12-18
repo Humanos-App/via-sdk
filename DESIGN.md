@@ -1,7 +1,7 @@
 # via-sdk — Design
 
-A pure, functions-only TypeScript implementation of the VIA Protocol: v0.3 on `main`, the v0.4 draft on `v04`.
-The specification is the source of truth; section numbers below are v0.3's. Usage is in `README.md`, branches and
+A pure, functions-only TypeScript implementation of the VIA Protocol v0.4, its first version. The specification is
+the source of truth; a `§N` below is a draft's section number, until the SDK takes the chapters' words. Usage is in `README.md`, branches and
 releases in `CONTRIBUTING.md`.
 
 ## Principles
@@ -57,9 +57,9 @@ Both check the PoP once against the agent's keys and answer the `action_hash` it
 
 ## Versioning
 
-Every artifact carries `specVersion` (`VIA_SPEC_VERSION`, `"0.3"` on `main`); `detectSpecVersion()` reads it and
-anything unsupported reads as `unknown`. The package's own version is separate: `0.x` on npm's `latest` from `main`,
-`1.0.0-v04.N` on `next` from `v04`.
+Every artifact carries `specVersion` (`VIA_SPEC_VERSION`, `"0.4"`); `detectSpecVersion()` reads it and anything else
+reads as `unknown`, which every reader refuses. The package's own version is separate: `1.0.0-v04.N` on npm's `next`,
+from `v04`.
 
 ## Testing
 
