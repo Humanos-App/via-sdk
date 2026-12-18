@@ -14,6 +14,9 @@ import {
   buildEvent,
   buildChainedEvent,
   auditEventChain,
+  walkEventChain,
+  eventChainLink,
+  buildLimitsOutcomeEvent,
   signEvent,
   verifyEvent,
   type BuildEventInput,
@@ -156,3 +159,70 @@ describe("auditEventChain names each event's signer", () => {
   });
 });
 
+
+// v0.4 §15.11 (2026-12-18) — a field with no value is absent, never `null`. `null` is read only on an event already
+// signed with it: a first event's `previousEvent`.
+describe("a first event's previousEvent (v0.4 §15.11)", () => {
+  const signer = () => ({ privateKey: platform.privateKey, verificationMethod: VM });
+  const key = () => platform.publicKey;
+
+  it("is absent on an event marked 0.4, whether the caller passed null or nothing", () => {
+    const base = { subject: URN, event: "VERIFICATION_APPROVED", issuer: SIGNER_DID, specVersion: "0.4" } as unknown as BuildEventInput;
+    expect(buildEvent({ ...base, previousEvent: null }).credentialSubject).not.toHaveProperty("previousEvent");
+    expect(buildEvent(base).credentialSubject).not.toHaveProperty("previousEvent");
+    const chained = buildChainedEvent({ subject: URN, event: "VERIFICATION_APPROVED", specVersion: "0.4", previous: null, signer: signer() } as unknown as BuildChainedEventInput);
+    expect(chained.specVersion).toBe("0.4");
+    expect(chained.credentialSubject).not.toHaveProperty("previousEvent");
+    // The outcome of a call decided under a v0.4 policy, first on its chain.
+    const outcome = buildLimitsOutcomeEvent({ mandate: URN, outcome: "completed", decisionEvent: "urn:via:event:d-1", issuer: SIGNER_DID }, signer());
+    expect(outcome.specVersion).toBe("0.4");
+    expect(outcome.credentialSubject).not.toHaveProperty("previousEvent");
+  });
+
+  it("is still written on a 0.4 event that has a predecessor", () => {
+    const first = buildChainedEvent({ subject: URN, event: "VERIFICATION_APPROVED", specVersion: "0.4", previous: null, signer: signer() } as unknown as BuildChainedEventInput);
+    const second = buildChainedEvent({ subject: URN, event: "ACTION_COMPLETED", specVersion: "0.4", previous: first, signer: signer() } as unknown as BuildChainedEventInput);
+    expect(second.credentialSubject.previousEvent).toBe(eventChainLink(first));
+  });
+
+  // v0.3's output does not change: a v0.3 reader elsewhere may require the key.
+  it("is still `null` on an event marked 0.3", () => {
+    expect(buildEvent({ subject: URN, event: "ISSUE", issuer: SIGNER_DID, previousEvent: null }).credentialSubject.previousEvent).toBeNull();
+    const issue = buildChainedEvent({ subject: URN, event: "ISSUE", previous: null, signer: signer() });
+    expect(issue.specVersion).toBe("0.3");
+    expect(issue.credentialSubject).toHaveProperty("previousEvent", null);
+  });
+
+  it("reads absent and null alike on a first event, and the link is over what was signed", async () => {
+    const absent = buildChainedEvent({ subject: URN, event: "VERIFICATION_APPROVED", specVersion: "0.4", previous: null, signer: signer() } as unknown as BuildChainedEventInput);
+    const nulled = buildChainedEvent({ subject: URN, event: "ISSUE", previous: null, signer: signer() });
+    for (const first of [absent, nulled]) {
+      const next = buildChainedEvent({ subject: URN, event: "ACCEPT", previous: first, signer: signer() });
+      expect(await walkEventChain([first, next])).toEqual({ ok: true });
+      const audit = await auditEventChain(URN, [first, next], key);
+      expect(audit.ok).toBe(true);
+      expect(audit.events.map((e) => e.chainLinkValid)).toEqual([true, true]);
+    }
+    // Absent stays absent: the signature and the next event's link are over the event as signed, so a copy given
+    // a `null` it never carried is another document.
+    expect((await verifyEvent(absent, key)).valid).toBe(true);
+    const filled = { ...absent, credentialSubject: { ...absent.credentialSubject, previousEvent: null } };
+    expect((await verifyEvent(filled, key)).valid).toBe(false);
+    expect(eventChainLink(filled)).not.toBe(eventChainLink(absent));
+  });
+
+  // @refusal after the first, absent and `null` are a broken link, as they always were.
+  it("refuses a later event whose previousEvent is absent or null", async () => {
+    const first = buildChainedEvent({ subject: URN, event: "ISSUE", previous: null, signer: signer() });
+    for (const version of ["0.3", "0.4"] as const) {
+      const unlinked = buildChainedEvent({ subject: URN, event: "ACCEPT", specVersion: version, signer: signer() } as unknown as BuildChainedEventInput);
+      const nulled = buildChainedEvent({ subject: URN, event: "ACCEPT", specVersion: version, previous: null, signer: signer() } as unknown as BuildChainedEventInput);
+      for (const later of [unlinked, nulled]) {
+        expect(await walkEventChain([first, later])).toEqual({ ok: false, reason: "previousEvent_mismatch_at_1" });
+        const audit = await auditEventChain(URN, [first, later], key);
+        expect(audit.ok).toBe(false);
+        expect(audit.events[1]!.chainLinkValid).toBe(false);
+      }
+    }
+  });
+});

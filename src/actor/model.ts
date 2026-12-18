@@ -627,9 +627,12 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
     if (detail.assurance !== undefined && !isAssurance(detail.assurance)) return fail("invalid_assurance", i);
     if (detail.binding !== undefined && !isBinding(detail.binding)) return fail("invalid_binding", i);
 
-    // chain-link discipline: genesis previousEvent === null, else link to prior
-    if (cs.previousEvent === undefined) return fail("previous_event_missing", i);
-    if (cs.previousEvent !== prevLink) return fail("chain_link_broken", i);
+    // chain-link discipline: a chain's first event has no predecessor, every other links to the one before it.
+    // v0.4 §15.11 — a field with no value is absent, so a first event says "none" by carrying no `previousEvent`;
+    // one signed with `null` is read as written. Both mean first, for any version. After the first the link is
+    // not optional: absent is `previous_event_missing`, `null` is a broken link.
+    if (cs.previousEvent === undefined && prevLink !== null) return fail("previous_event_missing", i);
+    if ((cs.previousEvent ?? null) !== prevLink) return fail("chain_link_broken", i);
     prevLink = eventChainLink(e);
 
     if (!(ACTOR_EVENT_TYPES as readonly string[]).includes(kind)) return fail("unknown_event_type", i);
