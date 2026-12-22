@@ -258,6 +258,23 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     expect(await underMandate({ amount: 100 }, {}, sign(scoped))).toMatchObject({ decision: "deny", reason: "consent_invalid" });
   });
 
+  // @refusal 3.6 (decided 2026-12-21, Q14): the reviewer's verdict at issue is in the signed body, required on a
+  // mandate for an agent; `unavailable` when no reviewer answered is a verdict, and is read.
+  it("refuses a mandate for an agent that carries no review verdict", async () => {
+    const unreviewed = structuredClone(mandate);
+    delete (unreviewed as { proof?: unknown }).proof;
+    delete (unreviewed.credentialSubject.mandate as { review?: unknown }).review;
+    expect(await underMandate({ amount: 100 }, {}, sign(unreviewed))).toMatchObject({ decision: "deny", reason: "consent_invalid" });
+    const unknown = structuredClone(mandate);
+    delete (unknown as { proof?: unknown }).proof;
+    (unknown.credentialSubject.mandate as { review?: unknown }).review = { verdict: "maybe" };
+    expect(await underMandate({ amount: 100 }, {}, sign(unknown))).toMatchObject({ decision: "deny", reason: "consent_invalid" });
+    const down = structuredClone(mandate);
+    delete (down as { proof?: unknown }).proof;
+    (down.credentialSubject.mandate as { review?: unknown }).review = { verdict: "unavailable" };
+    expect(await underMandate({ amount: 100 }, {}, sign(down))).toMatchObject({ decision: "allow" });
+  });
+
   // The tool's own inputs are the params: one named `action` is an input, not v0.3's discriminator.
   it("takes an input named `action` as the tool's own", async () => {
     expect(await underMandate({ amount: 100, action: "full" })).toMatchObject({ decision: "allow" });
