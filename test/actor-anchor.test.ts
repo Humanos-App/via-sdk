@@ -97,7 +97,7 @@ describe("bootstrapAnchor: person (v0.3 §3.1/§16.14)", () => {
       previous: g,
       validFrom: "2026-09-12T11:00:00.000Z",
       // Re-anchoring to the organization's own key after the fact is exactly the rewrite §9.5 bars.
-      assurance: "pop", binding: "custodial", bootstrapAnchor: "api_key",
+      keyId: `${DID}#key-1`, assurance: "pop", binding: "custodial", bootstrapAnchor: "api_key",
       signer: { ...signer, created: "2026-09-12T11:00:00.000Z" },
     });
     const folded = foldActorChain([g, later]);

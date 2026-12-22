@@ -511,14 +511,16 @@ export function actorSummaryFloor(
  * (§11.2): an event of another version is refused, `unsupported_spec_version`, and an accreditation or an
  * affiliation naming its lapse `expiresAt` is refused, `accreditation_invalid` / `affiliation_invalid`, and `EXPIRE`,
  * `STEP_UP_APPROVED`, `STEP_UP_DECLINED` and `ACTOR_VERSION_SET` are no longer kinds, `unknown_event_type` — a record
- * an older fold wrote from such a chain is not a seed.
+ * an older fold wrote from such a chain is not a seed; 24 = an `ACTOR_AFFILIATED` on a person's chain is refused,
+ * `affiliation_invalid`, where it folded nothing (2.5, 2026-12-21, Q20), and an `ASSURANCE_UPDATED` without `keyId`
+ * is refused, `unknown_key`, where it was checked against the summary (2.7, 2026-12-21, E7).
  *
  * A stored record (a checkpoint) is only as current as the fold that wrote it. Seeding a fold from
  * one written by an older version would silently omit whatever the newer fold adds, so a
  * checkpointed read MUST seed only from a record written by this version and replay the whole
  * chain otherwise.
  */
-export const ACTOR_FOLD_VERSION = 23;
+export const ACTOR_FOLD_VERSION = 24;
 
 /** v0.4 §13.2 — an app as an organization's record holds it: the manifest version installed, and who took it. */
 export interface InstalledApp {
@@ -758,33 +760,25 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         break;
       }
       case "ASSURANCE_UPDATED": {
-        // With `keyId` (v0.3 §5 / §9.1bis): re-grade THAT key's own rung and leave the summary
-        // alone. This is the per-key downgrade path — a root that becomes distrusted lowers the
-        // key graded under it, and authorization reads the key, not the summary.
-        if (detail.keyId) {
-          const k = key(detail.keyId);
-          if (!k) return fail("unknown_key", i);
-          if (k.status === "revoked") return fail("key_already_revoked", i);
-          // DOWN only, on every field (§5): a rung is earned by evidence, and this event carries
-          // none. Lower or equal assurance and binding; the root kept or dropped, never named anew.
-          if (!regradeLowers(k, detail)) return fail("regrade_raises", i);
-          if (detail.assurance) k.assurance = detail.assurance as Assurance;
-          if (detail.binding) k.binding = detail.binding as Binding;
-          if (detail.root) k.root = String(detail.root);
-          else delete k.root;
-          k.verifiedAt = (detail.verifiedAt as string) ?? e.validFrom;
-          deriveSummary(subject); // the floor follows the re-graded key (§9.1bis rule 5)
-          break;
-        }
-        // Without `keyId` (v0.3 §9.1bis rule 6): a writer no longer emits it — the summary is derived
-        // from the keys, and a signed restatement of that derivation proves nothing. Chains written
-        // before carry it, and it is still checked: its values must be the floor (`summary_mismatch`),
-        // and the anchor is history, who let the actor in (§9.5) — naming another is refused. It
-        // changes nothing: with no usable key carrying a rung there is no floor, and no rung to set.
+        // It always names its key (2.7, 4.6; decided 2026-12-21, E7): it re-grades THAT key's own rung, and the
+        // summary follows from the keys. One without `keyId`, a signed restatement of the summary, is refused; the
+        // cut's rewrite (2026-12-18) leaves no chain with one. A root that becomes distrusted lowers the key graded
+        // under it, and authorization reads the key, not the summary.
+        if (typeof detail.keyId !== "string" || detail.keyId === "") return fail("unknown_key", i);
+        // The anchor is history, who let the actor in (§9.5): naming another is refused.
         if (detail.bootstrapAnchor !== undefined && detail.bootstrapAnchor !== subject.bootstrapAnchor) return fail("anchor_immutable", i);
-        const floor = actorSummaryFloor(subject.keys);
-        if (floor && (detail.assurance !== floor.assurance || detail.binding !== floor.binding)) return fail("summary_mismatch", i);
-        deriveSummary(subject);
+        const k = key(detail.keyId);
+        if (!k) return fail("unknown_key", i);
+        if (k.status === "revoked") return fail("key_already_revoked", i);
+        // DOWN only, on every field (§5): a rung is earned by evidence, and this event carries
+        // none. Lower or equal assurance and binding; the root kept or dropped, never named anew.
+        if (!regradeLowers(k, detail)) return fail("regrade_raises", i);
+        if (detail.assurance) k.assurance = detail.assurance as Assurance;
+        if (detail.binding) k.binding = detail.binding as Binding;
+        if (detail.root) k.root = String(detail.root);
+        else delete k.root;
+        k.verifiedAt = (detail.verifiedAt as string) ?? e.validFrom;
+        deriveSummary(subject); // the floor follows the re-graded key (§9.1bis rule 5)
         break;
       }
       case "RUNTIME_ATTESTED": {
@@ -917,10 +911,10 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         break;
       }
       case "ACTOR_AFFILIATED": {
-        // §3.4: on a person's (`user`) chain it is reserved — a person's affiliation is parked in
-        // v0.4 §12 — and folds nothing. An `operator` here would make §18.5 project the org's
-        // accreditation as the person's own.
-        if (subject.actorType === "user") break;
+        // 2.5: a person carries no affiliation — refused, as the reserved kinds are (decided 2026-12-21, Q20, in
+        // place of v0.3's "reserved, folds nothing"). A person's affiliation is parked (12.6); an `operator` here
+        // would project the organization's accreditation as the person's own.
+        if (subject.actorType === "user") return fail("affiliation_invalid", i);
         // set the operator POINTER to this org-signed event — never inline. §18 names the claim's
         // field, `credentialSubject.operator`.
         const op = (cs.operator ?? {}) as { org?: unknown; relation?: unknown; validUntil?: unknown };

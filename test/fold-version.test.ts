@@ -106,8 +106,7 @@ const GOLDEN: Record<string, ViaEvent[]> = {
     ["KEY_ADDED", { keyId: `${PERSON}#key-2`, publicKeyJwk: JWK("pk"), assurance: "device", binding: "self", webauthId: "wa-golden" }],
     ["KEY_ADDED", { keyId: `${PERSON}#key-3`, publicKeyMultibase: "z6MkChannel", assurance: "pop", binding: "custodial", carriedFrom: `${CHANNEL}#key-1` }],
     ["ALIAS_ADDED", { alias: CHANNEL, aliasReason: "merge" }],
-    // Reserved on a person's chain (v0.3 §3.4): a person's affiliation is parked in v0.4 §12.
-    ["ACTOR_AFFILIATED", { operator: { org: ORG, relation: "operates" } }, ORG],
+    // No ACTOR_AFFILIATED: a person carries none, and one is refused (2.5, 2026-12-21).
   ]),
   // Its only key revoked: no usable key carries a rung, so the actor has none (§9.1bis rule 5).
   noUsableKey: chain("did:web:humanos.tech:agent:golden-revoked", HUMANOS, [
