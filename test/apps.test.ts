@@ -253,7 +253,11 @@ describe("an app's manifest (§13.2)", () => {
     expect(issues((a) => { a.offers!.wallet!.requires = ["a_lawyer" as never]; })).toMatch(/`requires` names organization_profile/);
     expect(issues((a) => { a.tools!.implements[0]!.regions = ["US", "BR"]; })).toMatch(/narrow its family's, never widen/);
     expect(issues((a) => { a.service!.credentials = { holders: ["humanos"], per: "wallet" as never }; })).toMatch(/`service.credentials.per` is organization or agent/);
-    expect(issues((a) => { delete a.service!.credentials; })).toMatch(/`service.credentials` says whose account/);
+    // 8.4 (decided 2026-12-21, Q9): an app that uses an account states its `holders`; one that uses none carries no
+    // `service.credentials` at all, and that is no issue.
+    expect(issues((a) => { a.service!.credentials = { per: "organization" } as never; })).toMatch(/`service.credentials.holders` names humanos, customer or both/);
+    expect(issues((a) => { a.service!.credentials = { holders: [], per: "organization" }; })).toMatch(/`service.credentials.holders` names humanos, customer or both/);
+    expect(issues((a) => { delete a.service!.credentials; })).toBe("");
     expect(issues((a) => { a.listing!.terms = "https://crossmint.com.evil.example/terms"; })).toMatch(/`listing.terms` is not an https address under the app's `domains`/);
     expect(issues((a) => { a.listing!.pricing = "https://prices.example/crossmint"; })).toMatch(/`listing.pricing` is not an https address under the app's `domains`/);
     expect(issues((a) => { a.listing!.description = "x".repeat(4001); })).toMatch(/`listing.description` is text of at most 4000 characters/);
