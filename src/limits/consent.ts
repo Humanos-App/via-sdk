@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { EXT_MAX_EXECUTIONS } from "../mandate/build.js";
 import { validateDescription } from "../mandate/description.js";
 import { mandateBodyTermsDigest, type GrantorBinding } from "../grantor/binding.js";
+import { eventFieldsIssue } from "../event/build.js";
 import { VIA_PLATFORM_DID } from "../did/web.js";
 import { TYPE_VC, TYPE_VIA_MANDATE, VIA_CONTEXTS, type BitstringStatusListEntry, type EvidenceEntry, type Mandate, type MandateDescription, type MandateInitiator, type ViaEvent, type ViaMandateCredential } from "../types.js";
 import { authorizedDIDsOf, v04DescriptionIssues } from "./mandate.js";
@@ -125,8 +126,9 @@ export function isConsentMandate(credential: ViaMandateCredential): boolean {
 export function acceptedBinding(accept: ViaEvent, credential: ViaMandateCredential): GrantorBinding | null {
   const cs = accept?.credentialSubject as unknown as { id?: string; event?: string; grantorBinding?: GrantorBinding & { grantor?: string } } | undefined;
   if (!cs || cs.event !== "ACCEPT" || cs.id !== credential.id) return null;
-  const binding = cs.grantorBinding;
-  if (!binding || typeof binding !== "object") return null;
+  // Every `ACCEPT` carries a binding with its `method` and `verifiedAt` (3.9; decided 2026-12-21, Q21).
+  if (eventFieldsIssue(cs)) return null;
+  const binding = cs.grantorBinding!;
   // One grantor: a binding that names one must name that one. Several: each `ACCEPT` binds one of them, and says which.
   const grantors = consentGrantors(credential.credentialSubject.mandate.grantor) ?? [];
   if (binding.grantor === undefined ? grantors.length !== 1 : !grantors.includes(binding.grantor)) return null;

@@ -70,6 +70,7 @@ beforeAll(() => {
       subject: mandate.id,
       event: "ACCEPT",
       issuer: userDid,
+      grantorBinding: { grantor: userDid, method: "otp", channel: "email", verifiedAt: new Date().toISOString() },
       credential: mandate,
       previousEvent: computeSRI(canonicalizeRFC8785(issueEvent)),
     }),

@@ -134,6 +134,7 @@ export {
 // Events — the unified VIAEvent primitive (spec §0.5)
 export {
   buildEvent,
+  eventFieldsIssue,
   signEvent,
   verifyEvent,
   walkEventChain,

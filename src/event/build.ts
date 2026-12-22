@@ -208,6 +208,25 @@ export interface BuildEventInput extends EventFields {
 /** Fields no event carries: its signer is its `issuer` (4.1). A builder refuses them rather than write them. */
 const NOT_EVENT_FIELDS = ["actor", "role"] as const;
 
+/**
+ * A field a kind requires, missing: the code, or `null`. A writer refuses to build such an event and a reader refuses
+ * it (`verifyEvent`).
+ *  - `REVOKE` names why the mandate ended early, as a code (4.6; decided 2026-12-21, Q22). A code the reader does
+ *    not know is still a reason: it is shown, not refused (4.5).
+ *  - `ACCEPT` carries the grantor's binding, with how and when the person authenticated (3.9; decided 2026-12-21,
+ *    Q21): on a session the person signed in to earlier too, as that sign-in's `method` and `verifiedAt`.
+ */
+export function eventFieldsIssue(cs: { event?: string; reason?: unknown; grantorBinding?: unknown }): string | null {
+  if (cs.event === "REVOKE" && (typeof cs.reason !== "string" || cs.reason === "")) return "reason_required";
+  if (cs.event === "ACCEPT") {
+    const b = cs.grantorBinding as { method?: unknown; verifiedAt?: unknown } | undefined;
+    if (!b || typeof b !== "object" || typeof b.method !== "string" || typeof b.verifiedAt !== "string") {
+      return "grantor_binding_required";
+    }
+  }
+  return null;
+}
+
 /** A credential to content-bind against — a mandate, an event, or any VC-shaped object. */
 export type BindableCredential = Record<string, unknown> | object;
 
@@ -231,6 +250,8 @@ export function buildEvent(input: BuildEventInput): ViaEvent {
   }
   // Never defaulted: an event that says Humanos and is signed by someone else is refused by a verifier.
   if (!issuer) throw new Error("an event states its issuer — the DID that signs it");
+  const missing = eventFieldsIssue({ event, ...fields });
+  if (missing) throw new Error(`${event} refused: ${missing}`);
   const credentialDigest = given ?? (credential ? credentialDigestOf(credential) : undefined);
   // The kind's own fields, directly in credentialSubject (§2.0); an absent or empty value is left out.
   const detail = Object.fromEntries(
@@ -292,6 +313,8 @@ export async function verifyEvent(
   if (!isSupportedSpecVersion(event.specVersion)) return { valid: false, reason: "unsupported_spec_version" };
   // What was signed, not only who signed it: a correctly signed artifact of another kind is not an event.
   if (!Array.isArray(event.type) || !event.type.includes(TYPE_VIA_EVENT)) return { valid: false, reason: "type_invalid" };
+  const missing = eventFieldsIssue(event.credentialSubject as never);
+  if (missing) return { valid: false, reason: missing };
   let sigValid: boolean;
   try {
     const key = await resolvePublicKey(event.proof.verificationMethod);
@@ -476,8 +499,8 @@ export interface IssuanceInput {
   /** The proofless wire mandate (its `id` is the credential URN). */
   mandate: ViaMandateCredential;
   issuer: IssuanceParty;
-  /** Each grantor's decision, in order. */
-  grantors: (IssuanceParty & { accepted: boolean })[];
+  /** Each grantor's decision, in order. An `ACCEPT` carries the grantor's binding (3.9; decided 2026-12-21, Q21). */
+  grantors: (IssuanceParty & { accepted: boolean; grantorBinding?: GrantorBinding })[];
   stamp: { verificationMethod: string; privateKey: Uint8Array; at?: string };
 }
 
@@ -522,6 +545,7 @@ export function buildIssuanceEvents(input: IssuanceInput): IssuanceResult {
       subject: urn,
       event: g.accepted ? "ACCEPT" : "REJECT",
       issuer: g.actor,
+      ...(g.accepted && g.grantorBinding ? { grantorBinding: g.grantorBinding } : {}),
       credential: input.mandate as unknown as Record<string, unknown>,
       previous: prev,
       validFrom: g.at,

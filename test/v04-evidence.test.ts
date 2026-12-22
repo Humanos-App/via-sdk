@@ -332,6 +332,10 @@ describe("a person's consent under v0.4 (§15)", () => {
     // Another consent's ACCEPT, or terms that moved since, bind nothing.
     expect(acceptedBinding(accept, consent({ credentialId: "urn:via:credential:consent-2" }))).toBeNull();
     expect(acceptedBinding(accept, { ...c, validUntil: "2030-01-01T00:00:00.000Z" })).toBeNull();
+    // @refusal 3.9 (decided 2026-12-21, Q21): a binding that does not say when the person authenticated binds nothing.
+    const { verifiedAt: _t, ...undated } = binding as unknown as Record<string, unknown>;
+    const undatedAccept = { ...accept, credentialSubject: { ...accept.credentialSubject, grantorBinding: undated } } as unknown as typeof accept;
+    expect(acceptedBinding(undatedAccept, c)).toBeNull();
   });
 
   // Decided 2026-12-11 (Artur): several people may sign the one consent, as v0.3 has it.
