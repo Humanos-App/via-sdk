@@ -47,6 +47,22 @@ export function compareDecimals(a: ViaDecimal, b: ViaDecimal): number {
 }
 
 /**
+ * v0.4 §15.11 — `lowerTrim(x)`: a text with the white space at its ends removed, then lowercased. A rule over an
+ * input declared `format: "email"` or `"hostname"` compares both sides through it, so a block list is not passed
+ * by a capital letter or a trailing space.
+ *
+ * The lowercasing is Unicode's (`String.prototype.toLowerCase`, no locale), not ASCII's: an email's local part may
+ * hold letters outside ASCII, and `É@x.com` must meet `é@x.com`. That is why the engine's own `lowerAscii()` is not
+ * what a signed expression names: cel-js happens to run it as `toLowerCase`, but by CEL's definition it lowers
+ * A to Z only, and another verifier's engine would decide the same rule differently. `trim` is JavaScript's: Unicode
+ * white space and line ends. Anything but a text is an error, and an error denies.
+ */
+export function lowerTrim(value: unknown): string {
+  if (typeof value !== "string") throw new Error(`lowerTrim takes a text: got ${value === null ? "null" : typeof value}`);
+  return value.trim().toLowerCase();
+}
+
+/**
  * ISO datetimes use native instant semantics; finite JSON numbers keep their exact value.
  * Return dyn for every overload: cel-js otherwise infers the first overload's timestamp type
  * even for a numeric runtime argument and applies timestamp operators to a number.
@@ -55,6 +71,7 @@ export function compareDecimals(a: ViaDecimal, b: ViaDecimal): number {
 let CEL_ENVIRONMENT = new Environment({ unlistedVariablesAreDyn: true })
   .registerType("Decimal", { ctor: ViaDecimal, fields: {} })
   .registerFunction("decimal(dyn): Decimal", parseDecimal)
+  .registerFunction("lowerTrim(dyn): string", lowerTrim)
   .registerFunction("viaTimestamp(string): dyn", nativeTimestamp)
   .registerFunction("viaTimestamp(int): dyn", nativeTimestamp)
   .registerFunction("viaTimestamp(double): dyn", (value: number) => {

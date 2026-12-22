@@ -89,6 +89,22 @@ export function limitsUnprovenActionHash(authority: LimitsAuthority, action: str
   return computeSRI(canonicalizeRFC8785({ ...authorityOf(authority), action, params, toolUnproven: true }));
 }
 
+/**
+ * v0.4 §15.8 — `action_hash` for a signed call that names no tool definition by design: an outcome report
+ * (`report_outcome`, its params {@link limitsOutcomeParams}'s). Its input is
+ * `JCS({ mandate | policy, action, params, noTool: true })`: the mandate the reported call was made under, by its
+ * URN, or with none the policy.
+ *
+ * `noTool: true` is there because `{ policy, action, params }` alone is, byte for byte, v0.3 §21.4's input
+ * ({@link policyActionHash}): a report signed over it would also verify as a v0.3 call of a tool of that name, and
+ * the reverse. It is written under a mandate too, so the report has one form. With it the four inputs have four
+ * key sets (v0.3: `mandateId`, or no fourth member; a call: `toolDigest`; an unproven call: `toolUnproven`; this:
+ * `noTool`), and a proof made for one is never read as another's.
+ */
+export function limitsOutcomeActionHash(authority: LimitsAuthority, action: string, params: Record<string, unknown>): string {
+  return computeSRI(canonicalizeRFC8785({ ...authorityOf(authority), action, params, noTool: true }));
+}
+
 /** Exactly one of `mandate` and `policy`, and nothing else: what the signed input names. */
 function authorityOf(authority: LimitsAuthority): { mandate: string } | { policy: string } {
   const a = authority as { mandate?: unknown; policy?: unknown };

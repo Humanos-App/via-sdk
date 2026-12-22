@@ -7,7 +7,7 @@
  * (`inputsWithDefaults`). So a rule on `currency` cannot be passed by leaving `currency` out, and an exception
  * joined by OR still decides when the other side is absent.
  */
-import { DECIMAL_PATTERN, evaluateCel } from "../cel/evaluate.js";
+import { DECIMAL_PATTERN, evaluateCel, lowerTrim } from "../cel/evaluate.js";
 import { inputAt, parseInputPath, type InputKind } from "./tool.js";
 import type { JsonSchema, LimitCondition, LimitEvaluation, LimitOperator, LimitRule } from "./types.js";
 
@@ -186,33 +186,51 @@ function literal(value: unknown, kind: InputKind): string {
 const listOf = (value: unknown, kind: InputKind) => `[${(Array.isArray(value) ? value : [value]).map((v) => literal(v, kind)).join(", ")}]`;
 
 /** The kind a condition's `left` has: declared by the tool for an input, read off the value otherwise. */
-function kindFor(condition: LimitCondition, operand: LeftOperand, inputs: JsonSchema | undefined): { kind: InputKind; items?: InputKind } {
+function kindFor(condition: LimitCondition, operand: LeftOperand, inputs: JsonSchema | undefined): { kind: InputKind; items?: InputKind; format?: string } {
   if (operand.scope === "params") return inputAt(inputs, operand.path) ?? { kind: "unknown" };
   const sample = Array.isArray(condition.value) ? condition.value[0] : condition.value;
   return { kind: typeof sample === "number" ? "number" : typeof sample === "boolean" ? "boolean" : "text" };
+}
+
+/** §15.11 — the operators that compare a text with the rule's values, which an email or a host name takes folded. */
+const FOLDED_OPERATORS: readonly LimitOperator[] = ["==", "!=", "in", "not_in", "starts_with", "ends_with", "contains"];
+
+/**
+ * §15.11 — is this condition compared lowercased and trimmed? One on an input the tool declares `format: "email"`
+ * or `"hostname"`, itself or as a list's items (`emails[]`), under an operator that compares its text. A length is
+ * not: it measures the value as sent.
+ */
+function folded(condition: LimitCondition, operand: LeftOperand, format: string | undefined): boolean {
+  return operand.scope === "params" && format !== undefined && condition.measure === undefined && FOLDED_OPERATORS.includes(condition.operator);
 }
 
 function conditionExpression(condition: LimitCondition, inputs: JsonSchema | undefined): string {
   const operand = parseOperand(condition.left);
   if (!operand) throw new TypeError(`VIA: a rule's \`left\` names nothing: ${JSON.stringify(condition.left)}`);
   const left = access(operand);
-  const { kind, items } = kindFor(condition, operand, inputs);
+  const { kind, items, format } = kindFor(condition, operand, inputs);
   const of = kind === "list" ? (items ?? "unknown") : kind;
-  const typed = (ref: string, as: InputKind) => (as === "datetime" ? `timestamp(${ref})` : as === "decimal" ? `decimal(${ref})` : ref);
+  // §15.11 — both sides lowercased and trimmed: the input by `lowerTrim` when the rule runs, the rule's own values
+  // here, so the signed expression shows the values it compares with.
+  const fold = folded(condition, operand, format);
+  const typed = (ref: string, as: InputKind) => (fold ? `lowerTrim(${ref})` : as === "datetime" ? `timestamp(${ref})` : as === "decimal" ? `decimal(${ref})` : ref);
+  const written = (v: unknown) => (fold && typeof v === "string" ? lowerTrim(v) : v);
   const value = typed(left.ref, kind);
   const guards = [...left.guards];
-  let other: string;
+  let other: string | undefined;
+  let answer: Access | undefined;
   if (condition.right !== undefined) {
     const right = parseOperand(condition.right);
     if (!right) throw new TypeError(`VIA: a rule's \`right\` names nothing: ${JSON.stringify(condition.right)}`);
-    const answer = access(right);
+    answer = access(right);
     guards.push(...answer.guards);
     other = typed(answer.ref, kind);
-  } else {
-    other = "";
   }
-  const values = () => (condition.right !== undefined ? other : listOf(condition.value, of));
-  const one = () => (condition.right !== undefined ? other : literal(condition.value, of));
+  // A check's answer is read as it is; folded, each of its items is lowered as the rule runs (`item`), since it is
+  // not known when the rule is written.
+  const values = () => (answer ? (fold ? answer.ref : other!) : listOf(Array.isArray(condition.value) ? condition.value.map(written) : written(condition.value), of));
+  const one = () => other ?? literal(written(condition.value), of);
+  const item = (name: string) => (fold && answer ? `lowerTrim(${name})` : name);
 
   let comparison: string;
   const test = TEXT_TESTS[condition.operator];
@@ -222,15 +240,15 @@ function conditionExpression(condition: LimitCondition, inputs: JsonSchema | und
   } else {
     switch (condition.operator) {
       case "in":
-        comparison = `${value} in ${values()}`;
+      case "not_in": {
+        const held = fold && answer ? `${values()}.exists(v, ${value} == ${item("v")})` : `${value} in ${values()}`;
+        comparison = condition.operator === "in" ? held : `!(${held})`;
         break;
-      case "not_in":
-        comparison = `!(${value} in ${values()})`;
-        break;
+      }
       case "starts_with":
       case "ends_with":
       case "contains":
-        comparison = `${values()}.exists(s, ${left.ref}.${test}(s))`;
+        comparison = `${values()}.exists(s, ${fold ? value : left.ref}.${test}(${item("s")}))`;
         break;
       case "includes_all":
         comparison = of === "decimal" ? `${values()}.all(value, ${left.ref}.exists(item, decimal(item) == value))` : `${values()}.all(value, value in ${left.ref})`;
@@ -435,13 +453,14 @@ export function ruleIssues(rule: LimitRule, place: RulePlace): string[] {
     if (onAgent) issues.push(`${at}: ${onAgent}`);
     let kind: InputKind = "unknown";
     let items: InputKind | undefined;
+    let format: string | undefined;
     if (operand.scope === "params") {
       const declared = inputAt(place.inputs, operand.path);
       if (!declared) {
         issues.push(`${at}: the tool declares no such input`);
         continue;
       }
-      ({ kind, items } = declared);
+      ({ kind, items, format } = declared);
     }
     if (c.measure !== undefined) {
       const measured = c.measure === "length" ? kind === "text" : c.measure === "count" ? kind === "list" : false;
@@ -462,6 +481,11 @@ export function ruleIssues(rule: LimitRule, place: RulePlace): string[] {
     if (c.right === undefined && c.value !== undefined) {
       const wrong = operand.scope === "params" ? valueIssue(c, kind, items) : valueIssue(c, "unknown", undefined);
       if (wrong) issues.push(`${at}: ${wrong}`);
+      // §15.11 — an email or a host name is compared trimmed: a value of spaces alone would be the empty text,
+      // which every text starts with, ends with and contains.
+      else if (folded(c, operand, format) && c.operator in TEXT_TESTS && (Array.isArray(c.value) ? c.value : [c.value]).some((v) => typeof v === "string" && lowerTrim(v) === "")) {
+        issues.push(`${at}: \`${c.operator}\` takes a text that is more than spaces`);
+      }
     }
   }
   if (issues.length === 0) {

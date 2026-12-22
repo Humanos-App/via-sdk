@@ -259,11 +259,11 @@ export function kindOf(schema: JsonSchema | undefined): InputKind {
 }
 
 /**
- * §15.4 — what an input's path names in the tool's schema, read through {@link resolveSchema}: its kind, and, for a
- * list, its items' kind. Null when the tool declares no such input, or the path reads items of something that is
+ * §15.4 — what an input's path names in the tool's schema, read through {@link resolveSchema}: its kind, for a
+ * list its items' kind, and for a text declared an email or a host name that `format` (§15.11). Null when the tool declares no such input, or the path reads items of something that is
  * not a list.
  */
-export function inputAt(schema: JsonSchema | undefined, path: string): { kind: InputKind; items?: InputKind } | null {
+export function inputAt(schema: JsonSchema | undefined, path: string): { kind: InputKind; items?: InputKind; format?: FoldedFormat } | null {
   const steps = parseInputPath(path);
   if (!steps) return null;
   let at: JsonSchema | undefined = resolveSchema(schema, schema);
@@ -276,5 +276,15 @@ export function inputAt(schema: JsonSchema | undefined, path: string): { kind: I
     }
   }
   const kind = kindOf(at);
-  return kind === "list" ? { kind, items: kindOf(resolveSchema(schema, at?.items)) } : { kind };
+  if (kind === "list") return { kind, items: kindOf(resolveSchema(schema, at?.items)) };
+  const format = kind === "text" ? at?.format : undefined;
+  return isFoldedFormat(format) ? { kind, format } : { kind };
 }
+
+/**
+ * §15.11 — the formats of a text whose spelling is not its meaning: an address or a host name reads the same in
+ * capitals or with a space after it. A rule compares such an input lowercased and trimmed, on both sides.
+ */
+export const FOLDED_FORMATS = ["email", "hostname"] as const;
+export type FoldedFormat = (typeof FOLDED_FORMATS)[number];
+const isFoldedFormat = (format: unknown): format is FoldedFormat => (FOLDED_FORMATS as readonly unknown[]).includes(format);

@@ -92,6 +92,7 @@ export {
 // CEL
 export {
   validateCelExpression,
+  lowerTrim,
   CEL_EXPRESSION_MAX_LENGTH,
   type RuleEvaluation,
 } from "./cel/evaluate.js";
@@ -236,6 +237,7 @@ export {
   policyActionHash,
   limitsActionHash,
   limitsUnprovenActionHash,
+  limitsOutcomeActionHash,
   type LimitsAuthority,
   buildPoP,
   algForKey,

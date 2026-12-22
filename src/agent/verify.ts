@@ -2,7 +2,7 @@
 // with it:
 //  • verifyAgentBinding — the PoP identity checks A1–A6 + A8 (pure; returns the validated rung as an `agent.*` env).
 //    A7 (the rung floor) is a rule over `agent.*`, not a separate check (§16.8 / C1).
-import { actionHash, decodePoP, limitsActionHash, limitsUnprovenActionHash, policyActionHash, verifyPoPSignature } from "./pop.js";
+import { actionHash, decodePoP, limitsActionHash, limitsOutcomeActionHash, limitsUnprovenActionHash, policyActionHash, verifyPoPSignature } from "./pop.js";
 import { jwkThumbprint } from "../crypto/p256.js";
 import type { AccreditationRevocationReason } from "../operator/types.js";
 import { boundKeyVerifiedAtMs, type AgentReasonCode, type Assurance, type Binding, type BoundKey, type Root } from "./types.js";
@@ -42,6 +42,11 @@ export interface PopCheckInput {
   toolDigest?: string;
   /** v0.4 §15.7.2 — `true` for an agent that proves no definition: the proof is over `limitsUnprovenActionHash`. */
   toolUnproven?: true;
+  /**
+   * v0.4 §15.8 — `true` for a signed call that names no tool definition by design, an outcome report: the proof is
+   * over `limitsOutcomeActionHash`. Never together with `toolDigest` or `toolUnproven`.
+   */
+  noTool?: true;
 }
 export interface PopCheckDeps {
   /**
@@ -79,6 +84,11 @@ export interface PopCheckResult {
 /** §16.7 A1–A6 + A8 — decode, select the bound key, verify the signature, aud, nonce, action_hash, staleness. */
 export async function verifyAgentBinding(input: PopCheckInput, deps: PopCheckDeps): Promise<PopCheckResult> {
   requireNonceCheck(deps ?? {});
+  // One kind of call, one hash: a caller that says two kinds at once is miswired, and guessing one would let a
+  // proof made for the other pass. Thrown before the nonce is spent.
+  if (input.noTool === true && (input.toolDigest !== undefined || input.toolUnproven === true)) {
+    throw new TypeError("VIA: a call that names no tool (an outcome report) carries no toolDigest and no toolUnproven (v0.4 §15.8)");
+  }
   const d = decodePoP(input.pop); // A1: typ/alg/structure
   if (!d.ok || !d.payload || !d.jkt) return { ok: false, reason: d.reason ?? "pop_invalid" };
 
@@ -93,7 +103,9 @@ export async function verifyAgentBinding(input: PopCheckInput, deps: PopCheckDep
   if (nonce !== "ok") return { ok: false, reason: nonce as AgentReasonCode };
 
   const expected =
-    input.toolUnproven === true
+    input.noTool === true
+      ? limitsOutcomeActionHash(input.policy ? { policy: input.policy } : { mandate: input.mandateId! }, input.action, input.params)
+      : input.toolUnproven === true
       ? limitsUnprovenActionHash(input.policy ? { policy: input.policy } : { mandate: input.mandateId! }, input.action, input.params)
       : input.toolDigest !== undefined
       ? limitsActionHash(input.policy ? { policy: input.policy } : { mandate: input.mandateId! }, input.action, input.params, input.toolDigest)
