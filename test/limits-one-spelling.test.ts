@@ -336,3 +336,18 @@ describe("a time in a rule is text (6.4)", () => {
     expect(evaluateLimitRule(rule, { params: {}, agent: older }, { in: "policy" }).passed).toBe(false);
   });
 });
+
+// 6.5 (R1, confirmed 2026-12-21): a condition on `agent.did` beside others keeps `in` with one DID, as the exception
+// naming the agents that get it; alone in its rule, one value is written `==` as any other.
+describe("one DID on agent.did (R1)", () => {
+  const root: RulePlace = { document: "policy", root: true };
+  const one = { left: "agent.did", operator: "in", value: ["did:web:a"] } as const;
+  it("keeps `in` beside other conditions, and rewrites it alone", () => {
+    const beside = [one, { left: "agent.assurance", operator: ">=", value: "hardware" }] as LimitCondition[];
+    expect(signedConditions(beside)[0]).toMatchObject({ operator: "in", value: ["did:web:a"] });
+    expect(issues(beside, root)).toEqual([]);
+    expect(signedConditions([one as LimitCondition])[0]).toMatchObject({ operator: "==", value: "did:web:a" });
+    // Signed as written, without the issuer's rewrite, it is an issue.
+    expect(ruleIssues({ conditions: [one as LimitCondition], expression: 'agent.did in ["did:web:a"]' } as never, root).join()).toMatch(/with one value is written `==`/);
+  });
+});

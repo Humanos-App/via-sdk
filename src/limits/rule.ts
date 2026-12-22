@@ -285,8 +285,12 @@ function onAgentDid(condition: LimitCondition): boolean {
   return operand?.scope === "agent" && operand.path === "did";
 }
 
-/** A condition written `in` or `not_in` with exactly one value, which §15.11 signs as `==` or `!=`. */
-function oneValueList(condition: LimitCondition): boolean {
+/**
+ * A condition written `in` or `not_in` with exactly one value, which §15.11 signs as `==` or `!=`. A condition on
+ * `agent.did` beside others is the exception (R1, confirmed 2026-12-21): there it is an exception naming the agents
+ * that get it, and only `in` may say so. Alone in its rule, it is rewritten as any other.
+ */
+function oneValueList(condition: LimitCondition, conditions: number): boolean {
   return (
     !!condition &&
     (condition.operator === "in" || condition.operator === "not_in") &&
@@ -294,17 +298,17 @@ function oneValueList(condition: LimitCondition): boolean {
     condition.measure === undefined &&
     Array.isArray(condition.value) &&
     condition.value.length === 1 &&
-    !onAgentDid(condition)
+    !(onAgentDid(condition) && conditions > 1)
   );
 }
 
 /**
  * §15.11 — conditions as the issuer signs them: `in` with exactly one value is written `==`, and `not_in` as `!=`,
- * so one meaning signs one rule. A condition on `agent.did` is the exception and keeps `in` with one DID: §15.4
- * allows an exception no other form. Anything else is returned as it came.
+ * so one meaning signs one rule. A condition on `agent.did` beside other conditions is the exception and keeps `in`
+ * with one DID: §15.4 allows an exception no other form (6.5, R1). Anything else is returned as it came.
  */
 export function signedConditions(conditions: LimitCondition[]): LimitCondition[] {
-  return conditions.map((c) => (oneValueList(c) ? { ...c, operator: c.operator === "in" ? ("==" as const) : ("!=" as const), value: (c.value as unknown[])[0] } : c));
+  return conditions.map((c) => (oneValueList(c, conditions.length) ? { ...c, operator: c.operator === "in" ? ("==" as const) : ("!=" as const), value: (c.value as unknown[])[0] } : c));
 }
 
 /**
@@ -439,7 +443,7 @@ export function ruleIssues(rule: LimitRule, place: RulePlace): string[] {
       continue;
     }
     // §15.11 — one meaning signs one rule.
-    if (oneValueList(c)) {
+    if (oneValueList(c, rule.conditions.length)) {
       issues.push(`${at}: \`${c.operator}\` with one value is written \`${c.operator === "in" ? "==" : "!="}\``);
       continue;
     }
