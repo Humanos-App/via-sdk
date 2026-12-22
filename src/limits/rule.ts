@@ -9,6 +9,7 @@
  */
 import { DECIMAL_PATTERN, evaluateCel, lowerTrim } from "../cel/evaluate.js";
 import { inputAt, parseInputPath, type InputKind } from "./tool.js";
+import { isViaTime } from "./format.js";
 import type { JsonSchema, LimitCondition, LimitEvaluation, LimitOperator, LimitRule } from "./types.js";
 
 /** What a rule's condition may read besides the tool's inputs (§15.4). An input is written bare. */
@@ -57,6 +58,13 @@ export const OPERATORS_BY_KIND: Record<InputKind, readonly LimitOperator[]> = {
   object: [],
   unknown: [],
 };
+/**
+ * 6.4 (decided 2026-12-21, Q19) — the times a rule reads besides its inputs. Each, and every time a rule is compared
+ * with, is RFC 3339 text in UTC with milliseconds, so the same text compares in order and a rule runs again on the
+ * record as it ran on the call. A condition that compares one with a number is refused at publish or issue.
+ */
+export const RULE_TIMES: readonly string[] = ["agent.verifiedAt", "agent.runtime.at", "accreditation.verifiedAt"];
+
 /** What `agent.*`, `accreditation.*`, `context.*` and `checks.*` take: their kinds are not declared to a rule. */
 const SCOPED_OPERATORS: readonly LimitOperator[] = [...COMPARISONS, "in", "not_in"];
 
@@ -337,7 +345,7 @@ function valueIssue(condition: LimitCondition, kind: InputKind, items: InputKind
     of === "number" || of === "integer" ? typeof v === "number" && Number.isFinite(v) && (of === "number" || Number.isInteger(v))
     : of === "boolean" ? typeof v === "boolean"
     : of === "text" ? typeof v === "string"
-    : of === "datetime" ? typeof v === "string" && !Number.isNaN(Date.parse(v))
+    : of === "datetime" ? isViaTime(v)
     : of === "decimal" ? typeof v === "string" && DECIMAL_PATTERN.test(v)
     : isScalar(v);
   if (condition.measure) return Number.isInteger(value) && (value as number) >= 0 ? null : "a length or a count is compared with a whole number";
@@ -479,7 +487,8 @@ export function ruleIssues(rule: LimitRule, place: RulePlace): string[] {
       continue;
     }
     if (c.right === undefined && c.value !== undefined) {
-      const wrong = operand.scope === "params" ? valueIssue(c, kind, items) : valueIssue(c, "unknown", undefined);
+      const time = operand.scope !== "params" && RULE_TIMES.includes(`${operand.scope}.${operand.path}`);
+      const wrong = operand.scope === "params" ? valueIssue(c, kind, items) : valueIssue(c, time ? "datetime" : "unknown", undefined);
       if (wrong) issues.push(`${at}: ${wrong}`);
       // §15.11 — an email or a host name is compared trimmed: a value of spaces alone would be the empty text,
       // which every text starts with, ends with and contains.

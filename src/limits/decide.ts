@@ -9,6 +9,7 @@ import { leavesToAPerson, policyToolFor } from "./policy.js";
 import { unpinnedInput } from "./exact.js";
 import { evaluateLimitRule, ruleAppliesTo, ruleFailureCode, type RuleEnv } from "./rule.js";
 import { inputsWithDefaults, nameOnlyDigest, toolDefinitionDigest, undeclaredInput } from "./tool.js";
+import { asRuleTime } from "./format.js";
 import type { LimitEvaluation, LimitRule, LimitsPolicy, MandateLimits, ToolDefinition } from "./types.js";
 
 /** One call, as its limits read it. */
@@ -139,6 +140,8 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
     if (loaded && "denied" in loaded) return deny(String(loaded.reason));
     // An operator with no accreditation is the unverified tier (v0.3 §18.6); with no loader at all, the rule errors.
     accreditation = loaded ?? (deps.loadAccreditation ? { level: "unverified" } : undefined);
+    // 6.4 (decided 2026-12-21, Q19): `accreditation.verifiedAt` is read as RFC 3339 text, never a number.
+    if (accreditation?.verifiedAt !== undefined) accreditation = { ...accreditation, verifiedAt: asRuleTime(accreditation.verifiedAt) };
   }
   // §13.0 — a tool the policy knows by name only has no definition to read: its digest is its name's, its inputs unchecked.
   const nameOnly = entry?.nameOnly === true;

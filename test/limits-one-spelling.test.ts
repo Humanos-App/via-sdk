@@ -151,8 +151,10 @@ describe("a key's runtime (§15.11)", () => {
     const rule = buildRule([{ left: "agent.runtime.class", operator: "==", value: "tee" }]);
     const run = (agent: Record<string, unknown>) => evaluateLimitRule(rule, { params: {}, agent: limitsAgentEnv(agent) }, { in: "policy" }).passed;
     // The flat pair a v0.3 projection gives is rewritten for a v0.4 rule.
-    expect(limitsAgentEnv({ did: "did:a", runtime: "tee", runtimeAt: 1 })).toEqual({ did: "did:a", runtime: { class: "tee", at: 1 } });
-    expect(limitsAgentEnv({ did: "did:a", runtime: { class: "tee", at: 1 } })).toEqual({ did: "did:a", runtime: { class: "tee", at: 1 } });
+    // …and its time is text (6.4, Q19).
+    const at = "1970-01-01T00:00:00.001Z";
+    expect(limitsAgentEnv({ did: "did:a", runtime: "tee", runtimeAt: 1 })).toEqual({ did: "did:a", runtime: { class: "tee", at } });
+    expect(limitsAgentEnv({ did: "did:a", runtime: { class: "tee", at: 1 } })).toEqual({ did: "did:a", runtime: { class: "tee", at } });
     expect(limitsAgentEnv({ did: "did:a" })).toEqual({ did: "did:a" });
     expect(run({ did: "did:a", runtime: "tee", runtimeAt: 1 })).toBe(true);
     expect(run({ did: "did:a", runtime: "process" })).toBe(false);
@@ -300,5 +302,37 @@ describe("a tool's digest, worked (§15.3, T7)", () => {
   it("is another value for any other definition", () => {
     expect(toolDefinitionDigest({ ...DEFINITION, description: "Refund a charge" })).not.toBe(DIGEST);
     expect(toolDefinitionDigest({ ...DEFINITION, name: "create_refunds" })).not.toBe(DIGEST);
+  });
+});
+
+// 6.4 (decided 2026-12-21, Q19): a time in a rule, and every time a rule reads, is RFC 3339 text in UTC with
+// milliseconds, so the same text compares in order and a rule runs again on the record as it ran on the call.
+describe("a time in a rule is text (6.4)", () => {
+  const root: RulePlace = { document: "policy", root: true };
+  const AT = "2026-12-01T00:00:00.000Z";
+
+  // @refusal a time compared with a number, or written another way, is refused at publish or issue.
+  it.each(["agent.verifiedAt", "agent.runtime.at", "accreditation.verifiedAt"])("refuses `%s` compared with a number", (left) => {
+    expect(issues([{ left, operator: ">=", value: AT }], root)).toEqual([]);
+    expect(issues([{ left, operator: ">=", value: Date.parse(AT) }], root)).not.toEqual([]);
+    expect(issues([{ left, operator: ">=", value: "2026-12-01" }], root)).not.toEqual([]);
+    expect(issues([{ left, operator: ">=", value: "2026-12-01T01:00:00.000+01:00" }], root)).not.toEqual([]);
+  });
+
+  // @refusal an input of format date-time takes the same text.
+  it("refuses an input's time written with no milliseconds or an offset", () => {
+    const inputs: JsonSchema = { type: "object", properties: { due: { type: "string", format: "date-time" } } };
+    const at: RulePlace = { document: "policy", root: false, inputs };
+    expect(ruleIssues(buildRule([{ left: "due", operator: "<=", value: AT }], inputs), at)).toEqual([]);
+    expect(ruleIssues(buildRule([{ left: "due", operator: "<=", value: "2026-12-01T00:00:00Z" }], inputs), at)).not.toEqual([]);
+  });
+
+  it("gives a rule `agent.verifiedAt` as text, and compares it in order", () => {
+    const env = limitsAgentEnv({ did: "did:a", verifiedAt: Date.parse("2026-12-10T09:00:00.000Z") });
+    expect(env.verifiedAt).toBe("2026-12-10T09:00:00.000Z");
+    const rule = buildRule([{ left: "agent.verifiedAt", operator: ">=", value: AT }]);
+    expect(evaluateLimitRule(rule, { params: {}, agent: env }, { in: "policy" }).passed).toBe(true);
+    const older = limitsAgentEnv({ did: "did:a", verifiedAt: "2026-11-30T23:59:59.999Z" });
+    expect(evaluateLimitRule(rule, { params: {}, agent: older }, { in: "policy" }).passed).toBe(false);
   });
 });

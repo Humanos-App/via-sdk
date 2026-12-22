@@ -8,6 +8,7 @@ import { decideLimits, type LimitsDecision } from "../limits/decide.js";
 import { limitsPolicyAgentRuleIssues, limitsPolicyUnknownFields } from "../limits/policy.js";
 import { agentRefsOf, authorizedDIDsOf, isLimitsMandate, limitsOf } from "../limits/mandate.js";
 import { carriesRemovedBox } from "../limits/consent.js";
+import { asRuleTime } from "../limits/format.js";
 import { settleReview } from "../limits/review.js";
 import type { LimitEvaluation, LimitsPolicy, Review, ToolDefinition } from "../limits/types.js";
 import { NO_LAYER_CONTEXT, type CallLayerContext } from "../datalayer/policy.js";
@@ -129,8 +130,13 @@ export function effectiveRung(
  * `agent.runtime.at`. The flat pair a v0.3 projection gives (`runtime` a class, `runtimeAt` beside it) is rewritten.
  */
 export function limitsAgentEnv(agent: Record<string, unknown>): Record<string, unknown> {
-  const { runtime, runtimeAt, ...rest } = agent;
-  if (typeof runtime === "string") return { ...rest, runtime: { class: runtime, ...(runtimeAt !== undefined ? { at: runtimeAt } : {}) } };
+  const { runtime, runtimeAt, ...given } = agent;
+  // 6.4 (decided 2026-12-21, Q19): every time a rule reads is RFC 3339 text in UTC with milliseconds, never a number.
+  const rest = given.verifiedAt !== undefined ? { ...given, verifiedAt: asRuleTime(given.verifiedAt) } : given;
+  if (typeof runtime === "string") return { ...rest, runtime: { class: runtime, ...(runtimeAt !== undefined ? { at: asRuleTime(runtimeAt) } : {}) } };
+  if (runtime && typeof runtime === "object" && (runtime as { at?: unknown }).at !== undefined) {
+    return { ...rest, runtime: { ...(runtime as object), at: asRuleTime((runtime as { at: unknown }).at) } };
+  }
   return runtime !== undefined ? { ...rest, runtime } : rest;
 }
 

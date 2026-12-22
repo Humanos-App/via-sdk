@@ -30,6 +30,16 @@ export function viaTime(at: string | number | Date): string {
   return date.toISOString();
 }
 
+/** A time as a rule reads it (6.4; decided 2026-12-21, Q19): RFC 3339 text in UTC with milliseconds. A value that is no instant is left as it is. */
+export function asRuleTime(at: unknown): unknown {
+  if (typeof at !== "number" && typeof at !== "string" && !(at instanceof Date)) return at;
+  try {
+    return viaTime(at);
+  } catch {
+    return at;
+  }
+}
+
 /** §15.11 — is this text a time as v0.4 writes one: UTC, with milliseconds? */
 export function isViaTime(value: unknown): value is string {
   return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) && !Number.isNaN(Date.parse(value));
