@@ -230,6 +230,15 @@ describe("a kind's required fields", () => {
     expect(await verifyEvent(signedWithout(revoke, "reason"), key)).toEqual({ valid: false, reason: "reason_required" });
   });
 
+  // @refusal 1.8 (decided 2026-12-21, E6): an event without `proof` is refused as one whose signature does not verify.
+  it("refuses an event with no proof as one whose signature does not verify", async () => {
+    const revoke = buildEvent({ subject: URN, event: "REVOKE", issuer: SIGNER_DID, previousEvent: null, reason: "withdrawn" } as unknown as BuildEventInput);
+    const signed = signEvent(revoke, signer());
+    const forged = { ...signed, proof: { ...signed.proof!, proofValue: "z" + "1".repeat(80) } };
+    expect(await verifyEvent(revoke, key)).toEqual({ valid: false, reason: "signature_invalid" });
+    expect((await verifyEvent(forged as never, key)).reason).toBe("signature_invalid");
+  });
+
   // @refusal 3.9 (decided 2026-12-21, Q21): every ACCEPT carries how and when the person authenticated.
   it("refuses an ACCEPT without a binding, or one with no method or verifiedAt", async () => {
     const base = { subject: URN, event: "ACCEPT", issuer: BINDING.grantor, previousEvent: null } as unknown as BuildEventInput;

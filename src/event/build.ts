@@ -308,7 +308,8 @@ export async function verifyEvent(
   resolvePublicKey: (vmId: string) => Uint8Array | Promise<Uint8Array>,
   opts?: { credential?: BindableCredential },
 ): Promise<{ valid: boolean; reason?: string }> {
-  if (!event.proof) return { valid: false, reason: "event has no proof" };
+  // 1.8 (decided 2026-12-21, E6): `proof` is required; an event without one is refused as one whose signature does not verify.
+  if (!event.proof) return { valid: false, reason: "signature_invalid" };
   // 11.2 — an event of another version is refused before its signature is read.
   if (!isSupportedSpecVersion(event.specVersion)) return { valid: false, reason: "unsupported_spec_version" };
   // What was signed, not only who signed it: a correctly signed artifact of another kind is not an event.
