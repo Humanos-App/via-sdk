@@ -445,6 +445,12 @@ describe("the decision's signed event (§15.8)", () => {
     expect((await verifyEvent(ev, async () => HUMANOS.publicKey)).valid).toBe(true);
     expect(ev.credentialSubject.agent).toEqual({ keyId: `${SUPPORT}#key-1`, assurance: "device", binding: "self", verifiedAt: new Date(now.getTime() - 1000).toISOString() });
     expect(ev.credentialSubject.accreditation).toEqual({ level: "verified", method: "kyb-registry", registrar: "did:web:registrar.example" });
+    // 7.5 (decided 2026-12-21, Q15): `verifiedAt` is recorded too, as text, so a rule on it can be run again from the record.
+    const dated = buildLimitsVerificationEvent(
+      { result, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), params: { limit: 5 }, issuer: VERIFIER, popNonceRef: "n-1", accreditation: { level: "verified", method: "kyb-registry", verifiedAt: Date.parse("2026-07-08T11:00:00.000Z") } },
+      signer(),
+    );
+    expect(dated.credentialSubject.accreditation).toEqual({ level: "verified", method: "kyb-registry", verifiedAt: "2026-07-08T11:00:00.000Z" });
     // A key with a root names it; nothing is written `null` for one without.
     const rooted = buildLimitsVerificationEvent(
       { result: { ...result, agent: { ...result.agent!, assurance: "hardware", binding: "attested", root: "aws-nitro" } }, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), issuer: VERIFIER, popNonceRef: "n-1" },

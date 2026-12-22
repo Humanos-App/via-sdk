@@ -7,6 +7,7 @@
 import { buildEvent, signEvent, type EventFields, type EventSigner } from "../event/build.js";
 import type { ViaEvent } from "../types.js";
 import type { LimitsCallResult } from "./verify-limits.js";
+import { viaTime } from "../limits/format.js";
 
 /**
  * v0.4 §15.8 — the signed `VERIFICATION_APPROVED` / `VERIFICATION_DENIED` of a call decided under a v0.4 policy,
@@ -48,8 +49,11 @@ export function buildLimitsVerificationEvent(
     digestSRI?: string;
     /** The id of the key that made the call, where the result's own `agent.keyId` does not carry it. */
     keyId?: string;
-    /** §15.8 — the operator's accreditation as the decision read it. Written only where the proof held. */
-    accreditation?: { level: string; method?: string; registrar?: string };
+    /**
+     * §15.8 — the operator's accreditation as the decision read it. Written only where the proof held. `verifiedAt` is
+     * recorded too, as RFC 3339 text, since a rule may read it (7.5; decided 2026-12-21, Q15).
+     */
+    accreditation?: { level: string; method?: string; registrar?: string; verifiedAt?: string | number };
   } & Pick<EventFields, "client" | "affiliationRef">,
   signer: EventSigner,
 ): ViaEvent {
@@ -72,7 +76,14 @@ export function buildLimitsVerificationEvent(
           verifiedAt: new Date(agent.verifiedAt).toISOString(),
         },
         ...(accreditation
-          ? { accreditation: { level: accreditation.level, ...(accreditation.method ? { method: accreditation.method } : {}), ...(accreditation.registrar ? { registrar: accreditation.registrar } : {}) } }
+          ? {
+              accreditation: {
+                level: accreditation.level,
+                ...(accreditation.method ? { method: accreditation.method } : {}),
+                ...(accreditation.registrar ? { registrar: accreditation.registrar } : {}),
+                ...(accreditation.verifiedAt !== undefined ? { verifiedAt: viaTime(accreditation.verifiedAt) } : {}),
+              },
+            }
           : {}),
         ...(affiliationRef ? { affiliationRef } : {}),
         ...(result.actionHash ? { actionHash: result.actionHash } : {}),
