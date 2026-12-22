@@ -242,15 +242,20 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
   });
 
   // A mandate a pre-release build signed keeps the `context` box, and is read as it was written.
-  it("still reads a v0.4 mandate signed with the `context` box", async () => {
-    const before = structuredClone(mandate);
-    delete (before as { proof?: unknown }).proof;
-    const m = before.credentialSubject.mandate;
-    m.scope = "humanos.agent.tools";
+  // @refusal 3.3 (decided 2026-12-21, Q18.3): a mandate that still carries `scope` or the `context` box is refused,
+  // as a policy refuses a field it does not know: a limit where no verifier reads it would be skipped in silence.
+  it("refuses a mandate signed with `scope` or the `context` box", async () => {
+    const boxed = structuredClone(mandate);
+    delete (boxed as { proof?: unknown }).proof;
+    const m = boxed.credentialSubject.mandate;
     m.context = { authorizedDIDs: m.authorizedDIDs!, authorizedAgents: m.authorizedAgents as never };
     delete m.authorizedDIDs;
     delete m.authorizedAgents;
-    expect(await underMandate({ amount: 100 }, {}, sign(before))).toMatchObject({ decision: "allow", credentialId: mandate.id });
+    expect(await underMandate({ amount: 100 }, {}, sign(boxed))).toMatchObject({ decision: "deny", reason: "consent_invalid" });
+    const scoped = structuredClone(mandate);
+    delete (scoped as { proof?: unknown }).proof;
+    scoped.credentialSubject.mandate.scope = "humanos.agent.tools";
+    expect(await underMandate({ amount: 100 }, {}, sign(scoped))).toMatchObject({ decision: "deny", reason: "consent_invalid" });
   });
 
   // The tool's own inputs are the params: one named `action` is an input, not v0.3's discriminator.

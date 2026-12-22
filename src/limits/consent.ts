@@ -92,8 +92,17 @@ export function consentGrantors(grantor: unknown): string[] | null {
   return grantor as string[];
 }
 
+/**
+ * 3.3 (decided 2026-12-21, Q18.3) — a mandate, a consent or one for an agent, that still carries `scope` or a
+ * `context` box: refused `consent_invalid`, as a policy refuses a field it does not know. A limit written where no
+ * verifier reads it would be skipped in silence.
+ */
+export function carriesRemovedBox(mandate: unknown): boolean {
+  return !!mandate && typeof mandate === "object" && ("scope" in mandate || "context" in mandate);
+}
+
 /** What a v0.4 consent never carries: each is another kind of document, or a field v0.4 removed. */
-const NEVER = ["action", "userParams", "enforcement", "stepUp", "grantorBinding", "rules", "tools", "review", "reviewed", "criticalExtensions"] as const;
+const NEVER = ["scope", "context", "action", "userParams", "enforcement", "stepUp", "grantorBinding", "rules", "tools", "review", "reviewed", "criticalExtensions"] as const;
 
 /**
  * §15 — why a credential marked `0.4` is not a consent a verifier may accept as one; empty when it is. A mandate
@@ -105,7 +114,6 @@ export function consentIssues(credential: ViaMandateCredential): string[] {
   const m = credential.credentialSubject?.mandate as (Mandate & Record<string, unknown>) | undefined;
   if (!m || typeof m !== "object") return ["no mandate"];
   if (!consentGrantors(m.grantor)) issues.push("no grantor");
-  // `context` is read on a consent a pre-release build signed (before 2026-12-18); none is written.
   if (authorizedDIDsOf(credential).length === 0) issues.push("no authorizedDIDs");
   if (m.authorizedAgents !== undefined || m.context?.authorizedAgents !== undefined) issues.push("it binds an agent");
   for (const field of NEVER) if (m[field] !== undefined) issues.push(`it carries \`${field}\``);

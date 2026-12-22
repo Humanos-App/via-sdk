@@ -280,13 +280,19 @@ describe("a person's consent under v0.4 (§15)", () => {
   });
 
   // One a pre-release build signed keeps its `scope` and its `context` box, and is still verified.
-  it("is still verified when signed before, with a `scope` and the `context` box", async () => {
+  // @refusal 3.3 (decided 2026-12-21, Q18.3): `scope` or the `context` box is refused, not read.
+  it("is refused when it carries a `scope` or the `context` box", async () => {
     const c = consent();
-    const before = { ...c, proof: undefined, credentialSubject: { ...c.credentialSubject, mandate: { grantor: ANA, scope: "humanos.credential.request", context: { authorizedDIDs: [FIDELIDADE, ORG] } } } };
-    const restamped = stampMandate(before as never, { privateKey: HUMANOS.privateKey, verificationMethod: VM });
-    expect(consentIssues(restamped)).toEqual([]);
-    expect(await verify({ presentation: present(restamped) }, deps())).toMatchObject({ decision: "allow", specVersion: "0.4" });
-    expect(await verify({ presentation: present(restamped) }, deps({ verifier: { did: "did:web:other.example" } }))).toMatchObject({ decision: "deny", reason: "verifier_not_authorized" });
+    const shapes = [
+      { grantor: ANA, scope: "humanos.credential.request", context: { authorizedDIDs: [FIDELIDADE, ORG] } },
+      { grantor: ANA, authorizedDIDs: [FIDELIDADE, ORG], scope: "humanos.credential.request" },
+      { grantor: ANA, context: { authorizedDIDs: [FIDELIDADE, ORG] } },
+    ];
+    for (const mandate of shapes) {
+      const boxed = stampMandate({ ...c, proof: undefined, credentialSubject: { ...c.credentialSubject, mandate } } as never, { privateKey: HUMANOS.privateKey, verificationMethod: VM });
+      expect(consentIssues(boxed).length).toBeGreaterThan(0);
+      expect(await verify({ presentation: present(boxed) }, deps())).toMatchObject({ decision: "deny", reason: "consent_invalid" });
+    }
   });
 
   it("is verified at a presentation with nothing to evaluate, and reports no enforcement", async () => {

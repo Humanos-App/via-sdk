@@ -7,6 +7,7 @@ import { MAX_EXECUTIONS_REACHED, unsupportedCriticalExtension, verifyStamp } fro
 import { decideLimits, type LimitsDecision } from "../limits/decide.js";
 import { limitsPolicyAgentRuleIssues, limitsPolicyUnknownFields } from "../limits/policy.js";
 import { agentRefsOf, authorizedDIDsOf, isLimitsMandate, limitsOf } from "../limits/mandate.js";
+import { carriesRemovedBox } from "../limits/consent.js";
 import { settleReview } from "../limits/review.js";
 import type { LimitEvaluation, LimitsPolicy, Review, ToolDefinition } from "../limits/types.js";
 import { NO_LAYER_CONTEXT, type CallLayerContext } from "../datalayer/policy.js";
@@ -306,6 +307,8 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   if (!(await verifyStamp(mandate, deps.resolvePublicKey)).valid) return refuse("credential_stamp_invalid");
   // §15.7 — only a mandate of §15.2's shape opens a tool; one of any other version is refused (v0.4 §11.2).
   if (!isLimitsMandate(mandate)) return refuse("unsupported_spec_version");
+  // 3.3 (decided 2026-12-21, Q18.3): a mandate that still carries `scope` or a `context` box.
+  if (carriesRemovedBox(m)) return refuse("consent_invalid");
   const limits = limitsOf(mandate);
   // §15.8 — a mandate for an agent that lacks what §15.2 requires.
   if (!limits || typeof m.grantor !== "string") return refuse("consent_invalid");
