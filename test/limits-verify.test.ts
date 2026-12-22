@@ -113,6 +113,26 @@ const underMandate = async (params: Record<string, unknown>, over: Partial<Limit
 };
 const reviewer = (verdict: SemanticReviewVerdict["verdict"]) => async () => ({ verdict, reviewer: { id: "reys", version: "5" } });
 
+// @invariant 7.4 (decided 2026-12-21, Q7): the proof is checked before the policy. Nothing is evaluated for a caller not
+// yet proven, and no refusal tells it what the policy holds: a tool it does not name, one under `mandate` and one it
+// allows all answer `pop_invalid`, never `tool_not_covered` against `mandate_required`.
+describe("the proof before the policy (7.4)", () => {
+  it("refuses a call whose proof fails with the same code, whatever the policy holds for the tool", async () => {
+    const forged = async (tool: string, params: Record<string, unknown>, digest: string) =>
+      verifyLimitsCall({ agentDid: SUPPORT, policy: POLICY_URN, pop: await popFor(limitsActionHash({ policy: POLICY_URN }, tool, { ...params, tampered: true }, digest)), tool, params, toolDigest: digest }, deps());
+    const answers = await Promise.all([
+      forged(TOOL, { amount: 10 }, held(TOOL)), // under `mandate`
+      forged("stripe/list_refunds", { limit: 5 }, held("stripe/list_refunds")), // allowed
+      forged("crm/delete_everything", {}, "sha256-unnamed"), // not named: the policy's default
+    ]);
+    for (const a of answers) {
+      expect(a).toMatchObject({ decision: "deny" });
+      expect(a.reason).not.toMatch(/tool_not_covered|mandate_required|tool_denied|tool_changed/);
+    }
+    expect(new Set(answers.map((a) => a.reason)).size).toBe(1);
+  });
+});
+
 describe("a v0.4 mandate (§15.2, §15.7)", () => {
   it("is marked 0.4, lists its tools, and carries no action and no enforcement", () => {
     expect(mandate.specVersion).toBe("0.4");
