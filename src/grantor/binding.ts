@@ -7,6 +7,8 @@
 // passkey thumbprint, which §3.6 forbids; the grantor DID is the person's actor DID and
 // the passkey is one of that actor's keys (`KEY_ADDED`, §16.3bis). `cnf.jkt` selects it.
 import { actionHash } from "../agent/pop.js";
+import { canonicalizeRFC8785 } from "../crypto/canonicalize.js";
+import { computeSRI } from "../crypto/digest.js";
 import { jwkThumbprint, type Jwk } from "../crypto/p256.js";
 import { verifyWebauthnAssertion, type WebauthnAssertionInput } from "../crypto/webauthn.js";
 import { fromBase64Url } from "../crypto/encoding.js";
@@ -187,12 +189,21 @@ export function mandateBodyTermsDigest(credential: {
   credentialSubject: { id: string; mandate: Record<string, unknown> };
 }): string {
   const { grantor: _g, grantorBinding: _b, ...terms } = credential.credentialSubject.mandate;
-  return actionHash(`grant:${credential.id}`, "grant", {
-    subject: credential.credentialSubject.id,
-    mandate: terms,
-    ...(credential.validFrom ? { validFrom: credential.validFrom } : {}),
-    ...(credential.validUntil ? { validUntil: credential.validUntil } : {}),
-  });
+  // 3.9 (decided 2026-12-21, E2): the input has the names of the agent's proof (7.2), `mandate` and `tool`, in place of
+  // v0.3's `mandateId` and `action`: one shape for everything signed over a mandate. An approval signed before the
+  // change is checked against its original, read-only, with v0.3's names.
+  return computeSRI(
+    canonicalizeRFC8785({
+      mandate: `grant:${credential.id}`,
+      tool: "grant",
+      params: {
+        subject: credential.credentialSubject.id,
+        mandate: terms,
+        ...(credential.validFrom ? { validFrom: credential.validFrom } : {}),
+        ...(credential.validUntil ? { validUntil: credential.validUntil } : {}),
+      },
+    }),
+  );
 }
 
 /**
