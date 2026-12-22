@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildRule,
+  unscannedOf,
   coversKind,
   decideLimits,
   escapeTokenBrackets,
@@ -158,5 +159,15 @@ describe("`token_unfilled`, and a call's context (§14.5, §14.8)", () => {
     const none = await send();
     expect(none).toMatchObject({ outcome: "deny", reason: "rule_failed" });
     expect(none.evaluations.map((e) => [e.passed, e.reason])).toEqual([[false, undefined], [false, undefined]]); // a value was there to read: no error
+  });
+});
+
+// 9.2 (decided 2026-12-21, Q18.1): a policy that does not say `unscanned` sends an unscannable part.
+describe("unscanned", () => {
+  it("is `send` when the policy says nothing, and the policy's own setting otherwise", () => {
+    expect(unscannedOf(undefined)).toBe("send");
+    expect(unscannedOf({})).toBe("send");
+    expect(unscannedOf({ unscanned: "refuse" })).toBe("refuse");
+    expect(unscannedOf({ unscanned: "send" })).toBe("send");
   });
 });
