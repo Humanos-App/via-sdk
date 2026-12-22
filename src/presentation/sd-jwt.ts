@@ -9,10 +9,9 @@ import type { ViaMandateCredential } from "../types.js";
 /**
  * SD-JWT VC selective-disclosure presentation (spec §0.7.2, D-f — additive).
  *
- * Ed25519 / `typ: dc+sd-jwt`. `userParams` (per key) and `evidence` are
- * selectively disclosable; `action`, `scope`, `grantor`, `context` are always
- * present. A presentation MUST disclose the `userParams` its action rules
- * reference, else CEL fails at verify.
+ * Ed25519 / `typ: dc+sd-jwt`. Each `evidence` entry is disclosable, and nothing else is (7.6; decided 2026-12-21,
+ * E5): what a verifier decides a call with (the tools, their rules, the words, the agents, `maxCalls`, the dates) is
+ * always shown, and `evidence` lies outside what a passkey signs, so the person's own signature still checks.
  */
 export const VIA_VCT = "https://via.humanos.tech/vct/mandate";
 export const SD_JWT_TYP = "dc+sd-jwt";
@@ -46,8 +45,6 @@ export interface BuildSdJwtMandateInput {
 /** Issue the SD-JWT VC (Humanos-signed, all disclosures attached). */
 export async function buildSdJwtMandate(input: BuildSdJwtMandateInput): Promise<string> {
   const c = input.credential;
-  // Chapter 7.6: each parameter is disclosable. Read by name: no mandate this SDK builds carries `userParams`.
-  const userParams = (c.credentialSubject.mandate as { userParams?: Record<string, unknown> }).userParams;
   const payload: Record<string, unknown> = {
     iss: c.issuer,
     vct: input.vct ?? VIA_VCT,
@@ -63,11 +60,8 @@ export async function buildSdJwtMandate(input: BuildSdJwtMandateInput): Promise<
     ...(c.credentialStatus ? { credentialStatus: c.credentialStatus } : {}),
   };
 
-  const frame: Record<string, unknown> = {};
-  if (userParams && Object.keys(userParams).length > 0) {
-    frame.credentialSubject = { mandate: { userParams: { _sd: Object.keys(userParams) } } };
-  }
-  if (c.evidence) frame._sd = ["evidence"];
+  // 7.6: each `evidence` entry is its own disclosure; nothing else is one.
+  const frame: Record<string, unknown> = c.evidence?.length ? { evidence: { _sd: c.evidence.map((_, i) => i) } } : {};
 
   const sd = new SDJwtInstance<Record<string, unknown>>({
     signer: edSigner(input.issuerPrivateKey),
@@ -85,7 +79,8 @@ export interface PresentSdJwtInput {
   sdJwt: string;
   /** Holder (agent) raw Ed25519 private key — signs the KB-JWT. */
   holderPrivateKey: Uint8Array;
-  disclose: { userParams?: string[]; evidence?: boolean };
+  /** Which `evidence` entries to show: all of them (`true`), none, or those at the indexes listed (7.6). */
+  disclose: { evidence?: boolean | number[] };
   audience: string;
   nonce: string;
   iat?: number;
@@ -93,13 +88,10 @@ export interface PresentSdJwtInput {
 
 /** Derive a selectively-disclosed presentation + key-binding JWT. */
 export async function presentSdJwt(input: PresentSdJwtInput): Promise<string> {
-  const frame: Record<string, unknown> = {};
-  if (input.disclose.userParams?.length) {
-    frame.credentialSubject = {
-      mandate: { userParams: Object.fromEntries(input.disclose.userParams.map((k) => [k, true])) },
-    };
-  }
-  if (input.disclose.evidence) frame.evidence = true;
+  // `true`: every disclosure, which are the evidence entries alone (no frame); a list: those entries; else none.
+  const shown = input.disclose.evidence;
+  const frame: Record<string, unknown> | undefined =
+    shown === true ? undefined : Array.isArray(shown) && shown.length ? { evidence: Object.fromEntries(shown.map((i) => [i, true])) } : {};
 
   const holderSd = new SDJwtInstance<Record<string, unknown>>({
     kbSigner: edSigner(input.holderPrivateKey),
@@ -108,7 +100,7 @@ export async function presentSdJwt(input: PresentSdJwtInput): Promise<string> {
     hashAlg: "sha-256",
     saltGenerator: sdSalt,
   });
-  return holderSd.present(input.sdJwt, frame as PresentationFrame<Record<string, unknown>>, {
+  return holderSd.present(input.sdJwt, frame as PresentationFrame<Record<string, unknown>> | undefined, {
     kb: { payload: { aud: input.audience, nonce: input.nonce, iat: input.iat ?? nowSeconds() } },
   });
 }

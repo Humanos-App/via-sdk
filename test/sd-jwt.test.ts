@@ -57,8 +57,33 @@ describe("SD-JWT VC presentation (D-f)", () => {
     expect(shown.nonce).toBe("n-1");
     expect(shown.claims.evidence).toEqual(credential.evidence); // disclosed
     expect((shown.claims.credentialSubject as { mandate: { description?: unknown } }).mandate.description).toBeDefined(); // always present
+    // Each entry is its own disclosure (7.6): withheld, the list is there and empty.
     const withheld = await verifySdJwtPresentation({ presentation: await present(false, "n-0"), issuerPublicKey: issuer.publicKey, nonce: "n-0", audience: "did:web:verifier.example" });
-    expect(withheld.claims.evidence).toBeUndefined();
+    expect(withheld.claims.evidence).toEqual([]);
+  });
+
+  // 7.6 (decided 2026-12-21, E5): each `evidence` entry is disclosable, and nothing else is.
+  it("discloses each evidence entry on its own, and nothing but evidence", async () => {
+    const two = buildConsentMandate({
+      subjectOrg: generateViaDID("org", { uuid: "o2" }),
+      grantor: generateViaDID("user", { uuid: "u2" }),
+      authorizedDIDs: ["did:web:verifier.example"],
+      validFrom: "2026-01-01T00:00:00.000Z",
+      description: { text: "Share two documents.", lang: "en", author: "grantor" },
+      evidence: [
+        buildEvidence({ location: "https://api.humanos.tech/documents/a.pdf", content: "a", mediaType: "application/pdf" }),
+        buildEvidence({ location: "https://api.humanos.tech/documents/b.pdf", content: "b", mediaType: "application/pdf" }),
+      ],
+    });
+    const issued = await buildSdJwtMandate({ credential: two, issuerPrivateKey: issuer.privateKey, issuerVerificationMethod: `${VIA_PLATFORM_DID}#key-1`, holderPublicKey: holder.publicKey });
+    // One disclosure per entry, and no other: everything a verifier decides with is in the signed payload itself.
+    expect(issued.split("~").filter(Boolean).length - 1).toBe(2);
+    const payload = JSON.parse(fromUtf8(fromBase64Url(issued.split("~")[0]!.split(".")[1]!))) as Record<string, unknown>;
+    expect(payload.credentialSubject).toEqual(two.credentialSubject);
+    expect(JSON.stringify(payload.credentialSubject)).not.toContain("_sd");
+    const second = await presentSdJwt({ sdJwt: issued, holderPrivateKey: holder.privateKey, disclose: { evidence: [1] }, audience: "did:web:verifier.example", nonce: "n-5" });
+    const read = await verifySdJwtPresentation({ presentation: second, issuerPublicKey: issuer.publicKey, nonce: "n-5", audience: "did:web:verifier.example" });
+    expect(read.claims.evidence).toEqual([two.evidence![1]]);
   });
 
   it("rejects a replayed/wrong nonce", async () => {
