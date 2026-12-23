@@ -195,7 +195,7 @@ export interface BuildEventInput extends EventFields {
    */
   issuer: string;
   validFrom?: string;
-  /** SRI of the prior event in the chain (null at its first event). */
+  /** SRI of the prior event in the chain; `null` at its first event, which a `"0.4"` event then leaves out (v0.4 §15.11). */
   previousEvent?: string | null;
   /**
    * Content-bound: the credential to hash (e.g. a {@link ViaMandateCredential}), or a
@@ -248,7 +248,9 @@ export function buildEvent(input: BuildEventInput): ViaEvent {
       id: subject,
       event,
       ...(credentialDigest ? { credentialDigest } : {}),
-      ...(previousEvent !== undefined ? { previousEvent } : {}),
+      // v0.4 §15.11 — a field with no value is absent, never `null`: the first event of a chain carries no
+      // `previousEvent`.
+      ...(previousEvent !== undefined && previousEvent !== null ? { previousEvent } : {}),
       ...detail,
     },
   };
@@ -308,8 +310,8 @@ export async function verifyEvent(
 /**
  * Verify the ordering of a credential's event chain (spec §0.5.4): each event's
  * `previousEvent` must equal `SRI(canonicalizeRFC8785(prior-event))` (the full prior
- * event, including its proof). The first event's `previousEvent` may be null or a root.
- * Returns the first ordering failure.
+ * event, including its proof). The first event's `previousEvent` may be absent (v0.4 §15.11), null or a
+ * root; a later event's, absent or null, is a mismatch. Returns the first ordering failure.
  */
 export async function walkEventChain(events: ViaEvent[]): Promise<{ ok: boolean; reason?: string }> {
   for (let i = 1; i < events.length; i++) {
@@ -435,7 +437,8 @@ export interface BuildChainedEventInput extends EventFields {
 }
 
 /**
- * Build + sign a `VIAEvent`, chained to `previous` (`previousEvent = SRI(prior)`, `null` at root).
+ * Build + sign a `VIAEvent`, chained to `previous` (`previousEvent = SRI(prior)`; at root `null`, or absent on a
+ * `"0.4"` event, v0.4 §15.11).
  * Content-bound when `credential`/`credentialDigest` is given, else reference-bound. Pure.
  */
 export function buildChainedEvent(input: BuildChainedEventInput): ViaEvent {

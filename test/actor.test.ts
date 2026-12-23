@@ -130,10 +130,35 @@ describe("foldActorChain — genesis", () => {
     expect(r).toMatchObject({ ok: false, reason: "genesis_missing", at: 0 });
   });
 
-  it("refuses an event with no previousEvent at all — the link is not optional", () => {
-    // `undefined` is distinct from `null`: null is "I am the root", undefined is "I forgot".
-    const r = foldActorChain([ev("ACTOR_REGISTERED", { keyId: "k1", publicKeyJwk: JWK }, {})]);
-    expect(r).toMatchObject({ ok: false, reason: "previous_event_missing", at: 0 });
+  // v0.4 §15.11 (2026-12-18) — a field with no value is absent: a first event with no `previousEvent` is the first,
+  // as one signed with `null` is.
+  it("folds a first event whose previousEvent is absent, as one whose previousEvent is null", () => {
+    const absent = ev("ACTOR_REGISTERED", { keyId: "k1", publicKeyJwk: JWK, actorType: "agent" }, {});
+    expect(absent.credentialSubject).not.toHaveProperty("previousEvent");
+    expect(foldActorChain([absent]).ok).toBe(true);
+    expect(foldActorChain([{ ...absent, specVersion: "0.4" } as ViaEvent]).ok).toBe(true);
+    const next = ev("KEY_ADDED", { keyId: "k2", publicKeyJwk: JWK }, { prev: absent });
+    expect(foldActorChain([absent, next]).ok).toBe(true);
+    expect(foldActorChain([ev("ACTOR_REGISTERED", { keyId: "k1", publicKeyJwk: JWK, actorType: "agent" }, { prev: null })]).ok).toBe(true);
+  });
+
+  // @refusal after the first event the link is not optional: absent and `null` are refused as they always were.
+  it("refuses a later event with no previousEvent, or a null one", () => {
+    const g = genesis();
+    const missing = ev("KEY_ADDED", { keyId: "k2", publicKeyJwk: JWK }, {});
+    expect(foldActorChain([g, missing])).toMatchObject({ ok: false, reason: "previous_event_missing", at: 1 });
+    const nulled = ev("KEY_ADDED", { keyId: "k2", publicKeyJwk: JWK }, { prev: null });
+    expect(foldActorChain([g, nulled])).toMatchObject({ ok: false, reason: "chain_link_broken", at: 1 });
+  });
+
+  // @refusal a tail resumed from a checkpoint is never a first event: it links to the checkpoint's head.
+  it("refuses a seeded tail whose first event carries no previousEvent, or a null one", () => {
+    const g = genesis();
+    const full = foldActorChain([g]);
+    if (!full.ok) throw new Error(full.reason);
+    const seed = { subject: full.subject, headEvent: eventChainLink(g) };
+    expect(foldActorChain([ev("KEY_ADDED", { keyId: "k2", publicKeyJwk: JWK }, {})], seed)).toMatchObject({ ok: false, reason: "previous_event_missing", at: 0 });
+    expect(foldActorChain([ev("KEY_ADDED", { keyId: "k2", publicKeyJwk: JWK }, { prev: null })], seed)).toMatchObject({ ok: false, reason: "chain_link_broken", at: 0 });
   });
 
   it("refuses a genesis that claims a predecessor", () => {

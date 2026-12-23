@@ -480,3 +480,117 @@ describe("a ladder compared by its order (§15.4)", () => {
     expect(ruleIssues(asText, { document: "policy", root: true })).toEqual(["`expression` is not what the conditions generate"]);
   });
 });
+
+// v0.4 §15.11 (2026-12-18) — a block list over text is passed by a capital or a space. For an input declared an
+// email or a host name the generated CEL lowercases and trims both sides.
+describe("an email or a host name is compared lowercased and trimmed (§15.11)", () => {
+  const MAIL: JsonSchema = {
+    type: "object",
+    properties: {
+      to: { type: "string", format: "email" },
+      host: { type: "string", format: "hostname" },
+      cc: { type: "array", items: { type: "string", format: "email" } },
+      subject: { type: "string" },
+    },
+  };
+  const place: RulePlace = { document: "policy", inputs: MAIL, root: false };
+  const send = (conditions: LimitCondition[], params: Record<string, unknown>, more: Partial<RuleEnv> = {}) =>
+    evaluate(buildRule(conditions, MAIL), { params: inputsWithDefaults(MAIL, params), agent: { did: "did:a" }, ...more });
+
+  it("writes `lowerTrim` on the input and the rule's values already lowered and trimmed", () => {
+    expect(ruleExpression([{ left: "to", operator: "!=", value: " Evil@X.com" }], MAIL)).toBe('"to" in params && lowerTrim(params.to) != "evil@x.com"');
+    expect(ruleExpression([{ left: "to", operator: "not_in", value: ["Evil@X.com", "bad@y.org "] }], MAIL)).toBe('"to" in params && !(lowerTrim(params.to) in ["evil@x.com", "bad@y.org"])');
+    expect(ruleExpression([{ left: "host", operator: "ends_with", value: [".Example.COM"] }], MAIL)).toBe('"host" in params && [".example.com"].exists(s, lowerTrim(params.host).endsWith(s))');
+    expect(ruleExpression([{ left: "cc[]", operator: "in", value: ["Ana@X.com", "rui@x.com"] }], MAIL)).toBe('"cc" in params && params.cc.all(i1, lowerTrim(i1) in ["ana@x.com", "rui@x.com"])');
+    // The conditions keep what the author wrote; the expression is what a verifier runs.
+    const rule = buildRule([{ left: "to", operator: "not_in", value: ["Evil@X.com", "bad@y.org"] }], MAIL);
+    expect(rule.conditions[0]!.value).toEqual(["Evil@X.com", "bad@y.org"]);
+    expect(ruleIssues(rule, place)).toEqual([]);
+  });
+
+  // @refusal the case the rule is for: a blocked address written with capitals and a trailing space.
+  it("refuses `Evil@X.com ` against a block list of `evil@x.com`", () => {
+    const blocked: LimitCondition[] = [{ left: "to", operator: "not_in", value: ["evil@x.com", "bad@y.org"] }];
+    expect(send(blocked, { to: "Evil@X.com " })).toBe("fail");
+    expect(send(blocked, { to: "evil@x.com" })).toBe("fail");
+    expect(send(blocked, { to: " BAD@y.org" })).toBe("fail");
+    expect(send(blocked, { to: "ana@x.com" })).toBe("pass");
+    expect(send([{ left: "to", operator: "!=", value: "evil@x.com" }], { to: "Evil@X.com " })).toBe("fail");
+    expect(send([{ left: "to", operator: "!=", value: "evil@x.com" }], { to: "Ana@X.com" })).toBe("pass");
+    // The rule's own value written with capitals blocks as well.
+    expect(send([{ left: "to", operator: "!=", value: "Evil@X.COM " }], { to: "evil@x.com" })).toBe("fail");
+    // Unicode's lowercasing, not ASCII's: a local part may hold letters outside ASCII.
+    expect(send([{ left: "to", operator: "!=", value: "josé@x.com" }], { to: "JOSÉ@X.com" })).toBe("fail");
+  });
+
+  it("still matches an allow list, whatever the case or the spaces", () => {
+    const allowed: LimitCondition[] = [{ left: "to", operator: "in", value: ["ana@x.com", "Rui@X.com"] }];
+    expect(send(allowed, { to: "ana@x.com" })).toBe("pass");
+    expect(send(allowed, { to: " ANA@x.com " })).toBe("pass");
+    expect(send(allowed, { to: "rui@x.com" })).toBe("pass");
+    expect(send(allowed, { to: "evil@x.com" })).toBe("fail");
+    expect(send([{ left: "to", operator: "==", value: "ana@x.com" }], { to: "Ana@X.com" })).toBe("pass");
+    expect(send(allowed, {})).toBe("fail");
+  });
+
+  it("folds a host name under `starts_with`, `ends_with` and `contains`", () => {
+    expect(send([{ left: "host", operator: "ends_with", value: ".example.com" }], { host: "API.Example.COM " })).toBe("pass");
+    expect(send([{ left: "host", operator: "ends_with", value: ".example.com" }], { host: "example.org" })).toBe("fail");
+    expect(send([{ left: "host", operator: "starts_with", value: ["API."] }], { host: "api.example.com" })).toBe("pass");
+    expect(send([{ left: "host", operator: "contains", value: "Internal" }], { host: "db.INTERNAL.example.com" })).toBe("pass");
+    expect(send([{ left: "host", operator: "not_in", value: ["evil.example", "bad.example"] }], { host: "EVIL.example" })).toBe("fail");
+  });
+
+  it("folds each item of a list of emails", () => {
+    const blocked: LimitCondition[] = [{ left: "cc[]", operator: "not_in", value: ["evil@x.com", "bad@y.org"] }];
+    expect(send(blocked, { cc: ["ana@x.com", "Evil@X.com "] })).toBe("fail");
+    expect(send(blocked, { cc: ["ana@x.com", "RUI@x.com"] })).toBe("pass");
+    const allowed: LimitCondition[] = [{ left: "cc[]", operator: "ends_with", value: "@x.com" }];
+    expect(send(allowed, { cc: ["Ana@X.COM", "rui@x.com "] })).toBe("pass");
+    expect(send(allowed, { cc: ["ana@x.com", "eve@y.org"] })).toBe("fail");
+    expect(ruleIssues(buildRule(blocked, MAIL), place)).toEqual([]);
+  });
+
+  it("folds a check's answer as the rule runs, since it is not known when the rule is written", () => {
+    const owner: LimitCondition[] = [{ left: "to", operator: "==", right: "checks.crm.contact.email" }];
+    expect(ruleExpression(owner, MAIL)).toBe('"to" in params && "crm.contact" in checks && "email" in checks["crm.contact"] && lowerTrim(params.to) == lowerTrim(checks["crm.contact"].email)');
+    expect(send(owner, { to: "Ana@X.com " }, { checks: { "crm.contact": { email: "ana@x.COM" } } })).toBe("pass");
+    expect(send(owner, { to: "eve@x.com" }, { checks: { "crm.contact": { email: "ana@x.com" } } })).toBe("fail");
+    const listed: LimitCondition[] = [{ left: "to", operator: "not_in", right: "checks.crm.blocked.emails" }];
+    expect(send(listed, { to: "EVIL@x.com" }, { checks: { "crm.blocked": { emails: ["Evil@X.com "] } } })).toBe("fail");
+    expect(send(listed, { to: "ana@x.com" }, { checks: { "crm.blocked": { emails: ["Evil@X.com "] } } })).toBe("pass");
+  });
+
+  // A text with no such format is compared as it was: by its exact characters.
+  it("leaves any other text input case-sensitive, and its expression as it was", () => {
+    expect(ruleExpression([{ left: "subject", operator: "not_in", value: ["Spam", "ads "] }], MAIL)).toBe('"subject" in params && !(params.subject in ["Spam", "ads "])');
+    expect(ruleExpression([{ left: "subject", operator: "starts_with", value: "Re:" }], MAIL)).toBe('"subject" in params && ["Re:"].exists(s, params.subject.startsWith(s))');
+    expect(send([{ left: "subject", operator: "!=", value: "spam" }], { subject: "Spam" })).toBe("pass");
+    expect(send([{ left: "subject", operator: "!=", value: "spam" }], { subject: "spam " })).toBe("pass");
+    expect(send([{ left: "subject", operator: "!=", value: "spam" }], { subject: "spam" })).toBe("fail");
+    expect(send([{ left: "subject", operator: "in", value: ["Hello", "Hi"] }], { subject: "hello" })).toBe("fail");
+    // A length measures the value as sent, folded format or not.
+    expect(ruleExpression([{ left: "to", operator: "<=", value: 64, measure: "length" }], MAIL)).toBe('"to" in params && size(params.to) <= 64');
+    // And a list itself is asked what it holds, as before.
+    expect(ruleExpression([{ left: "cc", operator: "includes_all", value: ["Audit@X.com"] }], MAIL)).toBe('"cc" in params && ["Audit@X.com"].all(value, value in params.cc)');
+  });
+
+  // @refusal a stored expression is the generated one byte for byte: the unfolded form of a folded condition is not it.
+  it("refuses a stored expression that compares an email unfolded, and a value of spaces alone", () => {
+    const conditions: LimitCondition[] = [{ left: "to", operator: "!=", value: "evil@x.com" }];
+    expect(ruleIssues({ conditions, expression: '"to" in params && params.to != "evil@x.com"' }, place)).toEqual(["`expression` is not what the conditions generate"]);
+    expect(ruleIssues({ conditions: [{ left: "host", operator: "contains", value: "  " }], expression: "true" }, place)).toEqual(['condition on "host": `contains` takes a text that is more than spaces']);
+  });
+
+  it("answers an error, never a pass, for an email that is not a text", () => {
+    expect(send([{ left: "to", operator: "!=", value: "evil@x.com" }], { to: 42 })).toBe("error");
+  });
+
+  it("names the format of a text input, for an email and a host name alone", () => {
+    expect(inputAt(MAIL, "to")).toEqual({ kind: "text", format: "email" });
+    expect(inputAt(MAIL, "host")).toEqual({ kind: "text", format: "hostname" });
+    expect(inputAt(MAIL, "cc[]")).toEqual({ kind: "text", format: "email" });
+    expect(inputAt(MAIL, "cc")).toEqual({ kind: "list", items: "text" });
+    expect(inputAt(MAIL, "subject")).toEqual({ kind: "text" });
+  });
+});
