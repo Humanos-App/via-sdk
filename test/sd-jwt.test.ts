@@ -27,7 +27,7 @@ beforeAll(async () => {
   credential = buildConsentMandate({
     subjectOrg: orgDid,
     grantor: userDid,
-    authorizedDIDs: ["did:web:verifier.example"],
+    authorizedDids: ["did:web:verifier.example"],
     validFrom: "2026-01-01T00:00:00.000Z",
     description: { text: "Share my signed policy with the verifier.", lang: "en", author: "grantor" },
     evidence: [buildEvidence({ location: "https://api.humanos.tech/documents/policy.pdf", content: "the policy", mediaType: "application/pdf" })],
@@ -67,7 +67,7 @@ describe("SD-JWT VC presentation (D-f)", () => {
     const two = buildConsentMandate({
       subjectOrg: generateViaDID("org", { uuid: "o2" }),
       grantor: generateViaDID("user", { uuid: "u2" }),
-      authorizedDIDs: ["did:web:verifier.example"],
+      authorizedDids: ["did:web:verifier.example"],
       validFrom: "2026-01-01T00:00:00.000Z",
       description: { text: "Share two documents.", lang: "en", author: "grantor" },
       evidence: [

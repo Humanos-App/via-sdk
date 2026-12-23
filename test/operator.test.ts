@@ -42,7 +42,7 @@ function acmeVerified(over: Record<string, unknown> = {}): ViaEvent {
     {
       subject: (id as string) ?? ACME,
       level: "verified",
-      method: "kyb-registry",
+      method: "kyb_registry",
       subjectType: "organization",
       verifiedAt: "2026-01-01T00:00:00.000Z",
       registrarDid: REGISTRAR,
@@ -73,7 +73,7 @@ describe("§18 O1–O4 + the ∧ composition", () => {
   it("honest: registrar credential ∧ org affiliation → verified, org attributed", async () => {
     const r = await verifyAccreditation({ agentDid: AGENT, accreditation: acmeVerified(), affiliation: acmeLink() }, { resolvePublicKey, now });
     expect(r.ok).toBe(true);
-    expect(r.accreditation).toMatchObject({ level: "verified", method: "kyb-registry", org: ACME });
+    expect(r.accreditation).toMatchObject({ level: "verified", method: "kyb_registry", org: ACME });
   });
 
   // ── absence ≠ impersonation (the ❔ tier, must NOT be flagged) ──────────────
@@ -94,7 +94,7 @@ describe("§18 O1–O4 + the ∧ composition", () => {
   // @invariant v0.3 §18.5 O1: a valid signature says who signed, not that the signer is a registrar.
   it("refuses an ACCREDITED the operator signed about itself — a correctly signed self-claim", async () => {
     const selfClaim = buildAccreditation(
-      { subject: ACME, level: "verified", method: "kyb-registry", subjectType: "organization", registrar: "humanos", verifiedAt: "2026-01-01T00:00:00.000Z", registrarDid: ACME } as never,
+      { subject: ACME, level: "verified", method: "kyb_registry", subjectType: "organization", registrar: "humanos", verifiedAt: "2026-01-01T00:00:00.000Z", registrarDid: ACME } as never,
       { privateKey: acme.privateKey, verificationMethod: VM_ACME },
     );
     const r = await verifyAccreditation({ agentDid: AGENT, accreditation: selfClaim, affiliation: acmeLink() }, { resolvePublicKey, now });
@@ -126,11 +126,11 @@ describe("§18 O1–O4 + the ∧ composition", () => {
   // that operates it. One written since v0.3 carries it, and is read as written.
   it("an affiliation written with no relation is the operator's own, and inherits as one", async () => {
     const plain = buildAffiliation({ subject: AGENT, org: ACME }, { privateKey: acme.privateKey, verificationMethod: VM_ACME });
-    expect(plain.credentialSubject.operator).toEqual({ org: ACME });
+    expect(plain.credentialSubject.operator).toEqual({ organization: ACME });
     const r = await verifyAccreditation({ agentDid: AGENT, accreditation: acmeVerified(), affiliation: plain }, { resolvePublicKey, now });
     expect(r).toMatchObject({ ok: true, accreditation: { level: "verified" } });
     // v0.3's relation is still written when a caller gives one, and still compared.
-    expect(acmeLink().credentialSubject.operator).toEqual({ org: ACME, relation: "operates" });
+    expect(acmeLink().credentialSubject.operator).toEqual({ organization: ACME, relation: "operates" });
     const vouched = buildAffiliation({ subject: AGENT, org: ACME, relation: "vouches" }, { privateKey: acme.privateKey, verificationMethod: VM_ACME });
     expect((await verifyAccreditation({ agentDid: AGENT, accreditation: acmeVerified(), affiliation: vouched }, { resolvePublicKey, now })).reason).toBe("affiliation_invalid");
   });
@@ -159,7 +159,7 @@ describe("§18 O1–O4 + the ∧ composition", () => {
     // Signed with the wrong key while NAMING the registrar's verification method — a self-claimed
     // "verified". O1 resolves the vm it names and the signature does not check out.
     const selfClaimed = buildAccreditation(
-      { subject: ACME, level: "verified", method: "kyb-registry", subjectType: "organization",
+      { subject: ACME, level: "verified", method: "kyb_registry", subjectType: "organization",
         registrar: "humanos", verifiedAt: "2026-01-01T00:00:00.000Z", registrarDid: REGISTRAR } as never,
       { privateKey: evil.privateKey, verificationMethod: VM_REG },
     );
@@ -169,7 +169,7 @@ describe("§18 O1–O4 + the ∧ composition", () => {
   });
 
   it("tampered level (domain → verified) invalidates the signature", async () => {
-    const cred = acmeVerified({ level: "domain", method: "dns-challenge" });
+    const cred = acmeVerified({ level: "domain", method: "dns_challenge" });
     const tampered = { ...cred, credentialSubject: { ...cred.credentialSubject,
       accreditation: { ...(cred.credentialSubject as never as { accreditation: object }).accreditation, level: "verified" } } } as never;
     const r = await verifyAccreditation({ agentDid: AGENT, accreditation: tampered, affiliation: acmeLink() }, { resolvePublicKey, now });
@@ -179,7 +179,7 @@ describe("§18 O1–O4 + the ∧ composition", () => {
 
   // ── O3 (v0.3 §18.2, §18.5): withdrawn for cause — no published list in v0.3 ──
   it("withdrawn for cause → accreditation_revoked with the reason", async () => {
-    const cred = acmeVerified({ level: "unverified", method: undefined, withdrawn: { reason: "struck_off" } });
+    const cred = acmeVerified({ level: "unverified", method: undefined, withdrawal: { reason: "struck_off" } });
     const r = await verifyAccreditation({ agentDid: AGENT, accreditation: cred, affiliation: acmeLink() }, { resolvePublicKey, now });
     expect(r.ok).toBe(false);
     expect(r.reason).toBe("accreditation_revoked");
@@ -187,13 +187,13 @@ describe("§18 O1–O4 + the ∧ composition", () => {
   });
 
   it("refuses to build a withdrawal above the bottom rung", () => {
-    expect(() => acmeVerified({ withdrawn: { reason: "fraud" } })).toThrow(/level unverified/);
+    expect(() => acmeVerified({ withdrawal: { reason: "fraud" } })).toThrow(/level unverified/);
   });
 
   // ── O4 decay ───────────────────────────────────────────────────────────────
   it("expired credential → operator_expired (identity decays)", async () => {
     const r = await verifyAccreditation(
-      { agentDid: AGENT, accreditation: acmeVerified({ level: "domain", method: "dns-challenge", validUntil: "2026-04-01T00:00:00.000Z" }), affiliation: acmeLink() },
+      { agentDid: AGENT, accreditation: acmeVerified({ level: "domain", method: "dns_challenge", validUntil: "2026-04-01T00:00:00.000Z" }), affiliation: acmeLink() },
       { resolvePublicKey, now },
     );
     expect(r.ok).toBe(false);
@@ -220,9 +220,9 @@ describe("§18 O1–O4 + the ∧ composition", () => {
     // A claim that names itself something else: the signer still wins.
     const legacy = signEvent(
       buildEvent({
-        subject: ACME, event: "ACTOR_ACCREDITED", issuer: REGISTRAR, previousEvent: null,
+        subject: ACME, event: "ACTOR_ACCREDITED", issuer: REGISTRAR, previousEventDigest: null,
         validFrom: "2026-01-01T00:00:00.000Z",
-        accreditation: { level: "verified", method: "kyb-registry", registrar: "a-name-it-gave-itself", verifiedAt: "2026-01-01T00:00:00.000Z" },
+        accreditation: { level: "verified", method: "kyb_registry", registrar: "a-name-it-gave-itself", verifiedAt: "2026-01-01T00:00:00.000Z" },
       }),
       { privateKey: registrar.privateKey, verificationMethod: VM_REG },
     );
@@ -246,16 +246,16 @@ describe("§18 O1–O4 + the ∧ composition", () => {
     const oldAccreditation = () =>
       signedBy(
         buildEvent({
-          subject: ACME, event: "ACTOR_ACCREDITED", issuer: REGISTRAR, previousEvent: null, validFrom: "2026-01-01T00:00:00.000Z",
-          accreditation: { level: "verified", method: "kyb-registry", subjectType: "organization", verifiedAt: "2026-01-01T00:00:00.000Z", expiresAt: "2026-02-01T00:00:00.000Z" },
+          subject: ACME, event: "ACTOR_ACCREDITED", issuer: REGISTRAR, previousEventDigest: null, validFrom: "2026-01-01T00:00:00.000Z",
+          accreditation: { level: "verified", method: "kyb_registry", subjectType: "organization", verifiedAt: "2026-01-01T00:00:00.000Z", expiresAt: "2026-02-01T00:00:00.000Z" },
         }),
         registrar, VM_REG,
       );
     const oldLink = () =>
       signedBy(
         buildEvent({
-          subject: AGENT, event: "ACTOR_AFFILIATED", issuer: ACME, previousEvent: null, validFrom: "2026-01-01T00:00:00.000Z",
-          operator: { org: ACME, relation: "operates", expiresAt: "2026-02-01T00:00:00.000Z" },
+          subject: AGENT, event: "ACTOR_AFFILIATED", issuer: ACME, previousEventDigest: null, validFrom: "2026-01-01T00:00:00.000Z",
+          operator: { organization: ACME, relation: "operates", expiresAt: "2026-02-01T00:00:00.000Z" },
         }),
         acme, VM_ACME,
       );
@@ -290,11 +290,11 @@ describe("§18 O1–O4 + the ∧ composition", () => {
       const acc = remarked(acmeVerified(), marker, registrar, VM_REG);
       const r = await verifyAccreditation({ agentDid: AGENT, accreditation: acc, affiliation: acmeLink() }, { resolvePublicKey, now });
       expect(r).toMatchObject({ ok: false, reason: "accreditation_signature_invalid" });
-      expect(r.detail).toContain("unsupported_spec_version");
+      expect(r.detail).toContain("spec_version_unsupported");
       const link = remarked(acmeLink(), marker, acme, VM_ACME);
       const a = await verifyAccreditation({ agentDid: AGENT, accreditation: acmeVerified(), affiliation: link }, { resolvePublicKey, now });
       expect(a).toMatchObject({ ok: false, reason: "affiliation_invalid" });
-      expect(a.detail).toContain("unsupported_spec_version");
+      expect(a.detail).toContain("spec_version_unsupported");
     });
 
     it("an event of another kind presented as the accreditation", async () => {
@@ -312,9 +312,9 @@ describe("§18 O1–O4 + the ∧ composition", () => {
 
   // @invariant v0.3 §18.4: an agent never holds standing of its own — it inherits its operator's.
   it("refuses a credential about the agent itself, even registrar-signed", async () => {
-    const direct = acmeVerified({ id: AGENT, subjectType: "individual", method: "kyc-doc" });
+    const direct = acmeVerified({ id: AGENT, subjectType: "individual", method: "kyc_doc" });
     const r = await verifyAccreditation({ agentDid: AGENT, accreditation: direct }, { resolvePublicKey, now });
-    expect(r).toMatchObject({ ok: false, reason: "accreditation_on_agent" });
+    expect(r).toMatchObject({ ok: false, reason: "accreditation_misplaced" });
     expect(r.accreditation.level).toBe("unverified");
   });
 });

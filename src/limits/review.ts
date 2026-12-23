@@ -20,7 +20,7 @@ export interface LimitsReviewInput {
   tools: Record<string, MandateTool>;
   /** The rules on every tool it covers. */
   rules?: LimitRule[];
-  maxExecutions: number;
+  maxCalls: number;
 }
 
 /**
@@ -72,7 +72,7 @@ export interface IssueReviewDeps {
  */
 export async function reviewMandateRequest(policy: Pick<LimitsPolicy, "tools">, limits: MandateLimits, deps: IssueReviewDeps = {}): Promise<ReviewOutcome> {
   const answer = deps.reviewLimits
-    ? await deps.reviewLimits({ description: limits.description, tools: limits.tools, ...(limits.rules ? { rules: limits.rules } : {}), maxExecutions: limits.maxExecutions })
+    ? await deps.reviewLimits({ description: limits.description, tools: limits.tools, ...(limits.rules ? { rules: limits.rules } : {}), maxCalls: limits.maxCalls })
     : undefined;
   return settleReview(answer, { enforces: deps.reviewEnforces !== false, required: reviewerRequiredFor(policy, limits) });
 }

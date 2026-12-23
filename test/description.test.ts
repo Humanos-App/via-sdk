@@ -31,7 +31,7 @@ const words = (over: Partial<MandateDescription> = {}): MandateDescription => ({
 const consentInput = (over: Record<string, unknown> = {}) => ({
   subjectOrg: generateViaDID("org", { uuid: "o" }),
   grantor: generateViaDID("user", { uuid: "u" }),
-  authorizedDIDs: ["did:web:verifier.example"],
+  authorizedDids: ["did:web:verifier.example"],
   validFrom: "2026-09-22T00:00:00.000Z",
   description: words(),
   ...over,

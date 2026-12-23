@@ -166,14 +166,14 @@ describe("§17 grantor binding (M5)", () => {
     expect(grantorBindingMethod({ grantor: GRANTOR, method: "sms-code", verifiedAt: "x" })).toBeNull();
   });
 
-  it("tampered terms → action_hash_mismatch (signed a different payment) — the one code shared with §16.7", async () => {
+  it("tampered terms → call_digest_mismatch (signed a different payment) — the one code shared with §16.7", async () => {
     const nonce = "n-abc";
     const realTerms = grantorTermsDigest({ purpose: "stepup", mandateId: "m1", amount: 250, item: "gpu" });
     const signedTerms = grantorTermsDigest({ purpose: "stepup", mandateId: "m1", amount: 5000, item: "gpu" });
     const assertion = await mintAssertion(key, { nonce, termsDigest: signedTerms }); // human signed 5000...
     const v = await verifyGrantorAssertion(assertion, key.publicJwk, { nonce, termsDigest: realTerms, rpId: RP_ID, origin: ORIGIN }); // ...verifier expects 250
     expect(v.ok).toBe(false);
-    expect(v.reason).toBe("action_hash_mismatch");
+    expect(v.reason).toBe("call_digest_mismatch");
   });
 
   it("wrong origin (agent's page, not Humanos's) → grantor_assertion_invalid, never the agent's pop_invalid (§17.5)", async () => {
@@ -199,14 +199,14 @@ describe("§17 grantor binding (M5)", () => {
     const nonce = "n";
     const termsDigest = grantorTermsDigest({ purpose: "mandate", agentDid: "a", constraints: [] });
     const assertion = await mintAssertion(key, { nonce, termsDigest, up: false });
-    const v = await verifyWebauthnAssertion(assertion, key.publicJwk, { nonce, actionHash: termsDigest, rpId: RP_ID, origin: ORIGIN });
+    const v = await verifyWebauthnAssertion(assertion, key.publicJwk, { nonce, callDigest: termsDigest, rpId: RP_ID, origin: ORIGIN });
     expect(v.ok).toBe(false);
     expect(v.reason).toBe("pop_invalid");
   });
 });
 
-describe("§17.4 — a step-up over a tool call co-signs the agent's own action_hash", () => {
-  it("the terms digest of { mandateId, action, params } IS the PoP action_hash for the same call", async () => {
+describe("§17.4 — a step-up over a tool call co-signs the agent's own call_digest", () => {
+  it("the terms digest of { mandateId, action, params } IS the PoP call_digest for the same call", async () => {
     const { actionHash } = await import("../src/agent/pop.js");
     const params = { tool: "slack_send_message", channel_id: "C0BVB1KBPG8", message: "ship it" };
     const digest = grantorTermsDigest({ purpose: "stepup", mandateId: "urn:via:credential:m", action: "slack_send_message", params });
@@ -236,10 +236,10 @@ describe("mandateBodyTermsDigest (§17.3)", () => {
       mandate: {
         grantor: "",
         scope: "agent.tool-call",
-        context: { authorizedDIDs: ["did:web:rp"], authorizedAgents: [{ did: "did:web:humanos.tech:agent:a" }] },
+        context: { authorizedDids: ["did:web:rp"], authorizedAgents: [{ did: "did:web:humanos.tech:agent:a" }] },
         description: { text: "Book loads.", lang: "en", author: "issuer" },
         enforcement: "rules",
-        maxExecutions: 3,
+        maxCalls: 3,
       } as Record<string, unknown>,
     },
   });
@@ -249,10 +249,10 @@ describe("mandateBodyTermsDigest (§17.3)", () => {
     (more.credentialSubject.mandate.context as { authorizedAgents: unknown[] }).authorizedAgents.push({ did: "did:web:humanos.tech:agent:b" });
     expect(mandateBodyTermsDigest(more)).not.toBe(base);
     const rp = body();
-    (rp.credentialSubject.mandate.context as { authorizedDIDs: string[] }).authorizedDIDs.push("did:web:other");
+    (rp.credentialSubject.mandate.context as { authorizedDids: string[] }).authorizedDids.push("did:web:other");
     expect(mandateBodyTermsDigest(rp)).not.toBe(base);
     const bound = body();
-    bound.credentialSubject.mandate.maxExecutions = 30;
+    bound.credentialSubject.mandate.maxCalls = 30;
     expect(mandateBodyTermsDigest(bound)).not.toBe(base);
     expect(mandateBodyTermsDigest({ ...body(), id: "urn:via:credential:m2" })).not.toBe(base);
     expect(mandateBodyTermsDigest({ ...body(), validFrom: "2026-10-02T00:00:00.000Z" })).not.toBe(base);

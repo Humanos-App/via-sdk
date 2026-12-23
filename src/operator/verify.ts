@@ -93,7 +93,7 @@ export async function verifyAccreditation(input: AccreditationVerifyInput, deps:
   };
   // Fail closed (v0.4 §11.2): an event of a version this SDK does not read, or of another kind, is no accreditation.
   if (!isSupportedSpecVersion(ev.specVersion)) {
-    return { ok: false, accreditation: { ...UNVERIFIED }, reason: "accreditation_signature_invalid", detail: `unsupported_spec_version: ${String(ev.specVersion ?? "none")}` };
+    return { ok: false, accreditation: { ...UNVERIFIED }, reason: "accreditation_signature_invalid", detail: `spec_version_unsupported: ${String(ev.specVersion ?? "none")}` };
   }
   if (cs.event !== "ACTOR_ACCREDITED") {
     return { ok: false, accreditation: { ...UNVERIFIED }, reason: "accreditation_signature_invalid", detail: "not an ACTOR_ACCREDITED event" };
@@ -123,7 +123,7 @@ export async function verifyAccreditation(input: AccreditationVerifyInput, deps:
   // §18.4: an agent never holds standing of its own — it inherits its operator's. An `ACCREDITED`
   // about the agent itself is refused, never projected (the fold refuses it on an agent chain too).
   if (cs.id === input.agentDid) {
-    return { ok: false, accreditation: { ...UNVERIFIED }, reason: "accreditation_on_agent" };
+    return { ok: false, accreditation: { ...UNVERIFIED }, reason: "accreditation_misplaced" };
   }
 
   // O2 — the ∧ link: the operator the credential names, linked to this agent by its AFFILIATION.
@@ -146,15 +146,15 @@ export async function verifyAccreditation(input: AccreditationVerifyInput, deps:
   }
 
   // O3 — not withdrawn for cause (v0.3 §18.2, §18.5): the registrar's `ACCREDITED { level:
-  // "unverified", withdrawn: { reason } }`. First failure denies, so a floor written at `unverified`
+  // "unverified", withdrawal: { reason } }`. First failure denies, so a floor written at `unverified`
   // cannot pass on it. A plain downgrade is O5's. The published-list check is parked in v0.4 §9.3.
-  if (claims.withdrawn) {
+  if (claims.withdrawal) {
     return {
       ok: false,
       accreditation: { ...UNVERIFIED },
       reason: "accreditation_revoked",
-      revocationReason: claims.withdrawn.reason,
-      detail: `operator accreditation withdrawn: ${claims.withdrawn.reason}`,
+      revocationReason: claims.withdrawal.reason,
+      detail: `operator accreditation withdrawn: ${claims.withdrawal.reason}`,
     };
   }
 

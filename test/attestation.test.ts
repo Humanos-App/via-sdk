@@ -108,7 +108,7 @@ describe("validateCustody (§16.5 · custodial)", () => {
 });
 
 describe("validateCoseAttestation (§16.5 · attested / Nitro)", () => {
-  it("valid quote chained to the pinned root → hardware/attested/aws-nitro, cnf round-trips", async () => {
+  it("valid quote chained to the pinned root → hardware/attested/aws_nitro, cnf round-trips", async () => {
     const ca = await mintNitroCa();
     const key = await generateP256Key();
     const doc = await buildCoseAttestation(ca, { publicKeyJwk: key.publicJwk, nonceB64: toBase64Url(te.encode("nonce-1")) });
@@ -117,7 +117,7 @@ describe("validateCoseAttestation (§16.5 · attested / Nitro)", () => {
     if (res.ok) {
       expect(res.assurance).toBe("hardware");
       expect(res.binding).toBe("attested");
-      expect(res.root).toBe("aws-nitro");
+      expect(res.root).toBe("aws_nitro");
       // The re-attest window is the mandate author's (§16.4); registration sets none.
       expect(res.maxAttestationStaleness).toBeUndefined();
       expect(jwkThumbprint(res.cnf.jwk)).toBe(jwkThumbprint(key.publicJwk));
@@ -238,7 +238,7 @@ describe("the assurance ladder (§16.5) — the rung is which ANCHOR you reached
     // the key's own signature, plus an ASSERTION of non-exportability — possession, and no more proof
     const n1 = await fresh();
     const asserted = await registerAgentKey(
-      { cnf: { jwk: publicJwk }, evidence: { type: "device-self", nonExportable: true, proof: await proofBy(key, n1) }, regNonce: n1 },
+      { cnf: { jwk: publicJwk }, evidence: { type: "device_self", nonExportable: true, proof: await proofBy(key, n1) }, regNonce: n1 },
       { store, audience: AUD },
     );
     expect(asserted.ok && [asserted.assurance, asserted.binding]).toEqual(["pop", "self"]);
@@ -258,7 +258,7 @@ describe("the assurance ladder (§16.5) — the rung is which ANCHOR you reached
     const n3 = await fresh();
     const doc = await buildCoseAttestation(ca, { publicKeyJwk: publicJwk, nonceB64: n3 });
     const attested = await registerAgentKey(
-      { cnf: { jwk: publicJwk }, evidence: { type: "attestation-eat", docB64: doc }, regNonce: n3 },
+      { cnf: { jwk: publicJwk }, evidence: { type: "attestation_eat", docB64: doc }, regNonce: n3 },
       { store, nitroRoots: { device: [], hardware: [ca.rootPem] } },
     );
     expect(attested.ok && [attested.assurance, attested.binding]).toEqual(["hardware", "attested"]);
@@ -267,7 +267,7 @@ describe("the assurance ladder (§16.5) — the rung is which ANCHOR you reached
     const n4 = await fresh();
     const doc4 = await buildCoseAttestation(ca, { publicKeyJwk: publicJwk, nonceB64: n4 });
     const unpinned = await registerAgentKey(
-      { cnf: { jwk: publicJwk }, evidence: { type: "attestation-eat", docB64: doc4, proof: await proofBy(key, n4) }, regNonce: n4 },
+      { cnf: { jwk: publicJwk }, evidence: { type: "attestation_eat", docB64: doc4, proof: await proofBy(key, n4) }, regNonce: n4 },
       { store, audience: AUD, nitroRoots: { device: [], hardware: [] } },
     );
     expect(unpinned.ok && [unpinned.assurance, unpinned.binding]).toEqual(["pop", "self"]);
@@ -331,7 +331,7 @@ describe("PCR pinning (§16.5) — WHICH workload, not merely which vendor", () 
       nonceB64: regNonce,
     });
     const res = await registerAgentKey(
-      { cnf: { jwk: publicJwk }, evidence: { type: "attestation-eat", docB64: doc }, regNonce },
+      { cnf: { jwk: publicJwk }, evidence: { type: "attestation_eat", docB64: doc }, regNonce },
       { store, nitroRoots: { device: [], hardware: [ca.rootPem] }, expectedPcrs: { "0": hex(new Uint8Array(48).fill(0xab)) } },
     );
     expect(res.ok).toBe(false);
@@ -549,12 +549,12 @@ describe("registerChallenge / registerAgentKey (§16.5)", () => {
     if (!res.ok) expect(res.reason).toBe("pop_invalid");
   });
 
-  it("evidence 'device-self' with the key's proof → pop/self — a claim is not evidence", async () => {
+  it("evidence 'device_self' with the key's proof → pop/self — a claim is not evidence", async () => {
     const key = await generateP256Key();
     const store = createRegChallengeStore();
     const { regNonce } = await registerChallenge({ store });
     const res = await registerAgentKey(
-      { cnf: { jwk: key.publicJwk }, evidence: { type: "device-self", nonExportable: true, proof: await proofBy(key, regNonce) }, regNonce },
+      { cnf: { jwk: key.publicJwk }, evidence: { type: "device_self", nonExportable: true, proof: await proofBy(key, regNonce) }, regNonce },
       { store, audience: AUD },
     );
     expect(res.ok && [res.assurance, res.binding]).toEqual(["pop", "self"]);
@@ -569,7 +569,7 @@ describe("registerChallenge / registerAgentKey (§16.5)", () => {
     const { regNonce } = await registerChallenge({ store });
     const sent = { ...key.privateJwk, ext: true, key_ops: ["sign"] };
     const res = await registerAgentKey(
-      { cnf: { jwk: sent }, evidence: { type: "device-self", proof: await proofBy(key, regNonce) }, regNonce },
+      { cnf: { jwk: sent }, evidence: { type: "device_self", proof: await proofBy(key, regNonce) }, regNonce },
       { store, audience: AUD },
     );
     expect(res.ok && res.cnf.jwk).toEqual({ kty: "EC", crv: "P-256", x: key.publicJwk.x, y: key.publicJwk.y });
@@ -584,7 +584,7 @@ describe("registerChallenge / registerAgentKey (§16.5)", () => {
     [
       "a call's PoP instead of a registration proof",
       async (n: string, k: Awaited<ReturnType<typeof generateP256Key>>) =>
-        buildPoP({ cnf: { jkt: jwkThumbprint(k.publicJwk) }, aud: AUD, nonce: n, iat: 1, action_hash: "sha256-x" }, k.privateJwk),
+        buildPoP({ cnf: { jkt: jwkThumbprint(k.publicJwk) }, aud: AUD, nonce: n, iat: 1, call_digest: "sha256-x" }, k.privateJwk),
     ],
   ])("refuses a registration whose key is not shown to be held — %s", async (_label, makeProof) => {
     const key = await generateP256Key();
@@ -592,7 +592,7 @@ describe("registerChallenge / registerAgentKey (§16.5)", () => {
     const { regNonce } = await registerChallenge({ store });
     const proof = await makeProof(regNonce, key);
     const res = await registerAgentKey(
-      { cnf: { jwk: key.publicJwk }, evidence: { type: "device-self", ...(proof ? { proof } : {}) } as never, regNonce },
+      { cnf: { jwk: key.publicJwk }, evidence: { type: "device_self", ...(proof ? { proof } : {}) } as never, regNonce },
       { store, audience: AUD },
     );
     expect(res.ok).toBe(false);
@@ -605,7 +605,7 @@ describe("registerChallenge / registerAgentKey (§16.5)", () => {
     const store = createRegChallengeStore();
     const { regNonce } = await registerChallenge({ store });
     const res = await registerAgentKey(
-      { cnf: { jwk: key.publicJwk }, evidence: { type: "device-self", proof: await proofBy(key, regNonce) }, regNonce },
+      { cnf: { jwk: key.publicJwk }, evidence: { type: "device_self", proof: await proofBy(key, regNonce) }, regNonce },
       { store },
     );
     expect(res.ok).toBe(false);
@@ -617,7 +617,7 @@ describe("registerChallenge / registerAgentKey (§16.5)", () => {
     const key = await generateP256Key();
     const store = createRegChallengeStore();
     const res = await registerAgentKey(
-      { cnf: { jwk: key.publicJwk }, evidence: { type: "device-self", proof: await proofBy(key, "never-issued") }, regNonce: "never-issued" },
+      { cnf: { jwk: key.publicJwk }, evidence: { type: "device_self", proof: await proofBy(key, "never-issued") }, regNonce: "never-issued" },
       { store, audience: AUD },
     );
     expect(res.ok).toBe(false);
@@ -649,20 +649,20 @@ describe("registerChallenge / registerAgentKey (§16.5)", () => {
     const doc = await buildCoseAttestation(ca, { publicKeyJwk: key.publicJwk, nonceB64: regNonce });
 
     const res = await registerAgentKey(
-      { cnf: { jwk: key.publicJwk }, evidence: { type: "attestation-eat", docB64: doc }, regNonce },
+      { cnf: { jwk: key.publicJwk }, evidence: { type: "attestation_eat", docB64: doc }, regNonce },
       { store, nitroRoots: { device: [], hardware: [ca.rootPem] } },
     );
     expect(res.ok).toBe(true);
     if (res.ok) {
       expect(res.assurance).toBe("hardware");
       expect(res.binding).toBe("attested");
-      expect(res.root).toBe("aws-nitro");
+      expect(res.root).toBe("aws_nitro");
       expect(res.attestationDigestSRI).toBe(computeSRI(fromBase64Url(doc)));
     }
 
     // Single-use: the very same nonce cannot be replayed for a second binding.
     const replay = await registerAgentKey(
-      { cnf: { jwk: key.publicJwk }, evidence: { type: "attestation-eat", docB64: doc }, regNonce },
+      { cnf: { jwk: key.publicJwk }, evidence: { type: "attestation_eat", docB64: doc }, regNonce },
       { store, nitroRoots: { device: [], hardware: [ca.rootPem] } },
     );
     expect(replay.ok).toBe(false);
@@ -679,7 +679,7 @@ describe("registerChallenge / registerAgentKey (§16.5)", () => {
     const doc = await buildCoseAttestation(ca, { publicKeyJwk: key.publicJwk, nonceB64: otherChallenge.regNonce });
 
     const res = await registerAgentKey(
-      { cnf: { jwk: key.publicJwk }, evidence: { type: "attestation-eat", docB64: doc }, regNonce },
+      { cnf: { jwk: key.publicJwk }, evidence: { type: "attestation_eat", docB64: doc }, regNonce },
       { store, nitroRoots: { device: [], hardware: [ca.rootPem] } },
     );
     expect(res.ok).toBe(false);
@@ -696,7 +696,7 @@ describe("registerChallenge / registerAgentKey (§16.5)", () => {
     clock += 61_000; // past the 60s window
 
     const res = await registerAgentKey(
-      { cnf: { jwk: key.publicJwk }, evidence: { type: "attestation-eat", docB64: doc }, regNonce },
+      { cnf: { jwk: key.publicJwk }, evidence: { type: "attestation_eat", docB64: doc }, regNonce },
       { store, nitroRoots: { device: [], hardware: [ca.rootPem] }, now: () => clock },
     );
     expect(res.ok).toBe(false);
@@ -712,7 +712,7 @@ describe("registerChallenge / registerAgentKey (§16.5)", () => {
     const doc = await buildCoseAttestation(ca, { publicKeyJwk: attested.publicJwk, nonceB64: regNonce });
 
     const res = await registerAgentKey(
-      { cnf: { jwk: other.publicJwk }, evidence: { type: "attestation-eat", docB64: doc }, regNonce },
+      { cnf: { jwk: other.publicJwk }, evidence: { type: "attestation_eat", docB64: doc }, regNonce },
       { store, nitroRoots: { device: [], hardware: [ca.rootPem] } },
     );
     expect(res.ok).toBe(false);
@@ -729,14 +729,14 @@ describe("registerChallenge / registerAgentKey (§16.5)", () => {
 
     const n1 = (await registerChallenge({ store })).regNonce;
     const doc1 = await buildCoseAttestation(ca, { publicKeyJwk: key.publicJwk, nonceB64: n1 });
-    const bare = await registerAgentKey({ cnf: { jwk: key.publicJwk }, evidence: { type: "attestation-eat", docB64: doc1 }, regNonce: n1 }, deps);
+    const bare = await registerAgentKey({ cnf: { jwk: key.publicJwk }, evidence: { type: "attestation_eat", docB64: doc1 }, regNonce: n1 }, deps);
     expect(bare.ok).toBe(false);
     if (!bare.ok) expect(bare.reason).toBe("pop_invalid");
 
     const n2 = (await registerChallenge({ store })).regNonce;
     const doc2 = await buildCoseAttestation(ca, { publicKeyJwk: key.publicJwk, nonceB64: n2 });
     const proven = await registerAgentKey(
-      { cnf: { jwk: key.publicJwk }, evidence: { type: "attestation-eat", docB64: doc2, proof: await proofBy(key, n2) }, regNonce: n2 },
+      { cnf: { jwk: key.publicJwk }, evidence: { type: "attestation_eat", docB64: doc2, proof: await proofBy(key, n2) }, regNonce: n2 },
       deps,
     );
     expect(proven.ok && [proven.assurance, proven.binding]).toEqual(["pop", "self"]);
@@ -750,7 +750,7 @@ describe("registerChallenge / registerAgentKey (§16.5)", () => {
     const { regNonce } = await registerChallenge({ store });
     const doc = await buildCoseAttestation(broken, { publicKeyJwk: key.publicJwk, nonceB64: regNonce });
     const res = await registerAgentKey(
-      { cnf: { jwk: key.publicJwk }, evidence: { type: "attestation-eat", docB64: doc, proof: await proofBy(key, regNonce) }, regNonce },
+      { cnf: { jwk: key.publicJwk }, evidence: { type: "attestation_eat", docB64: doc, proof: await proofBy(key, regNonce) }, regNonce },
       { store, audience: AUD, nitroRoots: { device: [], hardware: [broken.rootPem] } },
     );
     expect(res.ok).toBe(false);

@@ -146,7 +146,7 @@ describe("a capability in a policy and a mandate (§15.3)", () => {
     expect(limitsPolicyPublishIssues(p, ctx).join()).toMatch(/no definition is on record/);
     const limits = {
       description: { text: "Send 12.50 USDC to the supplier", lang: "en", author: "agent" as const },
-      maxExecutions: 1,
+      maxCalls: 1,
       tools: { "wallet.send": { version: 1, digest: capabilityDigest(SEND_V1), rules: [buildRule([{ left: "amount", operator: "<=", value: "12.50" }], capabilityInputSchema(SEND_V1))] } },
     };
     expect(mandateLimitsIssues(limits, ctx)).toEqual([]);

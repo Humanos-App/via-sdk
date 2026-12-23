@@ -15,7 +15,7 @@
     "grantor": { "@id": "via:grantor" },
     "scope": { "@id": "via:scope" },
     "context": { "@id": "via:context", "@type": "@json" },
-    "authorizedDIDs": { "@id": "via:authorizedDIDs" },
+    "authorizedDids": { "@id": "via:authorizedDids" },
     "action": { "@id": "via:action", "@type": "@json" },
     "userParams": { "@id": "via:userParams", "@type": "@json" },
 
@@ -25,7 +25,7 @@
 
     "event": { "@id": "via:event" },
     "credentialDigest": { "@id": "via:credentialDigest" },
-    "previousEvent": { "@id": "via:previousEvent" },
+    "previousEventDigest": { "@id": "via:previousEventDigest" },
     "role": { "@id": "via:role" },
 
     "lifecycleAction": { "@id": "via:lifecycleAction" },
@@ -91,7 +91,7 @@
     "tool": { "@id": "via:tool" },
     "toolDigest": { "@id": "via:toolDigest" },
     "params": { "@id": "via:params", "@type": "@json" },
-    "decisionEvent": { "@id": "via:decisionEvent", "@type": "@id" },
+    "viaEvent": { "@id": "via:viaEvent", "@type": "@id" },
     "callerUnproven": { "@id": "via:callerUnproven" },
     "toolUnproven": { "@id": "via:toolUnproven" },
     "unset": { "@id": "via:unset" }

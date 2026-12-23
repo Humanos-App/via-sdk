@@ -4,7 +4,7 @@
  * with the passkey's result kept. Nothing in it is evaluated: what a verifier checks is who signed it, that it
  * stands, who may read it, and how many times. One signed before keeps its shape and is read as its version says.
  *
- * 2026-12-18 (§15.2): it carries no `scope` and no `context` box — `authorizedDIDs` sits directly in the mandate —
+ * 2026-12-18 (§15.2): it carries no `scope` and no `context` box — `authorizedDids` sits directly in the mandate —
  * and, for a document or a form, no generated `description`: `evidence` pins what was signed.
  */
 import { randomUUID } from "node:crypto";
@@ -27,13 +27,13 @@ export interface BuildConsentMandateInput {
   /** The person who consents; a list, of two or more, when several people sign the one consent (v0.3 §0.4, kept). */
   grantor: string | string[];
   /** Who may present and verify. The subject organization is added when the list does not name it (v0.3 §12). */
-  authorizedDIDs: string[];
+  authorizedDids: string[];
   /**
    * An authorization's terms, in the person's or the requester's words. Never a sentence Humanos generated about a
    * document or a form (§15.2): `evidence` pins what was signed, so `author: "issuer"` is refused here.
    */
   description?: MandateDescription;
-  maxExecutions?: number;
+  maxCalls?: number;
   initiator?: MandateInitiator;
   /** What the person signed: the documents. The only place a consent says what it covers. */
   evidence?: EvidenceEntry[];
@@ -46,7 +46,7 @@ export interface BuildConsentMandateInput {
 
 /** §15 — build the **unsigned** consent (no `proof`); secure it with `stampMandate`. */
 export function buildConsentMandate(input: BuildConsentMandateInput): ViaMandateCredential {
-  if (input.authorizedDIDs.length === 0) throw new Error("mandate requires at least one authorizedDID");
+  if (input.authorizedDids.length === 0) throw new Error("mandate requires at least one authorizedDID");
   if (!consentGrantors(input.grantor)) throw new Error("a consent names its grantor, or two or more of them, each once (v0.4 §15)");
   if ((input as { scope?: unknown }).scope !== undefined) throw new Error("a v0.4 consent carries no `scope` (v0.4 §15.2)");
   if (input.description) {
@@ -56,16 +56,16 @@ export function buildConsentMandate(input: BuildConsentMandateInput): ViaMandate
     const issues = v04DescriptionIssues(input.description);
     if (issues.length) throw new Error(`mandate description invalid: ${issues.join("; ")}`);
   }
-  if (input.maxExecutions !== undefined && (!Number.isSafeInteger(input.maxExecutions) || input.maxExecutions < 1)) {
-    throw new Error("maxExecutions is a whole number of at least 1 (v0.3 §19.5)");
+  if (input.maxCalls !== undefined && (!Number.isSafeInteger(input.maxCalls) || input.maxCalls < 1)) {
+    throw new Error("maxCalls is a whole number of at least 1 (v0.3 §19.5)");
   }
-  const authorizedDIDs = input.authorizedDIDs.includes(input.subjectOrg) ? input.authorizedDIDs : [...input.authorizedDIDs, input.subjectOrg];
+  const authorizedDids = input.authorizedDids.includes(input.subjectOrg) ? input.authorizedDids : [...input.authorizedDids, input.subjectOrg];
   const mandate: Mandate = {
     grantor: input.grantor,
-    authorizedDIDs,
+    authorizedDids,
     ...(input.description ? { description: input.description } : {}),
     ...(input.initiator ? { initiator: input.initiator } : {}),
-    ...(input.maxExecutions !== undefined ? { maxExecutions: input.maxExecutions, extensions: [EXT_MAX_EXECUTIONS] } : {}),
+    ...(input.maxCalls !== undefined ? { maxCalls: input.maxCalls, extensions: [EXT_MAX_EXECUTIONS] } : {}),
   };
   return {
     "@context": [...VIA_CONTEXTS],
@@ -114,7 +114,7 @@ export function consentIssues(credential: ViaMandateCredential): string[] {
   const m = credential.credentialSubject?.mandate as (Mandate & Record<string, unknown>) | undefined;
   if (!m || typeof m !== "object") return ["no mandate"];
   if (!consentGrantors(m.grantor)) issues.push("no grantor");
-  if (authorizedDIDsOf(credential).length === 0) issues.push("no authorizedDIDs");
+  if (authorizedDIDsOf(credential).length === 0) issues.push("no authorizedDids");
   if (m.authorizedAgents !== undefined || m.context?.authorizedAgents !== undefined) issues.push("it binds an agent");
   for (const field of NEVER) if (m[field] !== undefined) issues.push(`it carries \`${field}\``);
   return issues;

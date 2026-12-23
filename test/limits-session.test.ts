@@ -52,7 +52,7 @@ const pinning = (params: Record<string, unknown>, grantor = MARIA): PresentedLim
   if ("issue" in pinned) throw new Error(pinned.issue);
   const limits: MandateLimits = {
     description: { text: "Send 250 to João", lang: "en", author: "agent" },
-    maxExecutions: 1,
+    maxCalls: 1,
     tools: { [TOOL]: { digest: HASH, rules: pinned.rules.map((c) => rule(c)) } },
   };
   return { id: "urn:via:credential:m1", grantor, limits };

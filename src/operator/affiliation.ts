@@ -36,7 +36,7 @@ export interface BuildAffiliationInput {
   validUntil?: string;
   eventId?: string;
   validFrom?: string;
-  previousEvent?: string | null;
+  previousEventDigest?: string | null;
 }
 
 /** Build + sign an `ACTOR_AFFILIATED` event, signed by the org itself (its `issuer`, v0.3 §2). */
@@ -47,9 +47,9 @@ export function buildAffiliation(input: BuildAffiliationInput, signer: Affiliati
     issuer: input.org,
     eventId: input.eventId,
     validFrom: input.validFrom,
-    previousEvent: input.previousEvent ?? null,
+    previousEventDigest: input.previousEventDigest ?? null,
     operator: {
-      org: input.org,
+      organization: input.org,
       ...(input.relation ? { relation: input.relation } : {}),
       ...(input.validUntil ? { validUntil: input.validUntil } : {}),
     },
@@ -72,8 +72,8 @@ export interface BuildAccreditationInput {
    * A withdrawal for cause (v0.3 §18.2): `level` MUST be `unverified`, and O3 then denies with the
    * reason. (A published `status` entry is no longer written: actor status lists are parked in v0.4.)
    */
-  withdrawn?: { reason: AccreditationRevocationReason };
-  previousEvent?: string | null;
+  withdrawal?: { reason: AccreditationRevocationReason };
+  previousEventDigest?: string | null;
   validFrom?: string;
 }
 
@@ -103,7 +103,7 @@ export function buildAccreditation(
   },
   signer: AffiliationSigner,
 ): ViaEvent {
-  if (input.withdrawn && input.level !== "unverified") {
+  if (input.withdrawal && input.level !== "unverified") {
     throw new Error("a withdrawal for cause is an ACCREDITED at level unverified (v0.3 §18.2)");
   }
   const at = input.validFrom ?? new Date().toISOString();
@@ -114,7 +114,7 @@ export function buildAccreditation(
     // registrar today — the separation is what lets an external registrar take over without a shape
     // change, not a claim of independence today (§18.9).
     issuer: input.registrarDid,
-    previousEvent: input.previousEvent ?? null,
+    previousEventDigest: input.previousEventDigest ?? null,
     validFrom: at,
     accreditation: {
       level: input.level,
@@ -122,7 +122,7 @@ export function buildAccreditation(
       verifiedAt: input.verifiedAt ?? at,
       ...(input.validUntil ? { validUntil: input.validUntil } : {}),
       ...(input.credential ? { credential: input.credential } : {}),
-      ...(input.withdrawn ? { withdrawn: { reason: input.withdrawn.reason } } : {}),
+      ...(input.withdrawal ? { withdrawal: { reason: input.withdrawal.reason } } : {}),
     },
   });
   return signEvent(ev, signer);
@@ -140,14 +140,14 @@ export async function verifyAffiliation(
 ): Promise<{ valid: boolean; reason?: string }> {
   const cs = event.credentialSubject;
   // Fail closed (v0.4 §11.2): an event of a version this SDK does not read is refused.
-  if (!isSupportedSpecVersion(event.specVersion)) return { valid: false, reason: `unsupported_spec_version: ${String(event.specVersion ?? "none")}` };
+  if (!isSupportedSpecVersion(event.specVersion)) return { valid: false, reason: `spec_version_unsupported: ${String(event.specVersion ?? "none")}` };
   if (cs.event !== "ACTOR_AFFILIATED") return { valid: false, reason: "not an ACTOR_AFFILIATED event" };
   if (cs.id !== expected.subject) return { valid: false, reason: "affiliation subject mismatch" };
 
   // §18 puts the claim in `operator`.
-  const op = (cs.operator ?? {}) as { org?: string; relation?: string; validUntil?: string };
-  if (!op.org) return { valid: false, reason: "affiliation names no org" };
-  if (expected.org && op.org !== expected.org) return { valid: false, reason: "affiliation org mismatch" };
+  const op = (cs.operator ?? {}) as { organization?: string; relation?: string; validUntil?: string };
+  if (!op.organization) return { valid: false, reason: "affiliation names no org" };
+  if (expected.org && op.organization !== expected.org) return { valid: false, reason: "affiliation org mismatch" };
   // v0.4 §15.11 — an affiliation that names no relation is the operator's own.
   if (expected.relation && (op.relation ?? "operates") !== expected.relation) return { valid: false, reason: "affiliation relation mismatch" };
 
@@ -155,9 +155,9 @@ export async function verifyAffiliation(
   // Checking the `issuer` LABEL is not enough: anyone can write `issuer: acme`. The
   // SIGNING KEY must belong to the org, so bind the proof's verificationMethod to it
   // (same check §0.8 step 1 makes for the VP holder).
-  if (event.issuer !== op.org) return { valid: false, reason: "affiliation not signed by the named org" };
+  if (event.issuer !== op.organization) return { valid: false, reason: "affiliation not signed by the named org" };
   if (!event.proof) return { valid: false, reason: "affiliation has no proof" };
-  if (didFromUrl(event.proof.verificationMethod) !== op.org) {
+  if (didFromUrl(event.proof.verificationMethod) !== op.organization) {
     return { valid: false, reason: "affiliation signing key does not belong to the named org" };
   }
 

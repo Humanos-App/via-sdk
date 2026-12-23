@@ -1,6 +1,6 @@
 /**
  * v0.4 §15.2 — the mandate that binds an agent: built with its tools and their rules in place of an action, and
- * marked `specVersion: "0.4"`. It carries no `scope` and no `context` box (2026-12-18): `authorizedDIDs` and
+ * marked `specVersion: "0.4"`. It carries no `scope` and no `context` box (2026-12-18): `authorizedDids` and
  * `authorizedAgents` sit directly in the mandate. It carries no `grantorBinding` (that is its `ACCEPT` entry's), no
  * copy of a key's facts and no `credentialStatus`. One a pre-release build signed is read as it was written.
  */
@@ -22,7 +22,7 @@ export interface BuildLimitsMandateInput {
   /** One person: who may grant is read against the tool's `consent` or `approvers` (§15.5.3). */
   grantor: string;
   /** Who may present and verify. The subject organization is added when the list does not name it (v0.3 §12). */
-  authorizedDIDs: string[];
+  authorizedDids: string[];
   /**
    * §15.2 — the agents it binds, each by its DID and the key of it the mandate pins. At least one. A resolved key
    * (`BoundKey`) is accepted and only its `did` and `keyId` are written: the mandate copies no fact of a key.
@@ -49,21 +49,21 @@ export interface BuildLimitsMandateInput {
  * consent is before a person is asked for it.
  */
 export function buildLimitsMandate(input: BuildLimitsMandateInput, ctx: MandateLimitsContext): ViaMandateCredential {
-  if (input.authorizedDIDs.length === 0) throw new Error("mandate requires at least one authorizedDID");
+  if (input.authorizedDids.length === 0) throw new Error("mandate requires at least one authorizedDID");
   if (!input.authorizedAgents?.length) throw new Error("this builds a mandate that binds an agent; a consent that binds none is `buildConsentMandate` (v0.4 §15)");
   if (typeof input.grantor !== "string" || !input.grantor) throw new Error("a v0.4 mandate has one grantor (v0.4 §15.5)");
   if (!input.review || !REVIEW_VERDICTS.includes(input.review.verdict)) throw new Error("a v0.4 mandate says what the reviewer did: `review { id, version, verdict }` (v0.4 §15.8)");
   if (input.review.verdict === "denied" || input.review.verdict === "unsettled") throw new Error("a request the reviewer refused is never built (v0.4 §15.2)");
   const issues = [...mandateLimitsIssues(input.limits, ctx), ...v04DescriptionIssues(input.limits.description)];
   if (issues.length) throw new Error(`mandate limits invalid: ${issues.join("; ")}`);
-  const authorizedDIDs = input.authorizedDIDs.includes(input.subjectOrg) ? input.authorizedDIDs : [...input.authorizedDIDs, input.subjectOrg];
+  const authorizedDids = input.authorizedDids.includes(input.subjectOrg) ? input.authorizedDids : [...input.authorizedDids, input.subjectOrg];
   const { id, version, verdict } = input.review;
   const mandate: Mandate = {
     grantor: input.grantor,
-    authorizedDIDs,
+    authorizedDids,
     authorizedAgents: input.authorizedAgents.map((a, i) => agentRef(a, i)),
     description: input.limits.description,
-    maxExecutions: input.limits.maxExecutions,
+    maxCalls: input.limits.maxCalls,
     ...(input.limits.rules?.length ? { rules: input.limits.rules } : {}),
     tools: input.limits.tools,
     review: { ...(id ? { id } : {}), ...(version ? { version } : {}), verdict },
@@ -127,14 +127,14 @@ export function agentRefsOf(credential: ViaMandateCredential): AgentRef[] {
 }
 
 /**
- * Who may use a mandate (§15.2): `mandate.authorizedDIDs`, or `mandate.context.authorizedDIDs` in one a pre-release
+ * Who may use a mandate (§15.2): `mandate.authorizedDids`, or `mandate.context.authorizedDids` in one a pre-release
  * build signed. Empty when it names nobody, and for a document not marked 0.4: no version this SDK does not read
  * authorizes anyone.
  */
 export function authorizedDIDsOf(credential: Pick<ViaMandateCredential, "credentialSubject" | "specVersion">): string[] {
   if (!isLimitsMandate(credential)) return [];
   const m = credential.credentialSubject?.mandate;
-  const named = m?.authorizedDIDs ?? m?.context?.authorizedDIDs;
+  const named = m?.authorizedDids ?? m?.context?.authorizedDids;
   return Array.isArray(named) ? named : [];
 }
 
@@ -149,12 +149,12 @@ export function isLimitsMandate(credential: Pick<ViaMandateCredential, "specVers
  */
 export function limitsOf(credential: ViaMandateCredential): MandateLimits | null {
   const m = credential.credentialSubject.mandate;
-  if (!isLimitsMandate(credential) || !m.description || !Number.isInteger(m.maxExecutions) || !m.tools || typeof m.tools !== "object") return null;
+  if (!isLimitsMandate(credential) || !m.description || !Number.isInteger(m.maxCalls) || !m.tools || typeof m.tools !== "object") return null;
   const removed = m as unknown as Record<string, unknown>;
   if (removed.action !== undefined || removed.enforcement !== undefined || removed.userParams !== undefined || removed.stepUp !== undefined) return null;
   // 3.6 (decided 2026-12-21, Q14): the reviewer's verdict at issue is in the signed body, required on a mandate for
   // an agent (`unavailable` when no reviewer answered). One without it lacks what it must carry.
   const review = removed.review as { verdict?: unknown } | undefined;
   if (!review || typeof review !== "object" || !REVIEW_VERDICTS.includes(review.verdict as never)) return null;
-  return { description: m.description, maxExecutions: m.maxExecutions!, ...(m.rules ? { rules: m.rules } : {}), tools: m.tools };
+  return { description: m.description, maxCalls: m.maxCalls!, ...(m.rules ? { rules: m.rules } : {}), tools: m.tools };
 }

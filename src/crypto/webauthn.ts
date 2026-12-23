@@ -2,7 +2,7 @@
 // §17 grantor passkey. Verifies a `navigator.credentials.get` assertion: clientData
 // (type/origin/challenge), the rpIdHash + user-present flag in authenticatorData, and
 // the ES256 signature over `authenticatorData ‖ SHA-256(clientDataJSON)`. Ported
-// byte-faithfully from `kya/crypto`. The `challenge` is `b64u(nonce · actionHash)`.
+// byte-faithfully from `kya/crypto`. The `challenge` is `b64u(nonce · callDigest)`.
 import { sha256 } from "./digest.js";
 import { toBase64Url, fromBase64Url } from "./encoding.js";
 import { verifyES256, type Jwk } from "./p256.js";
@@ -20,7 +20,7 @@ export interface WebauthnAssertionInput {
 export async function verifyWebauthnAssertion(
   a: WebauthnAssertionInput,
   cnf: Jwk,
-  expected: { nonce: string; actionHash: string; rpId: string; origin: string },
+  expected: { nonce: string; callDigest: string; rpId: string; origin: string },
 ): Promise<{ ok: boolean; reason?: AgentReasonCode }> {
   try {
     const clientDataJSON = fromBase64Url(a.clientDataJSONB64);
@@ -30,8 +30,8 @@ export async function verifyWebauthnAssertion(
       challenge?: string;
     };
     if (cd.type !== "webauthn.get" || cd.origin !== expected.origin) return { ok: false, reason: "pop_invalid" };
-    const wantChallenge = toBase64Url(te.encode(`${expected.nonce}.${expected.actionHash}`));
-    if (cd.challenge !== wantChallenge) return { ok: false, reason: "action_hash_mismatch" };
+    const wantChallenge = toBase64Url(te.encode(`${expected.nonce}.${expected.callDigest}`));
+    if (cd.challenge !== wantChallenge) return { ok: false, reason: "call_digest_mismatch" };
 
     const authData = fromBase64Url(a.authenticatorDataB64);
     if (authData.length < 37) return { ok: false, reason: "pop_invalid" };

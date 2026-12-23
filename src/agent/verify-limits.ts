@@ -154,8 +154,8 @@ export interface LimitsCallResult {
   policy?: string;
   agentDid?: string;
   policyDigest: string;
-  /** The `action_hash` the call's PoP bound, once checked. */
-  actionHash?: string;
+  /** The `call_digest` the call's PoP bound, once checked. */
+  callDigest?: string;
   /** No entry named the tool: the policy's `default` decided it. */
   unset?: true;
   /** With `mandate_required`, `grantor_not_allowed`, `one_call_required`: the tool and who may grant it (§15.8). */
@@ -230,7 +230,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
     { validateNonce: deps.validateNonce, now },
   );
   if (!pop.ok || !pop.agent || !pop.boundKey) return onLane("deny", { reason: pop.reason ?? "pop_invalid" });
-  const proof = pop.actionHash ? { actionHash: pop.actionHash } : {};
+  const proof = pop.callDigest ? { callDigest: pop.callDigest } : {};
   // A proof over another policy than the organization's proves nothing here. §15.8 answers no `policy_denied`; the
   // proof does not hold for this policy, so the answer claims no rung.
   if (!req.mandate && req.policy !== policy.$id) return onLane("deny", { reason: "pop_invalid", detail: "the proof names another policy than the organization's" });
@@ -316,7 +316,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   // The mandate's own authority (v0.3 §16.11 steps 1–4): its stamp first — a copy edited after issue verifies nothing.
   if (!(await verifyStamp(mandate, deps.resolvePublicKey)).valid) return refuse("credential_stamp_invalid");
   // §15.7 — only a mandate of §15.2's shape opens a tool; one of any other version is refused (v0.4 §11.2).
-  if (!isLimitsMandate(mandate)) return refuse("unsupported_spec_version");
+  if (!isLimitsMandate(mandate)) return refuse("spec_version_unsupported");
   // 3.3 (decided 2026-12-21, Q18.3): a mandate that still carries `scope` or a `context` box.
   if (carriesRemovedBox(m)) return refuse("consent_invalid");
   const limits = limitsOf(mandate);
@@ -325,10 +325,10 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   if (unsupportedCriticalExtension(m, new Set())) return refuse("extension_unsupported");
   const record = held.record;
   if (record.status !== "ACTIVE") return refuse(record.exhausted ? MAX_EXECUTIONS_REACHED : `credential_${record.status.toLowerCase()}`);
-  if (record.validFrom && new Date(record.validFrom) > now) return refuse("not_yet_valid");
+  if (record.validFrom && new Date(record.validFrom) > now) return refuse("credential_not_yet_valid");
   // §15.11 — one code for a mandate past its signed `validUntil`, with or without an `EXPIRE` on its chain.
   if (record.validUntil && new Date(record.validUntil) < now) return refuse("credential_expired");
-  if (!(record.authorizedDIDs ?? authorizedDIDsOf(mandate)).includes(deps.verifier.did)) return refuse("verifier_not_authorized");
+  if (!(record.authorizedDids ?? authorizedDIDsOf(mandate)).includes(deps.verifier.did)) return refuse("verifier_not_authorized");
 
   // v0.3 §16.7 A2, A8 — the key that proved is one the mandate binds, inside the mandate's own re-attest window.
   const signed = agentRefsOf(mandate);

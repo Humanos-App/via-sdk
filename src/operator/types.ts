@@ -36,8 +36,8 @@ export function meetsAccreditation(actual: AccreditationLevel, floor: Accreditat
  * A **fixed enum**: extending it is a spec change, so a verifier's categorical matches
  * stay total and registrars cannot invent private levels.
  */
-export type AccreditationMethod = "dns-challenge" | "kyc-doc" | "kyb-registry" | "eidas-substantial" | "eidas-high";
-export const ACCREDITATION_METHODS: AccreditationMethod[] = ["dns-challenge", "kyc-doc", "kyb-registry", "eidas-substantial", "eidas-high"];
+export type AccreditationMethod = "dns_challenge" | "kyc_doc" | "kyb_registry" | "eidas_substantial" | "eidas_high";
+export const ACCREDITATION_METHODS: AccreditationMethod[] = ["dns_challenge", "kyc_doc", "kyb_registry", "eidas_substantial", "eidas_high"];
 
 export type SubjectType = "individual" | "organization";
 
@@ -56,7 +56,7 @@ export type AccreditationReasonCode =
   | "accreditation_revoked"
   | "accreditation_expired"
   | "accreditation_insufficient"
-  | "accreditation_on_agent";
+  | "accreditation_misplaced";
 
 /** Why an operator's verification was pulled — underwriters need the *why*. */
 export type AccreditationRevocationReason = "struck_off" | "fraud" | "sanctions";
@@ -111,7 +111,7 @@ export interface AccreditationClaims {
    * Withdrawn for cause (v0.3 §18.2): the party was struck off, committed fraud or was sanctioned.
    * Only on a bottom-rung claim (`level: "unverified"`); O3 denies with the reason.
    */
-  withdrawn?: { reason: AccreditationRevocationReason };
+  withdrawal?: { reason: AccreditationRevocationReason };
 }
 
 /** A registrar-signed operator verification credential (a W3C VC, one securing proof). */

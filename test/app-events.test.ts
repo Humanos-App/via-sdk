@@ -23,7 +23,7 @@ function chain(subject: string, steps: Step[]): ViaEvent[] {
       specVersion: VIA_SPEC_VERSION,
       issuer,
       validFrom: `2026-12-${String(i + 10)}T00:00:00.000Z`,
-      credentialSubject: { id: subject, event, previousEvent: prev ? eventChainLink(prev) : null, ...fields },
+      credentialSubject: { id: subject, event, previousEventDigest: prev ? eventChainLink(prev) : null, ...fields },
     } as unknown as ViaEvent);
   });
   return out;
@@ -35,7 +35,7 @@ const uninstalled = (over: Record<string, unknown> = {}): Step => ["APP_UNINSTAL
 const assigned = (over: Record<string, unknown> = {}, issuer = ORG): Step => ["APP_ASSIGNED", { installation: INST, app: APP, assignedBy: ANA, assignedWith: "passkey", ...over }, issuer];
 const unassigned = (over: Record<string, unknown> = {}): Step => ["APP_UNASSIGNED", { installation: INST, app: APP, unassignedBy: ANA, unassignedWith: "passkey", ...over }, ORG];
 const org = (...steps: Step[]) => foldActorChain(chain(ORG, [genesis("organization", ORG), ...steps]));
-const agent = (...steps: Step[]) => foldActorChain(chain(AGENT, [genesis("agent", AGENT), ["ACTOR_AFFILIATED", { operator: { org: ORG, relation: "operates" } }, ORG], ...steps]));
+const agent = (...steps: Step[]) => foldActorChain(chain(AGENT, [genesis("agent", AGENT), ["ACTOR_AFFILIATED", { operator: { organization: ORG, relation: "operates" } }, ORG], ...steps]));
 const refused = (r: ReturnType<typeof foldActorChain>) => (r.ok ? "folded" : r.reason);
 
 describe("an app on an organization's chain (§13.2)", () => {
@@ -46,7 +46,7 @@ describe("an app on an organization's chain (§13.2)", () => {
 
   it("records the version installed, who took it and how", () => {
     const r = org(installed());
-    expect(r.ok && r.subject.apps).toEqual({ [INST]: { app: APP, publisher: HUMANOS, version: 3, digestSRI: "sha256-v3", by: ANA, with: "passkey", event: expect.any(String) } });
+    expect(r.ok && r.subject.apps).toEqual({ [INST]: { app: APP, publisher: HUMANOS, version: 3, digestSRI: "sha256-v3", by: ANA, with: "passkey", eventDigest: expect.any(String) } });
   });
 
   it("reads an install signed with `webauthn`, the earlier name, as `passkey`", () => {
@@ -122,7 +122,7 @@ describe("an app on an organization's chain (§13.2)", () => {
 
   // @refusal
   it.each([
-    ["an app on an agent's chain", () => agent(installed()), "app_on_non_organization"],
+    ["an app on an agent's chain", () => agent(installed()), "app_misplaced"],
     ["an install signed by another organization", () => org(installed({}, OTHER_ORG)), "app_invalid"],
     ["an install that names an installation already held", () => org(installed(), installed()), "app_invalid"],
     ["a second installation of an app in the same environment on the same account", () => org(installed(withFeatures), installed({ ...withFeatures, installation: INST_LIVE })), "app_invalid"],
@@ -146,7 +146,7 @@ describe("an app on an organization's chain (§13.2)", () => {
 describe("an app given to an agent (§13.2)", () => {
   it("records the app and who gave it, and names no version: the version is the one installed", () => {
     const r = agent(assigned());
-    expect(r.ok && r.subject.assignedApps).toEqual({ [INST]: { app: APP, assignedBy: ANA, event: expect.any(String) } });
+    expect(r.ok && r.subject.assignedApps).toEqual({ [INST]: { app: APP, assignedBy: ANA, eventDigest: expect.any(String) } });
   });
 
   it("holds the test and the production installation of one app as two", () => {
@@ -162,7 +162,7 @@ describe("an app given to an agent (§13.2)", () => {
 
   // @refusal
   it.each([
-    ["an assignment on an organization's chain", () => org(assigned()), "app_on_non_agent"],
+    ["an assignment on an organization's chain", () => org(assigned()), "app_misplaced"],
     ["an assignment by an organization the agent does not act for", () => agent(assigned({}, OTHER_ORG)), "app_invalid"],
     ["an assignment to an agent no organization operates", () => foldActorChain(chain(AGENT, [genesis("agent", AGENT), assigned()])), "app_invalid"],
     ["an installation given twice", () => agent(assigned(), assigned()), "app_invalid"],
@@ -183,7 +183,7 @@ describe("buildAppEvent", () => {
 
   it("signs an install as the organization, with the member's passkey result, and the fold reads what it built", async () => {
     const first = chain(ORG, [genesis("organization", ORG)]);
-    const ev = buildAppEvent({ event: "APP_INSTALLED", org: ORG, installation: INST, app: APP, publisher: HUMANOS, version: 3, digestSRI: "sha256-v3", by: ANA, with: "passkey", confirmation, previousEvent: eventChainLink(first[0]!) }, signer);
+    const ev = buildAppEvent({ event: "APP_INSTALLED", org: ORG, installation: INST, app: APP, publisher: HUMANOS, version: 3, digestSRI: "sha256-v3", by: ANA, with: "passkey", confirmation, previousEventDigest: eventChainLink(first[0]!) }, signer);
     expect((await verifyEvent(ev, async () => key.publicKey)).valid).toBe(true);
     expect(ev.issuer).toBe(ORG);
     expect(ev.credentialSubject).toMatchObject({ id: ORG, event: "APP_INSTALLED", installation: INST, app: APP, publisher: HUMANOS, version: 3, digestSRI: "sha256-v3", installedBy: ANA, installedWith: "passkey", confirmation });

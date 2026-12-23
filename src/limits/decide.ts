@@ -254,7 +254,7 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
   if (byPerson && deps.madeFor && deps.madeFor.person !== mandate.grantor) {
     return deny("grantor_not_allowed", "mandate", { ...named, detail: "the mandate was granted by another person than the one this call is made for" });
   }
-  if ((entry?.oneCall === true || settledByAPerson) && mandate.limits.maxExecutions !== 1) return deny("one_call_required", "mandate", named);
+  if ((entry?.oneCall === true || settledByAPerson) && mandate.limits.maxCalls !== 1) return deny("one_call_required", "mandate", named);
   // §15.6 — an approval asked because a rule failed is for that call: the mandate pins each input it carries.
   const unpinned = settledByAPerson ? unpinnedInput(mandateTool.rules, call.params) : null;
   if (unpinned) return deny("exact_call_required", "mandate", { ...named, input: unpinned });

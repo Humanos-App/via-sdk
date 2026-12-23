@@ -30,7 +30,7 @@ describe("resolveVerificationKey", () => {
     let m = buildConsentMandate({
       subjectOrg: did,
       grantor: "did:web:humanos.tech:user:u",
-      authorizedDIDs: ["did:web:v.example"],
+      authorizedDids: ["did:web:v.example"],
       validFrom: "2026-01-01T00:00:00.000Z",
       description: { text: "Act for this org within this scope.", lang: "en", author: "grantor" },
     });
@@ -40,16 +40,16 @@ describe("resolveVerificationKey", () => {
   });
 });
 
-describe("buildConsentMandate — authorizedDIDs", () => {
+describe("buildConsentMandate — authorizedDids", () => {
   const ORG = "did:web:humanos.tech:org:o";
-  const build = (authorizedDIDs: string[]) =>
+  const build = (authorizedDids: string[]) =>
     buildConsentMandate({
       subjectOrg: ORG,
       grantor: "did:web:humanos.tech:user:u",
-      authorizedDIDs,
+      authorizedDids,
       validFrom: "2026-01-01T00:00:00.000Z",
       description: { text: "Act for this org within this scope.", lang: "en", author: "grantor" },
-    }).credentialSubject.mandate.authorizedDIDs!;
+    }).credentialSubject.mandate.authorizedDids!;
 
   // @invariant v0.3 §12: the subject organization is always a member — the issuer appends it.
   it("appends the subject organization when the list does not name it", () => {

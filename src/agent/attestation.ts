@@ -235,7 +235,7 @@ export async function validateCoseAttestation(
       cnf: { jwk },
       assurance: graded.rung,
       binding: "attested",
-      root: "aws-nitro",
+      root: "aws_nitro",
       verifiedAt: Date.now(),
       evidence: { rootFingerprint: graded.rootFingerprint },
       ...(runtime

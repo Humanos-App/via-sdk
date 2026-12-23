@@ -49,12 +49,12 @@ export interface RuntimeAttestation {
   /** The image identifier whose expected measurement matched (`tee` only). */
   measurementId?: string;
   /** SRI chain-link of the event carrying the raw attestation. Evidence by reference (§9.4). */
-  event?: string;
+  eventDigest?: string;
 }
 /** How the key is held. */
 export type Binding = "self" | "custodial" | "attested";
 /** The pinned trust anchor confinement chained to. */
-export type Root = "aws-nitro" | "fido" | (string & {});
+export type Root = "aws_nitro" | "fido" | (string & {});
 
 export const ASSURANCE_RANK: Record<Assurance, number> = { pop: 1, device: 2, hardware: 3 };
 export const BINDINGS: readonly Binding[] = ["self", "custodial", "attested"];
@@ -82,7 +82,7 @@ export type AgentReasonCode =
   | "pop_replayed"
   | "nonce_expired"
   | "aud_mismatch"
-  | "action_hash_mismatch"
+  | "call_digest_mismatch"
   | "custody_reference_invalid"
   | "attestation_chain_invalid"
   | "attestation_key_mismatch"
@@ -188,9 +188,9 @@ export interface RegistrationEvidenceRecord {
  */
 export type ConfinementEvidence =
   | { type: "none" } // REFUSED since 2026-10-14 (`pop_invalid`): it proves nothing; chains that recorded it read as written
-  | { type: "device-self"; proof: string; nonExportable?: boolean; note?: string } // -> pop/self (a CLAIM is not evidence)
+  | { type: "device_self"; proof: string; nonExportable?: boolean; note?: string } // -> pop/self (a CLAIM is not evidence)
   | { type: "custody"; ref: CustodyRef; proof: string } // -> pop/custodial (oracle upgrades the BINDING, not the rung)
-  | { type: "attestation-eat"; docB64: string; proof?: string } // COSE_Sign1 -> hardware/attested (nitro); unpinned -> pop/self, with `proof`
+  | { type: "attestation_eat"; docB64: string; proof?: string } // COSE_Sign1 -> hardware/attested (nitro); unpinned -> pop/self, with `proof`
   | { type: "webauthn"; attestationObjectB64: string; clientDataJSONB64: string; proof?: string }; // -> hardware/attested (fido); unpinned -> pop/self, with `proof`
 
 /** The output of validating evidence — a `BoundKey` on success, or a deny reason (§16.5). */

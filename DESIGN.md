@@ -10,7 +10,7 @@ releases in `CONTRIBUTING.md`.
   in a caller.
 - **No I/O.** No HTTP, database, KMS or network. Everything a check reads (a credential's record, an action version,
   an actor's keys, a nonce's freshness) and every signing key is passed in by the caller.
-- **Fail closed.** An artifact whose `specVersion` this SDK does not support is refused (`unsupported_spec_version`);
+- **Fail closed.** An artifact whose `specVersion` this SDK does not support is refused (`spec_version_unsupported`);
   so is a critical extension it does not implement (§19.2). A verifier must wire its nonce check
   (`requireNonceCheck`).
 - **One implementation.** The Humanos platform and agent-sdk run this code, not their own copy of the protocol.
@@ -45,7 +45,7 @@ browser) and `./agent/sim` (a simulated Nitro attestation, for development and t
 - **`verifyAgentDirect`** — a relying party checking an agent's mandate itself (§16.11). It can answer `rechallenge`
   when the mandate, its pinned action (`stepUp.tools`) or the caller asks a person to confirm (§17.4).
 
-Both check the PoP once against the agent's keys and answer the `action_hash` it bound.
+Both check the PoP once against the agent's keys and answer the `call_digest` it bound.
 
 ## Crypto and libraries
 

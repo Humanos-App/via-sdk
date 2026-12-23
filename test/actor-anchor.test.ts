@@ -65,10 +65,10 @@ describe("bootstrapAnchor: person (v0.3 §3.1/§16.14)", () => {
 
     // With a passkey the method is stronger AND points at the KEY_ADDED that proves it.
     const withPasskey = foldActorChain([
-      genesis({ bootstrapAnchor: "person", anchoredBy: { ...ANCHORED_BY, method: "passkey", event: "sha256-KeyAdded" } }),
+      genesis({ bootstrapAnchor: "person", anchoredBy: { ...ANCHORED_BY, method: "passkey", eventDigest: "sha256-KeyAdded" } }),
     ]);
     if (!withPasskey.ok) throw new Error(withPasskey.reason);
-    expect(withPasskey.subject.anchoredBy).toMatchObject({ method: "passkey", event: "sha256-KeyAdded" });
+    expect(withPasskey.subject.anchoredBy).toMatchObject({ method: "passkey", eventDigest: "sha256-KeyAdded" });
   });
 
   // v0.3 removed the signed snapshot (parked in v0.4); a genesis written before it still names one.

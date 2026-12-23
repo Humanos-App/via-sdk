@@ -54,10 +54,10 @@ const key: BoundKey = { did: AGENT, cnf: { jwk: agentKey.publicJwk }, assurance:
 const mandate = stampMandate(
   buildLimitsMandate(
     {
-      subjectOrg: ORG, grantor: ANA, authorizedDIDs: [ORG], authorizedAgents: [key],
+      subjectOrg: ORG, grantor: ANA, authorizedDids: [ORG], authorizedAgents: [key],
       limits: {
         description: { text: "Refund order 1182, up to 120 EUR", lang: "en", author: "agent" },
-        maxExecutions: 1,
+        maxCalls: 1,
         tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules: [amountUpTo(120)] } },
       },
       review: { verdict: "unavailable" },
@@ -73,7 +73,7 @@ const params = { amount: 100 };
 const toolDigest = toolDefinitionDigest(REFUND);
 const pop = await buildPoP(
   { cnf: { jkt: jwkThumbprint(agentKey.publicJwk) }, aud: ORG, nonce: "n-1", iat: Math.floor(Date.now() / 1000),
-    action_hash: limitsActionHash({ mandate: mandate.id }, TOOL, params, toolDigest) },
+    call_digest: limitsActionHash({ mandate: mandate.id }, TOOL, params, toolDigest) },
   agentKey.privateJwk,
 );
 
@@ -105,7 +105,7 @@ const result = await verifyLimitsCall(
 | Actors | `foldActorChain`, `buildAccreditation`, `buildAffiliation` |
 
 A verifier wired without a nonce check (`validateNonce`) throws instead of verifying. Every reader refuses an
-artefact not marked `"0.4"` (`unsupported_spec_version`).
+artefact not marked `"0.4"` (`spec_version_unsupported`).
 
 ## Branches and releases
 

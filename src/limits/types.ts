@@ -91,7 +91,7 @@ export interface PolicyTool {
   consent?: "session" | "person";
   /** §15.5.3 — the organization's permission: the members, by person DID, who may authorize a call, whoever it is for. */
   approvers?: string[];
-  /** §15.6 — a mandate covers it only with `maxExecutions: 1`. `true` or absent (§15.1); in no release yet. */
+  /** §15.6 — a mandate covers it only with `maxCalls: 1`. `true` or absent (§15.1); in no release yet. */
   oneCall?: true;
   /**
    * §13.0 — on a tool Humanos routes: the agent may ask first and call it itself. Absent, such a call is refused.
@@ -161,7 +161,7 @@ export interface MandateLimits {
   /** Required. Who wrote it stays recorded (`author`, v0.3 §20.2). */
   description: MandateDescription;
   /** Required: a person never approves an unlimited number of calls by an omission. */
-  maxExecutions: number;
+  maxCalls: number;
   /** On every tool it covers: the agent and its accreditation. */
   rules?: LimitRule[];
   tools: Record<string, MandateTool>;

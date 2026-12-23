@@ -52,7 +52,7 @@ const policy = (over: Partial<LimitsPolicy> = {}): LimitsPolicy => ({
 });
 const limits = (over: Partial<MandateLimits> = {}): MandateLimits => ({
   description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "agent" },
-  maxExecutions: 1,
+  maxCalls: 1,
   tools: { "stripe/create_refund": { digest: toolDefinitionDigest(REFUND), rules: [rule([{ left: "amount", operator: "<=", value: 120 }]), rule([{ left: "order", operator: "==", value: "1182" }])] } },
   ...over,
 });
@@ -169,7 +169,7 @@ describe("a mandate's limits (§15.2)", () => {
   // @invariant §15.2: no mandate without its description, its number of calls and its tools.
   it("refuses a mandate with no description, no number of calls, or no tool", () => {
     expect(mandateLimitsIssues(limits({ description: undefined as never }), ctx).join()).toMatch(/description is refused/);
-    expect(mandateLimitsIssues(limits({ maxExecutions: undefined as never }), ctx).join()).toMatch(/`maxExecutions` is missing/);
+    expect(mandateLimitsIssues(limits({ maxCalls: undefined as never }), ctx).join()).toMatch(/`maxCalls` is missing/);
     expect(mandateLimitsIssues(limits({ tools: {} }), ctx).join()).toMatch(/lists no tool/);
     expect(mandateLimitsIssues(limits({ tools: { "stripe/*": { digest: "x", rules: [] } } }), ctx).join()).toMatch(/never a whole server/);
   });
@@ -197,8 +197,8 @@ describe("a request under the policy (§15.2, §15.5, §15.6)", () => {
   it("refuses more than one call where one is required", () => {
     const p = policy();
     p.tools["stripe/create_refund"]!.oneCall = true;
-    expect(ask({ maxExecutions: 3 }, ANA, p)).toEqual(["one_call_required"]);
-    expect(ask({ maxExecutions: 1 }, ANA, p)).toEqual([]);
+    expect(ask({ maxCalls: 3 }, ANA, p)).toEqual(["one_call_required"]);
+    expect(ask({ maxCalls: 1 }, ANA, p)).toEqual([]);
   });
 
   it("refuses a tool the policy never reads a mandate for, and another definition", () => {
@@ -421,7 +421,7 @@ describe("a call decided (§15.4–§15.8)", () => {
   it("refuses a mandate of several calls on a tool marked one call per approval", async () => {
     const p = policy();
     p.tools["stripe/create_refund"]!.oneCall = true;
-    expect(await refund({ amount: 100, order: "1182" }, presented({ limits: limits({ maxExecutions: 5 }) }), p)).toMatchObject({ outcome: "deny", reason: "one_call_required" });
+    expect(await refund({ amount: 100, order: "1182" }, presented({ limits: limits({ maxCalls: 5 }) }), p)).toMatchObject({ outcome: "deny", reason: "one_call_required" });
     expect(await refund({ amount: 100, order: "1182" }, presented(), p)).toMatchObject({ outcome: "allow" });
   });
 
@@ -437,10 +437,10 @@ describe("a call decided (§15.4–§15.8)", () => {
     expect(limitsPolicyPublishIssues(p, ctx)).toEqual([]);
     expect(await refund({ amount: 100 }, undefined, p)).toMatchObject({ outcome: "allow", on: "policy" });
     expect(await refund({ amount: 900 }, undefined, p)).toMatchObject({ outcome: "deny", reason: "mandate_required", tool: "stripe/create_refund", approvers: [ANA] });
-    const pinning = (params: Record<string, unknown>, maxExecutions = 1) => {
+    const pinning = (params: Record<string, unknown>, maxCalls = 1) => {
       const pinned = exactCallConditions(params);
       if ("issue" in pinned) throw new Error(pinned.issue);
-      return presented({ limits: limits({ maxExecutions, tools: { "stripe/create_refund": { digest: toolDefinitionDigest(REFUND), rules: pinned.rules.map((c) => rule(c)) } } }) });
+      return presented({ limits: limits({ maxCalls, tools: { "stripe/create_refund": { digest: toolDefinitionDigest(REFUND), rules: pinned.rules.map((c) => rule(c)) } } }) });
     };
     const call = { amount: 900, order: "1182" };
     expect(await refund(call, pinning(call), p)).toMatchObject({ outcome: "allow", on: "mandate" });

@@ -1,6 +1,6 @@
 // The call proof (§16.16) — the verifier's `allow`, shown to the party the agent calls, with the platform's word on
 // the agent beside it. Two compact JWS signed when the decision is made, for the same call and receiver:
-// - the decision token (`typ: via-call-proof+jwt`): its receiver (`aud`), the one call it covers (`action_hash`), a
+// - the decision token (`typ: via-call-proof+jwt`): its receiver (`aud`), the one call it covers (`call_digest`), a
 //   life of at most five minutes and a single-use `jti`. The platform signs it with its own key when it verifies for
 //   an organization, and names the organization in `verifier` (2026-11-01);
 // - the record token (`typ: via-agent-record+jwt`): the agent's record as the verification resolved it, signed by
@@ -47,8 +47,8 @@ export interface CallProofClaims {
   /** With `policy`: the digest of the version that decided (§21.2) — one URN names every version. */
   policyDigest?: string;
   /** v0.4 §15.8 — the URN of the event that recorded the decision. */
-  decisionEvent?: string;
-  action_hash: string;
+  viaEvent?: string;
+  call_digest: string;
   iat: number;
   exp: number;
   jti: string;
@@ -56,16 +56,17 @@ export interface CallProofClaims {
 
 /** The call a proof covers: its tool or operation, and its arguments. */
 export interface CallProofCall {
-  action: string;
+  /** The tool's key as the call names it, or a capability's name (v0.4 §15.3; v0.3's `action`). */
+  tool: string;
   params: Record<string, unknown>;
   /**
    * v0.4 §15.3 — for a call decided under a v0.4 policy: the digest of the tool's definition the call was made from.
-   * `action_hash` then covers it, as the agent's own proof does ({@link limitsActionHash}); the receiver, whose
+   * `call_digest` then covers it, as the agent's own proof does ({@link limitsActionHash}); the receiver, whose
    * tool it is, passes the digest of the definition it serves.
    */
   toolDigest?: string;
   /**
-   * v0.4 §15.7.2 — `true` for a call decided under a v0.4 policy for an agent that proves no definition: `action_hash`
+   * v0.4 §15.7.2 — `true` for a call decided under a v0.4 policy for an agent that proves no definition: `call_digest`
    * is then {@link limitsUnprovenActionHash}'s, which names none, and the receiver checks it the same way.
    */
   toolUnproven?: true;
@@ -78,8 +79,8 @@ export interface AgentRecordSummary {
   assurance?: Assurance;
   binding?: Binding;
   bootstrapAnchor: BootstrapAnchor;
-  /** Who stands behind the agent: the record's `operator.org` and its effective accreditation (§18.4). */
-  operator: { org: string; level: AccreditationLevel; method?: AccreditationMethod; registrar?: string };
+  /** Who stands behind the agent: the record's `operator.organization` and its effective accreditation (§18.4). */
+  operator: { organization: string; level: AccreditationLevel; method?: AccreditationMethod; registrar?: string };
   /**
    * v0.4 §15.8 — on a call decided under a v0.4 policy, the key that made it, in the names the decision's record
    * uses: with `assurance` and `binding` above they are its `agent { keyId, assurance, binding, root, verifiedAt }`.
@@ -117,7 +118,7 @@ export type CallProofReason =
   | "issuer_untrusted"
   | "aud_mismatch"
   | "call_proof_expired"
-  | "action_hash_mismatch"
+  | "call_digest_mismatch"
   | "call_proof_replayed"
   | "agent_record_missing"
   | "agent_record_invalid"
@@ -132,12 +133,12 @@ const ASSURANCES: readonly string[] = ["pop", "device", "hardware"];
 const BINDINGS: readonly string[] = ["self", "custodial", "attested"];
 const ANCHORS: readonly string[] = ["api_key", "person", "manual"];
 const LEVELS: readonly string[] = ["unverified", "domain", "verified"];
-const METHODS: readonly string[] = ["dns-challenge", "kyc-doc", "kyb-registry", "eidas-substantial", "eidas-high"];
+const METHODS: readonly string[] = ["dns_challenge", "kyc_doc", "kyb_registry", "eidas_substantial", "eidas_high"];
 
 /**
  * Sign a call proof for an `allow` (§16.16), with the key that signs for `iss` — the platform's when it verifies for
  * an organization, which `verifier` then names. `alg` is `EdDSA` and `kid` the key's verification method, which must
- * be under `iss`. `action_hash` is computed from `call`, bound to `mandate` or, with no mandate, `policy`, which comes
+ * be under `iss`. `call_digest` is computed from `call`, bound to `mandate` or, with no mandate, `policy`, which comes
  * with the digest of the version that decided.
  */
 export function buildCallProof(
@@ -148,7 +149,7 @@ export function buildCallProof(
     sub: string;
     aud: string;
     /** v0.4 §15.8 — the URN of the event that recorded the decision (`call.toolDigest` or `call.toolUnproven` set). */
-    decisionEvent?: string;
+    viaEvent?: string;
     call: CallProofCall;
     /** Seconds since the epoch; defaults to now. */
     iat?: number;
@@ -167,8 +168,8 @@ export function buildCallProof(
   }
   // v0.4 §15.8 — a call proof covers a call decided under a v0.4 policy, and names the event that recorded it.
   if (!input.call.toolDigest && input.call.toolUnproven !== true) throw new Error("a call proof covers a call that names its tool's digest, or is unproven (v0.4 §15.3)");
-  if (!input.decisionEvent || "decision" in input) throw new Error("a call proof names `decisionEvent`, and no `decision` (v0.4 §15.8)");
-  const recorded = input.decisionEvent;
+  if (!input.viaEvent || "decision" in input) throw new Error("a call proof names `viaEvent`, and no `decision` (v0.4 §15.8)");
+  const recorded = input.viaEvent;
   const iat = input.iat ?? Math.floor(Date.now() / 1000);
   const claims: CallProofClaims = {
     iss: input.iss,
@@ -176,8 +177,8 @@ export function buildCallProof(
     sub: input.sub,
     aud: input.aud,
     ...(input.mandate !== undefined ? { mandate: input.mandate } : { policy: input.policy, policyDigest: input.policyDigest }),
-    decisionEvent: recorded,
-    action_hash: _callHash(input, input.call),
+    viaEvent: recorded,
+    call_digest: _callHash(input, input.call),
     iat,
     exp: iat + ttl,
     jti: input.jti ?? randomUUID(),
@@ -213,7 +214,7 @@ export function buildAgentRecord(decisionToken: string, agent: AgentRecordSummar
 /**
  * The receiver's check (§16.16), in order; the first failure refuses the call: `typ`, an `iss` the receiver trusts —
  * checked before its key is fetched, so an unknown signer costs no lookup — and the signature under the key `kid`
- * names, resolved from `iss`'s DID document; `aud` is the receiver; `iat ≤ now ≤ exp` within `skewSeconds`; `action_hash` is the call received; `jti` not seen before. Then,
+ * names, resolved from `iss`'s DID document; `aud` is the receiver; `iat ≤ now ≤ exp` within `skewSeconds`; `call_digest` is the call received; `jti` not seen before. Then,
  * with a record token: its `typ`, a trusted platform `iss` and its signature; its `sub`, `aud` and `jti` the decision
  * token's, and its life within `now` and the decision token's.
  *
@@ -255,10 +256,10 @@ export async function verifyCallProof(
   const skew = opts.skewSeconds ?? 30;
   if (!_live(claims, now, skew)) return { ok: false, reason: "call_proof_expired" };
 
-  // v0.4 §15.8 — a proof names `decisionEvent` for a call that names its tool's digest or is unproven; any other
+  // v0.4 §15.8 — a proof names `viaEvent` for a call that names its tool's digest or is unproven; any other
   // proof, one that names `decision` among them, is not read.
-  if ((!opts.call.toolDigest && opts.call.toolUnproven !== true) || claims.decisionEvent === undefined || "decision" in claims) return { ok: false, reason: "call_proof_invalid" };
-  if (claims.action_hash !== _callHash(claims, opts.call)) return { ok: false, reason: "action_hash_mismatch" };
+  if ((!opts.call.toolDigest && opts.call.toolUnproven !== true) || claims.viaEvent === undefined || "decision" in claims) return { ok: false, reason: "call_proof_invalid" };
+  if (claims.call_digest !== _callHash(claims, opts.call)) return { ok: false, reason: "call_digest_mismatch" };
 
   if (!(await opts.consumeJti(claims.jti, claims.exp))) return { ok: false, reason: "call_proof_replayed" };
 
@@ -294,12 +295,12 @@ export async function readCallProof(
 }
 
 /**
- * `action_hash` as the agent's proof under a v0.4 policy is made over (v0.4 §15.3): the mandate as `mandate`, or the
+ * `call_digest` as the agent's proof under a v0.4 policy is made over (v0.4 §15.3): the mandate as `mandate`, or the
  * policy; with the tool's `toolDigest`, or none for an unproven call.
  */
 function _callHash(authority: { mandate?: string; policy?: string }, call: CallProofCall): string {
   const bound = authority.mandate ? { mandate: authority.mandate } : { policy: authority.policy ?? "" };
-  return call.toolDigest ? limitsActionHash(bound, call.action, call.params, call.toolDigest) : limitsUnprovenActionHash(bound, call.action, call.params);
+  return call.toolDigest ? limitsActionHash(bound, call.tool, call.params, call.toolDigest) : limitsUnprovenActionHash(bound, call.tool, call.params);
 }
 
 /** A compact EdDSA JWS of `claims`, `kid` the signer's verification method. */
@@ -324,13 +325,13 @@ function _live(c: { iat: number; exp: number }, now: number, skew: number): bool
 
 /** Only the summary's fields, so nothing else on the record — a person's DID in `anchoredBy` — is ever signed. */
 function _summaryOf(a: AgentRecordSummary): AgentRecordSummary {
-  const { org, level, method, registrar } = a.operator;
+  const { organization, level, method, registrar } = a.operator;
   return {
     status: a.status,
     ...(a.assurance !== undefined ? { assurance: a.assurance } : {}),
     ...(a.binding !== undefined ? { binding: a.binding } : {}),
     bootstrapAnchor: a.bootstrapAnchor,
-    operator: { org, level, ...(method !== undefined ? { method } : {}), ...(registrar !== undefined ? { registrar } : {}) },
+    operator: { organization, level, ...(method !== undefined ? { method } : {}), ...(registrar !== undefined ? { registrar } : {}) },
     ...(a.keyId !== undefined ? { keyId: a.keyId } : {}),
     ...(a.root !== undefined ? { root: a.root } : {}),
     ...(a.verifiedAt !== undefined ? { verifiedAt: a.verifiedAt } : {}),
@@ -367,9 +368,9 @@ function _decode(token: unknown): { kid: string; claims: CallProofClaims; signin
   const p = _parts(token, CALL_PROOF_TYP);
   if (!p) return null;
   const c = p.claims;
-  if (!_strings(c, ["iss", "sub", "aud", "action_hash", "jti"])) return null;
-  // The event that recorded the decision: `decision` (v0.3) or `decisionEvent` (v0.4 §15.8), exactly one.
-  if ((c.decision === undefined) === (c.decisionEvent === undefined) || !_strings(c, [c.decision !== undefined ? "decision" : "decisionEvent"])) return null;
+  if (!_strings(c, ["iss", "sub", "aud", "call_digest", "jti"])) return null;
+  // The event that recorded the decision: `decision` (v0.3) or `viaEvent` (v0.4 §15.8), exactly one.
+  if ((c.decision === undefined) === (c.viaEvent === undefined) || !_strings(c, [c.decision !== undefined ? "decision" : "viaEvent"])) return null;
   if (c.verifier !== undefined && !_strings(c, ["verifier"])) return null;
   if ((typeof c.mandate === "string") === (typeof c.policy === "string")) return null; // exactly one
   if ((typeof c.policy === "string") !== _strings(c, ["policyDigest"])) return null; // a policy names its version
@@ -399,7 +400,7 @@ function _isSummary(a: unknown): a is AgentRecordSummary {
     oneOf(s.bootstrapAnchor, ANCHORS) &&
     !!o &&
     typeof o === "object" &&
-    typeof o.org === "string" &&
+    typeof o.organization === "string" &&
     oneOf(o.level, LEVELS) &&
     oneOf(o.method, METHODS, true) &&
     (o.registrar === undefined || typeof o.registrar === "string")

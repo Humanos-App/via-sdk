@@ -1,10 +1,10 @@
 {
-  "version": 24,
+  "version": 25,
   "chains": {
     "organization": {
       "accreditation": {
         "level": "verified",
-        "method": "kyb-registry",
+        "method": "kyb_registry",
         "registrar": "did:web:humanos.tech",
         "validUntil": "2028-01-02T00:00:00.000Z",
         "verifiedAt": "2026-01-02T00:00:00.000Z"
@@ -15,7 +15,7 @@
           "app": "urn:via:app:golden-wallets",
           "by": "did:web:humanos.tech",
           "digestSRI": "sha256-golden-app-5",
-          "event": "sha256-sKOuuYPRsEQccE5vu0n1GQx6yKmTK4htwBI08lWtvG4=",
+          "eventDigest": "sha256-PUJuA8DEdwkfCdoxU/JegtthVMJ8x/BDc1hH2BepwMo=",
           "publisher": "did:web:humanos.tech",
           "version": 5,
           "with": "vetted"
@@ -37,12 +37,12 @@
         }
       ],
       "operator": {
-        "affiliationEvent": "sha256-aP2OyyI7sFYXiQGy8CpdiW+h0az6SCpr3svcAof2UV8=",
-        "org": "did:web:golden-prod.example",
+        "affiliationEventDigest": "sha256-1MUzXtx0zJDhoNCkUs4vdoAURmBcl+/Bg9P+yc1Tce8=",
+        "organization": "did:web:golden-prod.example",
         "relation": "sandbox_of"
       },
       "policy": {
-        "event": "sha256-QHyO5dWK566k+BTqgizcsRef4oYuYNCkn0ouzx1fpjg=",
+        "eventDigest": "sha256-8oDg4AKUkNp+zzaBLNdJi0gCg8QzZDj1EWwz2daxGhU=",
         "id": "urn:via:policy:golden",
         "policyDigest": "sha256-golden-policy-v04",
         "publishedBy": "did:web:humanos.tech:user:golden-email",
@@ -57,7 +57,7 @@
         "urn:via:installation:golden-wallets": {
           "app": "urn:via:app:golden-wallets",
           "assignedBy": "did:web:humanos.tech:user:golden-email",
-          "event": "sha256-9D2y5Xc/HlJ6tyIPSbqxTluZi74J+fGXyeHDsEQ6BVg="
+          "eventDigest": "sha256-Lg9U5RL0qGfwM5fPkfLf5GyzIb61drfUYfR6fXuoPIk="
         }
       },
       "assurance": "hardware",
@@ -69,8 +69,8 @@
         {
           "assurance": "hardware",
           "attestation": {
-            "event": "sha256-RPSmqQsBirMMF6Cfc8LLbfvOwUJydS9dKrqTPH1glgc=",
-            "kind": "attestation-eat"
+            "eventDigest": "sha256-OLiJp684rzpC5G+IYAz69+ZrF85+nxwKlKx5fbtjI9g=",
+            "kind": "attestation_eat"
           },
           "binding": "attested",
           "id": "did:web:humanos.tech:agent:golden-1#key-1",
@@ -80,7 +80,7 @@
             "x": "k1",
             "y": "k1-y"
           },
-          "root": "aws-nitro",
+          "root": "aws_nitro",
           "rotatedTo": "did:web:humanos.tech:agent:golden-1#key-3",
           "runtime": {
             "at": "2026-01-07T00:00:00.000Z",
@@ -107,8 +107,8 @@
         {
           "assurance": "hardware",
           "attestation": {
-            "event": "sha256-gU3nXPbvwkeoZgiot1ZeBuC5350TCNnBWFoPoFu3cOA=",
-            "kind": "attestation-eat"
+            "eventDigest": "sha256-GTVUhOm9iJI16yrHcP1c7EAj8+1drtBf5M8ysku0Z58=",
+            "kind": "attestation_eat"
           },
           "binding": "attested",
           "id": "did:web:humanos.tech:agent:golden-1#key-3",
@@ -123,15 +123,15 @@
         }
       ],
       "operator": {
-        "affiliationEvent": "sha256-6N8YR5bzyMMiEuZNJ1XQWHyJf9rzb2Edus2wJbvLbwY=",
-        "org": "did:web:golden.example",
+        "affiliationEventDigest": "sha256-gfTIHnxKPvL8Ijo0Y4jZnvkXUOj4umHWOe0o1y1vHu8=",
+        "organization": "did:web:golden.example",
         "relation": "operates"
       },
       "status": "active",
       "verifiedAt": "2026-01-01T00:00:00.000Z"
     },
     "person": {
-      "actorType": "user",
+      "actorType": "person",
       "aliases": [
         {
           "did": "did:web:humanos.tech:user:golden-phone",
@@ -193,7 +193,7 @@
             "x": "kr",
             "y": "kr-y"
           },
-          "root": "aws-nitro",
+          "root": "aws_nitro",
           "status": "revoked",
           "verifiedAt": "2026-01-01T00:00:00.000Z"
         }
@@ -218,7 +218,7 @@
             "x": "rk1",
             "y": "rk1-y"
           },
-          "root": "aws-nitro",
+          "root": "aws_nitro",
           "status": "active",
           "verifiedAt": "2026-01-01T00:00:00.000Z"
         },
@@ -267,7 +267,7 @@
             "x": "s1",
             "y": "s1-y"
           },
-          "root": "aws-nitro",
+          "root": "aws_nitro",
           "status": "active",
           "verifiedAt": "2026-01-01T00:00:00.000Z"
         },
@@ -288,8 +288,8 @@
         {
           "assurance": "device",
           "attestation": {
-            "event": "sha256-golden-att",
-            "kind": "attestation-eat"
+            "eventDigest": "sha256-golden-att",
+            "kind": "attestation_eat"
           },
           "binding": "custodial",
           "id": "did:web:humanos.tech:agent:golden-absorbed#key-2",
@@ -356,7 +356,7 @@
       "verifiedAt": "2025-11-01T00:00:00.000Z"
     },
     "absorbedChannel": {
-      "actorType": "user",
+      "actorType": "person",
       "assurance": "pop",
       "binding": "custodial",
       "bootstrapAnchor": "manual",

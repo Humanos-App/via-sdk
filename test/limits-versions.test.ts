@@ -59,7 +59,7 @@ beforeAll(async () => {
   key = await generateP256Key();
 });
 const bound = (): BoundKey => ({ did: AGENT, cnf: { jwk: key.publicJwk }, assurance: "device", binding: "custodial", verifiedAt: now.getTime() - 1000 });
-const popFor = (hash: string) => buildPoP({ cnf: { jkt: jwkThumbprint(key.publicJwk) }, aud: ORG, nonce: "n-1", iat: 1, action_hash: hash }, key.privateJwk);
+const popFor = (hash: string) => buildPoP({ cnf: { jkt: jwkThumbprint(key.publicJwk) }, aud: ORG, nonce: "n-1", iat: 1, call_digest: hash }, key.privateJwk);
 
 /** What the verifier holds: the policy, and the one definition on record for the agent. */
 const deps = (over: Partial<LimitsCallDeps> = {}, held: ToolDefinition | null = SEARCH): LimitsCallDeps => ({
@@ -158,7 +158,7 @@ describe("an agent that proves no definition (§15.7.2)", () => {
     const policy = versionOf(policyOf({ rules: [onQ] }));
     const allowed = await callUnproven(unproven({ policy }));
     expect(allowed).toMatchObject({ decision: "allow", toolUnproven: true, evaluations: [{ in: "policy", tool: TOOL, expression: onQ.expression, passed: true }] });
-    expect(allowed.actionHash).toBe(limitsUnprovenActionHash({ policy: POLICY_URN }, TOOL, { q: "ana" }));
+    expect(allowed.callDigest).toBe(limitsUnprovenActionHash({ policy: POLICY_URN }, TOOL, { q: "ana" }));
     // Its limits read on the inputs the call reports, and its inputs against the definition on record.
     expect(await callUnproven(unproven({ policy }), { q: "zoe" })).toMatchObject({ decision: "deny", reason: "rule_failed", toolUnproven: true });
     expect(await callUnproven(unproven({ policy }), { q: "ana", bcc: "x" })).toMatchObject({ decision: "deny", reason: "param_undeclared", input: "bcc", toolUnproven: true });
@@ -192,7 +192,7 @@ describe("an agent that proves no definition (§15.7.2)", () => {
     ["v0.3's hash", () => policyActionHash(POLICY_URN, TOOL, { q: "ana" })],
     ["a hash that names a definition", () => limitsActionHash({ policy: POLICY_URN }, TOOL, { q: "ana" }, NOW)],
   ])("refuses a proof made over %s: each kind of call has its own", async (_case, hash) => {
-    expect(await callUnproven(unproven(), { q: "ana" }, hash())).toMatchObject({ decision: "deny", reason: "action_hash_mismatch" });
+    expect(await callUnproven(unproven(), { q: "ana" }, hash())).toMatchObject({ decision: "deny", reason: "call_digest_mismatch" });
   });
 
   // @refusal — the kind is the verifier's to set from the agent's registration: a call cannot claim it.

@@ -33,10 +33,10 @@ const mkPayload = (): PopPayload => ({
   aud: "fidelidade.pt",
   nonce: "n-123",
   iat: 1751792400,
-  action_hash: actionHash("urn:via:credential:1", "transfer_funds", { amount: 40000 }),
+  call_digest: actionHash("urn:via:credential:1", "transfer_funds", { amount: 40000 }),
 });
 
-describe("actionHash (§16.6 / §0.5.3)", () => {
+describe("actionHash, v0.3's (§16.6 / §0.5.3)", () => {
   it("is the self-describing sha256- digestSRI form", () => {
     const h = actionHash("m1", "pay", { amount: 10 });
     expect(h).toMatch(/^sha256-[A-Za-z0-9+/]+=*$/); // sha256- + standard base64
@@ -53,23 +53,23 @@ describe("actionHash (§16.6 / §0.5.3)", () => {
 });
 
 // v0.4 §15.3, §15.8 (2026-12-18) — what a proof under a v0.4 policy is made over, written in the names a rule reads.
-describe("the v0.4 action hash (v0.4 §15.3)", () => {
+describe("the v0.4 call digest (v0.4 §15.3)", () => {
   const sri = (input: unknown) => "sha256-" + createHash("sha256").update(Buffer.from(canonicalizeRFC8785(input), "utf8")).digest("base64");
   const params = { amount: 10 };
 
-  it("is over `{ mandate, action, params, toolDigest }` under a mandate", () => {
+  it("is over `{ mandate, tool, params, toolDigest }` under a mandate", () => {
     expect(limitsActionHash({ mandate: "urn:via:credential:m1" }, "stripe/create_refund", params, "sha256-def")).toBe(
-      sri({ mandate: "urn:via:credential:m1", action: "stripe/create_refund", params, toolDigest: "sha256-def" }),
+      sri({ mandate: "urn:via:credential:m1", tool: "stripe/create_refund", params, toolDigest: "sha256-def" }),
     );
   });
 
-  it("is over `{ policy, action, params, toolDigest }` with no mandate", () => {
-    expect(limitsActionHash({ policy: "urn:via:policy:p1" }, "wallet.send", params, "sha256-def")).toBe(sri({ policy: "urn:via:policy:p1", action: "wallet.send", params, toolDigest: "sha256-def" }));
+  it("is over `{ policy, tool, params, toolDigest }` with no mandate", () => {
+    expect(limitsActionHash({ policy: "urn:via:policy:p1" }, "wallet.send", params, "sha256-def")).toBe(sri({ policy: "urn:via:policy:p1", tool: "wallet.send", params, toolDigest: "sha256-def" }));
   });
 
   it("is over `toolUnproven: true` in place of the digest for an agent that proves no definition", () => {
-    expect(limitsUnprovenActionHash({ mandate: "urn:via:credential:m1" }, "crm/search", params)).toBe(sri({ mandate: "urn:via:credential:m1", action: "crm/search", params, toolUnproven: true }));
-    expect(limitsUnprovenActionHash({ policy: "urn:via:policy:p1" }, "crm/search", params)).toBe(sri({ policy: "urn:via:policy:p1", action: "crm/search", params, toolUnproven: true }));
+    expect(limitsUnprovenActionHash({ mandate: "urn:via:credential:m1" }, "crm/search", params)).toBe(sri({ mandate: "urn:via:credential:m1", tool: "crm/search", params, toolUnproven: true }));
+    expect(limitsUnprovenActionHash({ policy: "urn:via:policy:p1" }, "crm/search", params)).toBe(sri({ policy: "urn:via:policy:p1", tool: "crm/search", params, toolUnproven: true }));
   });
 
   // @refusal each kind of call has its own hash: a proof made for one is never read as another's.
@@ -170,7 +170,7 @@ describe("§16.6 — the KEY decides the algorithm", () => {
     const rsa = { kty: "RSA", n: "A".repeat(344), e: "AQAB" };
     // The key could sign RS256, but §16.2 fixed agent keys at P-256 — the issuer chooses those.
     expect(allowedPopAlgs("agent").has("RS256")).toBe(false);
-    expect(allowedPopAlgs("user").has("RS256")).toBe(true);
+    expect(allowedPopAlgs("person").has("RS256")).toBe(true);
     expect(await verifyPoPSignature("a.b.c", rsa, allowedPopAlgs("agent"))).toBe(false);
   });
 
@@ -180,13 +180,13 @@ describe("§16.6 — the KEY decides the algorithm", () => {
     const priv = privateKey.export({ format: "jwk" }) as never;
     const pub = publicKey.export({ format: "jwk" }) as never;
     const jws = await buildPoP(mkPayload(), priv);
-    expect(await verifyPoPSignature(jws, pub, allowedPopAlgs("user"))).toBe(true);
+    expect(await verifyPoPSignature(jws, pub, allowedPopAlgs("person"))).toBe(true);
     expect(await verifyPoPSignature(jws, pub, allowedPopAlgs("agent"))).toBe(false); // agents: ES256 only
   });
 });
 
 // v0.4 §15.8 (2026-12-18) — an outcome report names no tool definition by design: its proof has its own input.
-describe("the v0.4 action hash of an outcome report (v0.4 §15.8)", () => {
+describe("the v0.4 call digest of an outcome report (v0.4 §15.8)", () => {
   const sri = (input: unknown) => "sha256-" + createHash("sha256").update(Buffer.from(canonicalizeRFC8785(input), "utf8")).digest("base64");
   const MANDATE = "urn:via:credential:m1";
   const POLICY = "urn:via:policy:p1";
@@ -194,13 +194,13 @@ describe("the v0.4 action hash of an outcome report (v0.4 §15.8)", () => {
   const params = limitsOutcomeParams("urn:via:event:d-1", "failed", "tool_error");
   const VERIFIER = "did:web:humanos.tech";
   const bound = (): BoundKey[] => [{ did: "did:web:humanos.tech:agent:a1", cnf: { jwk: key.publicJwk }, assurance: "pop", binding: "self", verifiedAt: "2026-12-18T09:00:00.000Z" } as unknown as BoundKey];
-  const popOver = (action_hash: string) => buildPoP({ cnf: { jkt }, aud: VERIFIER, nonce: "n-1", iat: 1, action_hash }, key.privateJwk);
+  const popOver = (call_digest: string) => buildPoP({ cnf: { jkt }, aud: VERIFIER, nonce: "n-1", iat: 1, call_digest }, key.privateJwk);
   const check = async (hash: string, as: Partial<PopCheckInput>) =>
     verifyAgentBinding({ authorizedAgents: bound(), pop: await popOver(hash), verifier: VERIFIER, action: ACTION, params, ...as }, { validateNonce: () => "ok" });
 
-  it("is over `{ mandate | policy, action, params, noTool: true }`: `mandate`, never `mandateId`", () => {
-    expect(limitsOutcomeActionHash({ mandate: MANDATE }, ACTION, params)).toBe(sri({ mandate: MANDATE, action: ACTION, params, noTool: true }));
-    expect(limitsOutcomeActionHash({ policy: POLICY }, ACTION, params)).toBe(sri({ policy: POLICY, action: ACTION, params, noTool: true }));
+  it("is over `{ mandate | policy, tool, params, noTool: true }`: `mandate`, never `mandateId`", () => {
+    expect(limitsOutcomeActionHash({ mandate: MANDATE }, ACTION, params)).toBe(sri({ mandate: MANDATE, tool: ACTION, params, noTool: true }));
+    expect(limitsOutcomeActionHash({ policy: POLICY }, ACTION, params)).toBe(sri({ policy: POLICY, tool: ACTION, params, noTool: true }));
   });
 
   // Why `noTool` is written: without it the policy's form is v0.3 §21.4's input, byte for byte.
@@ -230,7 +230,7 @@ describe("the v0.4 action hash of an outcome report (v0.4 §15.8)", () => {
     ["under the policy", { policy: POLICY }, { policy: POLICY }],
   ])("verifies as an outcome report — %s", async (_name, authority, named) => {
     const hash = limitsOutcomeActionHash(authority, ACTION, params);
-    expect(await check(hash, { ...named, noTool: true })).toMatchObject({ ok: true, actionHash: hash });
+    expect(await check(hash, { ...named, noTool: true })).toMatchObject({ ok: true, callDigest: hash });
   });
 
   // @refusal a proof made for an outcome report is never a tool call's proof, of any kind.
@@ -240,7 +240,7 @@ describe("the v0.4 action hash of an outcome report (v0.4 §15.8)", () => {
     ["a v0.3 call", {}],
   ])("refuses a report's proof presented as %s", async (_name, kind) => {
     for (const [authority, named] of [[{ mandate: MANDATE }, { mandateId: MANDATE }], [{ policy: POLICY }, { policy: POLICY }]] as const) {
-      expect(await check(limitsOutcomeActionHash(authority, ACTION, params), { ...named, ...kind })).toEqual({ ok: false, reason: "action_hash_mismatch" });
+      expect(await check(limitsOutcomeActionHash(authority, ACTION, params), { ...named, ...kind })).toEqual({ ok: false, reason: "call_digest_mismatch" });
     }
   });
 
@@ -251,16 +251,16 @@ describe("the v0.4 action hash of an outcome report (v0.4 §15.8)", () => {
     ["a v0.3 call", (a: { mandate: string } | { policy: string }) => ("mandate" in a ? actionHash(a.mandate, ACTION, params) : policyActionHash(a.policy, ACTION, params))],
   ])("refuses the proof of %s presented as an outcome report", async (_name, hashOf) => {
     for (const [authority, named] of [[{ mandate: MANDATE }, { mandateId: MANDATE }], [{ policy: POLICY }, { policy: POLICY }]] as const) {
-      expect(await check(hashOf(authority), { ...named, noTool: true })).toEqual({ ok: false, reason: "action_hash_mismatch" });
+      expect(await check(hashOf(authority), { ...named, noTool: true })).toEqual({ ok: false, reason: "call_digest_mismatch" });
     }
   });
 
   it("refuses a report made for another authority or other params", async () => {
     const hash = limitsOutcomeActionHash({ mandate: MANDATE }, ACTION, params);
-    expect(await check(hash, { mandateId: "urn:via:credential:m2", noTool: true })).toMatchObject({ ok: false, reason: "action_hash_mismatch" });
-    expect(await check(hash, { policy: POLICY, noTool: true })).toMatchObject({ ok: false, reason: "action_hash_mismatch" });
+    expect(await check(hash, { mandateId: "urn:via:credential:m2", noTool: true })).toMatchObject({ ok: false, reason: "call_digest_mismatch" });
+    expect(await check(hash, { policy: POLICY, noTool: true })).toMatchObject({ ok: false, reason: "call_digest_mismatch" });
     const other = limitsOutcomeActionHash({ mandate: MANDATE }, ACTION, limitsOutcomeParams("urn:via:event:d-1", "completed"));
-    expect(await check(other, { mandateId: MANDATE, noTool: true })).toMatchObject({ ok: false, reason: "action_hash_mismatch" });
+    expect(await check(other, { mandateId: MANDATE, noTool: true })).toMatchObject({ ok: false, reason: "call_digest_mismatch" });
   });
 
   // A verifier that says two kinds of call at once is miswired: thrown, before the nonce is spent.

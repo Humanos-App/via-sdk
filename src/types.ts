@@ -88,7 +88,7 @@ export interface AgentRef {
 }
 
 /**
- * A mandate's body (v0.4 §15.2): `authorizedDIDs` and `authorizedAgents` sit directly in it. Read who may use a
+ * A mandate's body (v0.4 §15.2): `authorizedDids` and `authorizedAgents` sit directly in it. Read who may use a
  * mandate, and the agents it binds, with `authorizedDIDsOf` and `agentRefsOf`, which also read the `context` box a
  * pre-release v0.4 build wrote.
  */
@@ -102,9 +102,9 @@ export interface Mandate {
    * Who may use the mandate, in the box a pre-release v0.4 build wrote; a v0.4 mandate has none (§15.2, §15.11).
    * `authorizedAgents` (§16) — when present, verification additionally requires a per-action PoP.
    */
-  context?: { authorizedDIDs: string[]; authorizedAgents?: BoundKey[] };
+  context?: { authorizedDids: string[]; authorizedAgents?: BoundKey[] };
   /** v0.4 §15.2 — who may use the mandate, directly in it. */
-  authorizedDIDs?: string[];
+  authorizedDids?: string[];
   /** v0.4 §15.2 — the agents it binds, each by `did` and `keyId`, directly in it. */
   authorizedAgents?: AgentRef[];
   /** §20.1 — the words the person was shown. */
@@ -114,9 +114,9 @@ export interface Mandate {
   /**
    * Bounded-Use extension (§19.5) — the grant is usable at most N times; absent ⇒ unbounded.
    * Positive safe integer ≥ 1. The count (`executionsUsed`) is issuer state, never in the
-   * credential. When present, `"maxExecutions"` is listed in `extensions`.
+   * credential. When present, `"maxCalls"` is listed in `extensions`.
    */
-  maxExecutions?: number;
+  maxCalls?: number;
   /**
    * v0.4 §15.2 — in a mandate that binds an agent, marked `specVersion: "0.4"`: the tools it covers, each with the
    * digest of its definition and its rules, in place of `action`, `userParams` and `enforcement`.
@@ -126,7 +126,7 @@ export interface Mandate {
   rules?: LimitRule[];
   /** v0.4 §15.8 — what the reviewer did when the mandate was issued: `{ id, version, verdict }`. */
   review?: Review;
-  /** §19.1 — presence manifest: the registered extensions this mandate uses, e.g. `["maxExecutions"]`. */
+  /** §19.1 — presence manifest: the registered extensions this mandate uses, e.g. `["maxCalls"]`. */
   extensions?: string[];
   /**
    * §19.2 — the extensions in use that a verifier MUST implement or deny (`extension_unsupported`).
@@ -191,7 +191,7 @@ export interface ViaMandateCredential {
  * The unified `VIAEvent` primitive (spec §0.5) — a W3C VC carrying one Data Integrity
  * proof that asserts "actor A asserts event E about credential C". Consents, the
  * securing `STAMP`, and operational facts are all `VIAEvent`s. Content-bound events
- * carry `credentialDigest`; reference-bound events omit it. `previousEvent` links
+ * carry `credentialDigest`; reference-bound events omit it. `previousEventDigest` links
  * the credential's ordered event chain (spec §0.5.4).
  */
 export interface ViaEvent {
@@ -215,7 +215,7 @@ export interface ViaEvent {
     /** Present iff content-bound: `SRI(canonicalizeRFC8785(credential-without-proof))`. */
     credentialDigest?: string;
     /** SRI of the prior event in this chain, or null at its first event. */
-    previousEvent?: string | null;
+    previousEventDigest?: string | null;
     /**
      * On a `"0.4"` decision (v0.4 §15.8): the key that made the call and how it was graded,
      * `{ keyId, assurance, binding, root, verifiedAt }`.

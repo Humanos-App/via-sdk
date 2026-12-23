@@ -73,11 +73,11 @@ const mandateFor = (over: Record<string, unknown> = {}) =>
     {
       subjectOrg: ORG,
       grantor: ANA,
-      authorizedDIDs: [ORG],
+      authorizedDids: [ORG],
       authorizedAgents: [resolved()],
       limits: {
         description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "agent" },
-        maxExecutions: 1,
+        maxCalls: 1,
         tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: "amount", operator: "<=", value: 120 }], REFUND.inputSchema)] } },
       },
       review: { verdict: "unavailable" },
@@ -107,7 +107,7 @@ describe("a mandate for an agent (§15.2)", () => {
   it("is read as it was written when a pre-release build signed it with the `context` box and a window", () => {
     const m = mandateFor();
     const body = m.credentialSubject.mandate;
-    const before = { ...m, credentialSubject: { ...m.credentialSubject, mandate: { ...body, authorizedDIDs: undefined, authorizedAgents: undefined, scope: AGENT_TOOLS_SCOPE, context: { authorizedDIDs: [ORG], authorizedAgents: [{ did: AGENT, keyId: `${AGENT}#key-1`, maxAttestationStaleness: 600 }] } } } };
+    const before = { ...m, credentialSubject: { ...m.credentialSubject, mandate: { ...body, authorizedDids: undefined, authorizedAgents: undefined, scope: AGENT_TOOLS_SCOPE, context: { authorizedDids: [ORG], authorizedAgents: [{ did: AGENT, keyId: `${AGENT}#key-1`, maxAttestationStaleness: 600 }] } } } };
     expect(agentRefsOf(before as never)).toEqual([{ did: AGENT, keyId: `${AGENT}#key-1`, maxAttestationStaleness: 600 }]);
     expect(authorizedDIDsOf(before as never)).toEqual([ORG]);
   });
@@ -176,7 +176,7 @@ describe("the person's passkey result, kept in ACCEPT (§15.2)", () => {
   // @refusal
   it("refuses a binding whose digest is not the one the passkey signed", async () => {
     const { binding } = await build();
-    expect(await verifyKeptAssertion({ ...binding, termsDigest: "sha256-other" }, passkey.publicJwk, { rpId: RP_ID })).toEqual({ ok: false, reason: "action_hash_mismatch" });
+    expect(await verifyKeptAssertion({ ...binding, termsDigest: "sha256-other" }, passkey.publicJwk, { rpId: RP_ID })).toEqual({ ok: false, reason: "call_digest_mismatch" });
   });
 
   // @refusal
@@ -208,7 +208,7 @@ describe("a requested mandate's rules: conditions in, the issuer generates the r
   const request = (rules: unknown[]) =>
     ({
       description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "agent" },
-      maxExecutions: 1,
+      maxCalls: 1,
       tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules } },
     }) as MandateLimitsRequest;
   const ctx = { definition: () => REFUND };
@@ -240,7 +240,7 @@ describe("a person's consent under v0.4 (§15)", () => {
   const evidence = [{ id: "urn:via:evidence:9b2e", type: ["VIAEvidence"], mediaType: "application/pdf", digestSRI: "sha256-abc123" }] as never;
   const consent = (over: Partial<BuildConsentMandateInput> = {}) =>
     stampMandate(
-      buildConsentMandate({ credentialId: "urn:via:credential:consent-1", subjectOrg: ORG, grantor: ANA, authorizedDIDs: [FIDELIDADE], evidence, validFrom: "2026-12-11T10:00:00.000Z", ...over }),
+      buildConsentMandate({ credentialId: "urn:via:credential:consent-1", subjectOrg: ORG, grantor: ANA, authorizedDids: [FIDELIDADE], evidence, validFrom: "2026-12-11T10:00:00.000Z", ...over }),
       { privateKey: HUMANOS.privateKey, verificationMethod: VM },
     );
   const present = (credential: ReturnType<typeof consent>) => buildPresentation({ credential, holder: "did:web:humanos.tech", privateKey: HUMANOS.privateKey, verificationMethod: VM });
@@ -259,7 +259,7 @@ describe("a person's consent under v0.4 (§15)", () => {
     const c = consent();
     expect(c.specVersion).toBe("0.4");
     // §15.2 (2026-12-18): no `scope`, no `context` box, and for a document no generated `description`: `evidence` pins what was signed.
-    expect(c.credentialSubject.mandate).toEqual({ grantor: ANA, authorizedDIDs: [FIDELIDADE, ORG] });
+    expect(c.credentialSubject.mandate).toEqual({ grantor: ANA, authorizedDids: [FIDELIDADE, ORG] });
     expect(c.evidence).toEqual(evidence);
     expect(isConsentMandate(c)).toBe(true);
     expect(consentIssues(c)).toEqual([]);
@@ -267,8 +267,8 @@ describe("a person's consent under v0.4 (§15)", () => {
   });
 
   it("keeps an authorization's own words and a number of uses where it was given them", () => {
-    const m = consent({ description: { text: "Share my ID card with Fidelidade", lang: "en", author: "grantor" }, maxExecutions: 3 }).credentialSubject.mandate;
-    expect(m).toMatchObject({ description: { text: "Share my ID card with Fidelidade" }, maxExecutions: 3, extensions: ["maxExecutions"] });
+    const m = consent({ description: { text: "Share my ID card with Fidelidade", lang: "en", author: "grantor" }, maxCalls: 3 }).credentialSubject.mandate;
+    expect(m).toMatchObject({ description: { text: "Share my ID card with Fidelidade" }, maxCalls: 3, extensions: ["maxCalls"] });
   });
 
   // @refusal §15.2 (2026-12-18): no sentence Humanos generated about a document or a form, no label, and v0.4's `proposedBy`.
@@ -284,9 +284,9 @@ describe("a person's consent under v0.4 (§15)", () => {
   it("is refused when it carries a `scope` or the `context` box", async () => {
     const c = consent();
     const shapes = [
-      { grantor: ANA, scope: "humanos.credential.request", context: { authorizedDIDs: [FIDELIDADE, ORG] } },
-      { grantor: ANA, authorizedDIDs: [FIDELIDADE, ORG], scope: "humanos.credential.request" },
-      { grantor: ANA, context: { authorizedDIDs: [FIDELIDADE, ORG] } },
+      { grantor: ANA, scope: "humanos.credential.request", context: { authorizedDids: [FIDELIDADE, ORG] } },
+      { grantor: ANA, authorizedDids: [FIDELIDADE, ORG], scope: "humanos.credential.request" },
+      { grantor: ANA, context: { authorizedDids: [FIDELIDADE, ORG] } },
     ];
     for (const mandate of shapes) {
       const boxed = stampMandate({ ...c, proof: undefined, credentialSubject: { ...c.credentialSubject, mandate } } as never, { privateKey: HUMANOS.privateKey, verificationMethod: VM });
@@ -304,7 +304,7 @@ describe("a person's consent under v0.4 (§15)", () => {
   it.each([
     ["a verifier it does not name", { verifier: { did: "did:web:other.example" } }, "verifier_not_authorized"],
     ["a withdrawn consent", { loadCredentialRecord: async () => ({ status: "REVOKED" as const }) }, "credential_revoked"],
-    ["one used as many times as it allowed", { loadCredentialRecord: async () => ({ status: "INACTIVE" as const, exhausted: true }) }, "max_executions_reached"],
+    ["one used as many times as it allowed", { loadCredentialRecord: async () => ({ status: "INACTIVE" as const, exhausted: true }) }, "max_calls_reached"],
     ["one past its end", { loadCredentialRecord: async () => ({ status: "ACTIVE" as const, validUntil: "2026-12-11T12:00:00.000Z" }) }, "credential_expired"],
   ])("is refused for %s", async (_case, over, reason) => {
     expect(await verify({ presentation: present(consent()) }, deps(over))).toMatchObject({ decision: "deny", reason });
@@ -323,7 +323,7 @@ describe("a person's consent under v0.4 (§15)", () => {
     expect(consentIssues(edited as never)).toEqual([`it carries \`${field}\``]);
     const restamped = stampMandate({ ...edited, proof: undefined } as never, { privateKey: HUMANOS.privateKey, verificationMethod: VM });
     // §15.8 (2026-12-18): a consent that carries `tools` is `consent_invalid`; any other field keeps the code it had.
-    expect(await verify({ presentation: present(restamped) }, deps())).toMatchObject({ decision: "deny", reason: field === "tools" ? "consent_invalid" : "unsupported_spec_version" });
+    expect(await verify({ presentation: present(restamped) }, deps())).toMatchObject({ decision: "deny", reason: field === "tools" ? "consent_invalid" : "spec_version_unsupported" });
   });
 
   it("has its binding in its ACCEPT, bound to the terms as signed, with the passkey's result to check", async () => {

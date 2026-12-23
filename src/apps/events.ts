@@ -40,7 +40,7 @@ interface AppEventBase {
   confirmation?: Confirmation;
   eventId?: string;
   validFrom?: string;
-  previousEvent?: string | null;
+  previousEventDigest?: string | null;
 }
 
 export type BuildAppEventInput =
@@ -98,7 +98,7 @@ export function buildAppEvent(input: BuildAppEventInput, signer: EventSigner): V
     issuer: input.org,
     eventId: input.eventId,
     validFrom: input.validFrom,
-    previousEvent: input.previousEvent ?? null,
+    previousEventDigest: input.previousEventDigest ?? null,
     installation: input.installation,
     app: input.app,
     ...(input.event === "APP_INSTALLED" ? { publisher: input.publisher } : {}),

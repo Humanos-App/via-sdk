@@ -77,11 +77,11 @@ export interface PopCheckResult {
   reason?: AgentReasonCode;
   agent?: AgentEnv;
   boundKey?: BoundKey;
-  /** §16.6 — the `action_hash` the PoP bound, checked: the call's fingerprint a decision event records (§2). */
-  actionHash?: string;
+  /** §16.6 — the `call_digest` the PoP bound, checked: the call's fingerprint a decision event records (§2). */
+  callDigest?: string;
 }
 
-/** §16.7 A1–A6 + A8 — decode, select the bound key, verify the signature, aud, nonce, action_hash, staleness. */
+/** §16.7 A1–A6 + A8 — decode, select the bound key, verify the signature, aud, nonce, call_digest, staleness. */
 export async function verifyAgentBinding(input: PopCheckInput, deps: PopCheckDeps): Promise<PopCheckResult> {
   requireNonceCheck(deps ?? {});
   // One kind of call, one hash: a caller that says two kinds at once is miswired, and guessing one would let a
@@ -112,14 +112,14 @@ export async function verifyAgentBinding(input: PopCheckInput, deps: PopCheckDep
       : input.policy
         ? policyActionHash(input.policy, input.action, input.params)
         : actionHash(input.mandateId!, input.action, input.params);
-  if (d.payload.action_hash !== expected) {
-    return { ok: false, reason: "action_hash_mismatch" }; // A6
+  if (d.payload.call_digest !== expected) {
+    return { ok: false, reason: "call_digest_mismatch" }; // A6
   }
 
   // A8
   if (attestationStale(bk, deps.now ?? new Date())) return { ok: false, reason: "attestation_stale" };
 
-  return { ok: true, boundKey: bk, agent: agentEnvOf(bk), actionHash: expected };
+  return { ok: true, boundKey: bk, agent: agentEnvOf(bk), callDigest: expected };
 }
 
 /**
@@ -164,14 +164,14 @@ export function withSignedWindow(candidates: BoundKey[], signed: Pick<BoundKey, 
 export interface CredentialRecordLike {
   status: CredentialStatus;
   /**
-   * §19.5 — the issuer's record says the grant is SPENT: its `maxExecutions` bound was used up. An
-   * inactive record with this set denies `max_executions_reached`, not `credential_revoked` — used
+   * §19.5 — the issuer's record says the grant is SPENT: its `maxCalls` bound was used up. An
+   * inactive record with this set denies `max_calls_reached`, not `credential_revoked` — used
    * exactly as agreed is not withdrawn. Only the issuer knows; a status bit alone cannot say why.
    */
   exhausted?: boolean;
   validFrom?: string;
   validUntil?: string;
-  authorizedDIDs?: string[];
+  authorizedDids?: string[];
 }
 
 /** The dependencies {@link verifyLimitsCall} takes from here. */
@@ -219,7 +219,7 @@ export const ACCREDITATION_ENV_FIELDS = ["level", "method", "registrar", "verifi
  *
  * Two that are deliberately absent: when the claim lapses — O4 denies an expired claim before any
  * rule runs, so a rule has nothing to decide — and the operator's organization, which is
- * `agent.operator.org` (§9.3), a relationship and not a standing.
+ * `agent.operator.organization` (§9.3), a relationship and not a standing.
  */
 export function projectAccreditation(loaded: Record<string, unknown>): Record<string, unknown> {
   const env: Record<string, unknown> = {};

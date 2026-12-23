@@ -29,10 +29,10 @@ it("the README's quickstart runs", async () => {
   const mandate = stampMandate(
     buildLimitsMandate(
       {
-        subjectOrg: ORG, grantor: ANA, authorizedDIDs: [ORG], authorizedAgents: [key],
+        subjectOrg: ORG, grantor: ANA, authorizedDids: [ORG], authorizedAgents: [key],
         limits: {
           description: { text: "Refund order 1182, up to 120 EUR", lang: "en", author: "agent" },
-          maxExecutions: 1,
+          maxCalls: 1,
           tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules: [amountUpTo(120)] } },
         },
         review: { verdict: "unavailable" },
@@ -48,7 +48,7 @@ it("the README's quickstart runs", async () => {
   const toolDigest = toolDefinitionDigest(REFUND);
   const pop = await buildPoP(
     { cnf: { jkt: jwkThumbprint(agentKey.publicJwk) }, aud: ORG, nonce: "n-1", iat: Math.floor(Date.now() / 1000),
-      action_hash: limitsActionHash({ mandate: mandate.id }, TOOL, params, toolDigest) },
+      call_digest: limitsActionHash({ mandate: mandate.id }, TOOL, params, toolDigest) },
     agentKey.privateJwk,
   );
 
@@ -70,7 +70,7 @@ it("the README's quickstart runs", async () => {
   // --- README END
   expect(result).toMatchObject({ decision: "allow" });
   const over = { amount: 150 };
-  const pop2 = await buildPoP({ cnf: { jkt: jwkThumbprint(agentKey.publicJwk) }, aud: ORG, nonce: "n-2", iat: Math.floor(Date.now() / 1000), action_hash: limitsActionHash({ mandate: mandate.id }, TOOL, over, toolDigest) }, agentKey.privateJwk);
+  const pop2 = await buildPoP({ cnf: { jkt: jwkThumbprint(agentKey.publicJwk) }, aud: ORG, nonce: "n-2", iat: Math.floor(Date.now() / 1000), call_digest: limitsActionHash({ mandate: mandate.id }, TOOL, over, toolDigest) }, agentKey.privateJwk);
   const denied = await verifyLimitsCall({ agentDid: AGENT, mandate: mandate.id, pop: pop2, tool: TOOL, params: over, toolDigest }, { verifier: { did: ORG }, resolvePublicKey: () => humanos.publicKey, candidates: [key], policy: { content: policy, policyDigest: policyDigest(policy as never) }, validateNonce: () => "ok", toolDefinition: (t) => (t === TOOL ? REFUND : null), isMember: () => true, loadMandate: () => ({ mandate, record: { status: "ACTIVE" }, candidates: [key] }) });
   expect(denied).toMatchObject({ decision: "deny", reason: "rule_failed" });
 });

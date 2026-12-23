@@ -139,7 +139,7 @@ describe("a ladder's operators (§15.11)", () => {
 
   it("leaves a field that is no ladder its operators", () => {
     expect(issues([{ left: "agent.binding", operator: "!=", value: "self" }], root)).toEqual([]);
-    expect(issues([{ left: "agent.root", operator: "in", value: ["aws-nitro", "apple-app-attest"] }], root)).toEqual([]);
+    expect(issues([{ left: "agent.root", operator: "in", value: ["aws_nitro", "apple-app-attest"] }], root)).toEqual([]);
   });
 });
 
@@ -177,7 +177,7 @@ describe("the code a failed rule answers (§15.8)", () => {
     [["agent.root"], "root_not_accepted"],
     [["agent.assurance"], "agent_assurance_insufficient"],
     [["agent.runtime.class"], "agent_assurance_insufficient"],
-    [["agent.operator.org"], "agent_assurance_insufficient"],
+    [["agent.operator.organization"], "agent_assurance_insufficient"],
     [["agent.assurance", "agent.binding"], "agent_assurance_insufficient"],
     [["agent.did", "agent.assurance"], "agent_assurance_insufficient"],
     [["accreditation.level"], "accreditation_insufficient"],

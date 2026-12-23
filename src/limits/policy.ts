@@ -275,8 +275,8 @@ export function mandateLimitsIssues(limits: MandateLimits, ctx: MandateLimitsCon
   const issues: string[] = [];
   const words = validateDescription(limits.description);
   if (!words.ok) issues.push(`its description is refused: ${words.reason}`);
-  if (!Number.isInteger(limits.maxExecutions) || limits.maxExecutions < 1) {
-    issues.push("`maxExecutions` is missing: a mandate states how many calls it is good for");
+  if (!Number.isInteger(limits.maxCalls) || limits.maxCalls < 1) {
+    issues.push("`maxCalls` is missing: a mandate states how many calls it is good for");
   }
   for (const [i, rule] of (limits.rules ?? []).entries()) {
     for (const issue of ruleIssues(rule, { document: "mandate", root: true })) issues.push(`rule ${i + 1}: ${issue}`);
@@ -350,7 +350,7 @@ export function limitsFromRequest(request: MandateLimitsRequest, ctx: Pick<Manda
   }
   return {
     description: request.description,
-    maxExecutions: request.maxExecutions,
+    maxCalls: request.maxCalls,
     ...(request.rules ? { rules: request.rules.map((r) => built(r)) } : {}),
     tools,
   };
@@ -435,7 +435,7 @@ export function mandateRequestRefusals(policy: LimitsPolicy, request: { grantor:
       refusals.push({ tool, reason: "grantor_not_allowed", detail: "the policy does not let this person grant it" });
     }
     const oneCall = entry?.oneCall === true || (entry?.effect !== "mandate" && !!entry?.rules?.some((r) => r.otherwise === "mandate" && binds(r)));
-    if (oneCall && request.limits.maxExecutions !== 1) {
+    if (oneCall && request.limits.maxCalls !== 1) {
       refusals.push({ tool, reason: "one_call_required", detail: "this tool takes one call per approval" });
     }
     for (const rule of entry?.rules ?? []) {

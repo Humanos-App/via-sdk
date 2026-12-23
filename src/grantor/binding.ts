@@ -14,7 +14,7 @@ import { verifyWebauthnAssertion, type WebauthnAssertionInput } from "../crypto/
 import { fromBase64Url } from "../crypto/encoding.js";
 import type { AgentReasonCode } from "../agent/types.js";
 
-/** §17.5 fail-closed reasons. `action_hash_mismatch` (§16.7) is shared: same check, same code. */
+/** §17.5 fail-closed reasons. `call_digest_mismatch` (§16.7) is shared: same check, same code. */
 export type GrantorReasonCode = "grantor_not_enrolled" | "grantor_challenge_invalid" | "grantor_assertion_invalid";
 
 /**
@@ -132,7 +132,7 @@ export function enrollGrantor(jwk: Jwk, grantorDid: string): { did: string; cnf:
  * The exact thing the passkey authorizes (§17.3/§17.4): a mandate scope, or one step-up.
  *
  * A step-up over a TOOL CALL binds `{ mandateId, action, params }` — the SAME digest the agent's
- * PoP carries as `action_hash` (§16.6), so the human co-signs the very transaction the agent
+ * PoP carries as `call_digest` (§16.6), so the human co-signs the very transaction the agent
  * signed and a verifier compares one value against both proofs. The purchase-shaped variant is the
  * v0.2-era example and stays for its callers.
  */
@@ -172,7 +172,7 @@ export function grantorTermsDigest(t: GrantorTerms): string {
 /**
  * §17.3 — the `termsDigest` a grantor's passkey signs when it APPROVES A MANDATE: over the mandate
  * as it will be issued — every bound agent, the action pinned and its digest, the values fixed,
- * the words shown, `enforcement`, `stepUp`, `maxExecutions`, the verifiers in `authorizedDIDs`, and
+ * the words shown, `enforcement`, `stepUp`, `maxCalls`, the verifiers in `authorizedDids`, and
  * the validity window — with only what the approval itself fills in left out (`grantor`,
  * `grantorBinding`). Over the WHOLE body rather than a list of fields, so a term added to the
  * mandate later is covered without anyone remembering to add it here; and naming the mandate's id,
@@ -208,7 +208,7 @@ export function mandateBodyTermsDigest(credential: {
 
 /**
  * Verify a grantor's passkey assertion against the expected challenge, at the ISSUER's
- * own origin (§17.1). A tampered `termsDigest` is `action_hash_mismatch` — the same check
+ * own origin (§17.1). A tampered `termsDigest` is `call_digest_mismatch` — the same check
  * as §16.7's, so the same code. Anything else that fails the assertion (wrong key, wrong
  * origin, flags) is `grantor_assertion_invalid` (§17.5): the agent's `pop_invalid` is never
  * reported for a human's assertion.
@@ -220,12 +220,12 @@ export async function verifyGrantorAssertion(
 ): Promise<{ ok: boolean; reason?: AgentReasonCode | GrantorReasonCode }> {
   const v = await verifyWebauthnAssertion(assertion, grantorPublicJwk, {
     nonce: expected.nonce,
-    actionHash: expected.termsDigest,
+    callDigest: expected.termsDigest,
     rpId: expected.rpId,
     origin: expected.origin,
   });
   if (v.ok) return { ok: true };
-  return { ok: false, reason: v.reason === "action_hash_mismatch" ? "action_hash_mismatch" : "grantor_assertion_invalid" };
+  return { ok: false, reason: v.reason === "call_digest_mismatch" ? "call_digest_mismatch" : "grantor_assertion_invalid" };
 }
 
 /**
@@ -252,7 +252,7 @@ export async function verifyKeptAssertion(
   const want = expected.origin ?? kept.origin;
   if (typeof origin !== "string" || (want !== undefined && origin !== want)) return { ok: false, reason: "grantor_assertion_invalid" };
   const suffix = `.${kept.termsDigest}`;
-  if (!challenge.endsWith(suffix) || challenge.length === suffix.length) return { ok: false, reason: "action_hash_mismatch" };
+  if (!challenge.endsWith(suffix) || challenge.length === suffix.length) return { ok: false, reason: "call_digest_mismatch" };
   return verifyGrantorAssertion(
     { authenticatorDataB64: kept.assertion.authenticatorData, clientDataJSONB64: kept.assertion.clientDataJSON, signatureB64: kept.assertion.signature },
     publicJwk,

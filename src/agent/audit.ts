@@ -30,7 +30,7 @@ export function buildLimitsVerificationEvent(
     /** The tool and the inputs the call presented, and the digest it named; empty when it named none. */
     tool: string;
     toolDigest: string;
-    /** The call's inputs, written by default (§15.8); absent where the organization turned it off, and `actionHash` alone stands for them. */
+    /** The call's inputs, written by default (§15.8); absent where the organization turned it off, and `callDigest` alone stands for them. */
     params?: Record<string, unknown>;
     /** The verifier's DID — the signer, so the event's `issuer` (v0.3 §2). */
     issuer: string;
@@ -39,7 +39,7 @@ export function buildLimitsVerificationEvent(
     /** The nonce the call's proof carried; absent only where the proof did not hold and carried none that reads. */
     popNonceRef?: string;
     targetVerifier?: string;
-    previousEvent?: string | null;
+    previousEventDigest?: string | null;
     eventId?: string;
     validFrom?: string;
     /** §15.8 — the agent's `via-pop+jwt` as the call carried it, kept whenever one was received. */
@@ -57,7 +57,7 @@ export function buildLimitsVerificationEvent(
   } & Pick<EventFields, "client" | "affiliationRef">,
   signer: EventSigner,
 ): ViaEvent {
-  const { result, tool, toolDigest, params, popNonceRef, previousEvent, keyId, accreditation, affiliationRef, ...rest } = input;
+  const { result, tool, toolDigest, params, popNonceRef, previousEventDigest, keyId, accreditation, affiliationRef, ...rest } = input;
   const agent = result.agent;
   if (!agent && result.decision !== "deny") {
     throw new TypeError("VIA: an approval's event records the rung that acted; this result names none (v0.3 §16.9)");
@@ -86,7 +86,7 @@ export function buildLimitsVerificationEvent(
             }
           : {}),
         ...(affiliationRef ? { affiliationRef } : {}),
-        ...(result.actionHash ? { actionHash: result.actionHash } : {}),
+        ...(result.callDigest ? { callDigest: result.callDigest } : {}),
       }
     : { callerUnproven: true as const };
   const review = result.review;
@@ -95,7 +95,7 @@ export function buildLimitsVerificationEvent(
     specVersion: "0.4",
     ...subjectOf(result.credentialId, policy),
     event: result.decision === "allow" ? "VERIFICATION_APPROVED" : "VERIFICATION_DENIED",
-    previousEvent: previousEvent ?? null,
+    previousEventDigest: previousEventDigest ?? null,
     ...(result.reason ? { reason: result.reason } : {}),
     evaluations: result.evaluations,
     tool,
@@ -123,20 +123,20 @@ export type AgentOutcomeKind = "completed" | "failed";
 
 /**
  * v0.4 §15.8 — the params of a `report_outcome` for a call decided under a v0.4 policy, as the agent's PoP binds
- * them and the gateway rebuilds them: `{ decisionEvent, outcome, error? }`. `decisionEvent` is the URN of the event
+ * them and the gateway rebuilds them: `{ viaEvent, outcome, error? }`. `viaEvent` is the URN of the event
  * that recorded the decision (v0.3: `decisionEventId`). A wire contract, as {@link outcomeParams} is.
  * The proof is over `limitsOutcomeActionHash`, which names the mandate as `mandate` and no definition of a tool.
  */
-export function limitsOutcomeParams(decisionEvent: string, outcome: AgentOutcomeKind, error?: string): Record<string, unknown> {
-  return { decisionEvent, outcome, ...(error ? { error } : {}) };
+export function limitsOutcomeParams(viaEvent: string, outcome: AgentOutcomeKind, error?: string): Record<string, unknown> {
+  return { viaEvent, outcome, ...(error ? { error } : {}) };
 }
 
-/** v0.4 §15.8.1 — what an `ACTION_FAILED`'s `reason` may be: a code, never what the tool answered. */
-export const ACTION_FAILED_REASONS = ["tool_error", "tool_timeout", "tool_refused"] as const;
+/** v0.4 §15.8.1 — what an `CALL_FAILED`'s `reason` may be: a code, never what the tool answered. */
+export const ACTION_FAILED_REASONS = ["tool_error", "tool_timed_out", "tool_refused"] as const;
 
 /**
- * v0.4 §15.8 — a signed `ACTION_COMPLETED` / `ACTION_FAILED` for a call decided under a v0.4 policy: marked
- * `specVersion: "0.4"`, naming the event that recorded its decision in `decisionEvent` (v0.3: `decision`), under
+ * v0.4 §15.8 — a signed `CALL_COMPLETED` / `CALL_FAILED` for a call decided under a v0.4 policy: marked
+ * `specVersion: "0.4"`, naming the event that recorded its decision in `viaEvent` (v0.3: `decision`), under
  * the mandate the call was made under or, with none, the policy and the agent. A failure's `reason` is one of
  * {@link ACTION_FAILED_REASONS} (§15.8.1): what the tool answered stays off the chain.
  */
@@ -147,21 +147,21 @@ export function buildLimitsOutcomeEvent(
     policy?: { id: string; agentDid: string };
     outcome: AgentOutcomeKind;
     /** The URN of the `VERIFICATION_APPROVED` this outcome closes. */
-    decisionEvent: string;
+    viaEvent: string;
     /** The verifier's DID — the signer, so the event's `issuer` (v0.3 §2). */
     issuer: string;
     reason?: (typeof ACTION_FAILED_REASONS)[number];
     /** v0.4 §13.3 — on a call Humanos made: the provider's reference for the transaction. */
     providerRef?: string;
     targetVerifier?: string;
-    previousEvent?: string | null;
+    previousEventDigest?: string | null;
     eventId?: string;
     validFrom?: string;
   },
   signer: EventSigner,
 ): ViaEvent {
-  const { mandate, policy, outcome, previousEvent, reason, ...rest } = input;
-  if (!input.decisionEvent) throw new TypeError("VIA: an outcome names the event that recorded its decision (v0.4 §15.8)");
+  const { mandate, policy, outcome, previousEventDigest, reason, ...rest } = input;
+  if (!input.viaEvent) throw new TypeError("VIA: an outcome names the event that recorded its decision (v0.4 §15.8)");
   if (reason !== undefined && (outcome !== "failed" || !(ACTION_FAILED_REASONS as readonly string[]).includes(reason))) {
     throw new TypeError(`VIA: an outcome's reason is a code of a failure: ${ACTION_FAILED_REASONS.join(", ")} (v0.4 §15.8.1)`);
   }
@@ -169,8 +169,8 @@ export function buildLimitsOutcomeEvent(
     ...rest,
     specVersion: "0.4",
     ...subjectOf(mandate, policy),
-    event: outcome === "completed" ? "ACTION_COMPLETED" : "ACTION_FAILED",
-    previousEvent: previousEvent ?? null,
+    event: outcome === "completed" ? "CALL_COMPLETED" : "CALL_FAILED",
+    previousEventDigest: previousEventDigest ?? null,
     ...(reason ? { reason } : {}),
   });
   return signEvent(ev, signer);
