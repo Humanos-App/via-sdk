@@ -184,7 +184,7 @@ const TOOL_FLAGS = ["oneCall", "selfCall", "nameOnly", "reviewerRequired", "proo
 const POLICY_FIELDS = ["$id", "type", "version", "default", "defaultConsent", "defaultApprovers", "rules", "tools", "apps", "context"];
 /** §15.7.3 — the fields of a rule this verifier knows. `onlyFor` since 2026-11-20: a verifier before it refuses a version that carries one. */
 export const LIMITS_RULE_FIELDS: readonly string[] = ["conditions", "expression", "otherwise", "onlyFor"];
-const CONDITION_FIELDS = ["left", "operator", "value", "right", "measure"];
+const CONDITION_FIELDS = ["left", "op", "value", "right", "measure"];
 // `hash` (renamed `digest`) and `earlier` (removed) left on 2026-12-18: a version that carries one decides no call.
 const TOOL_FIELDS = ["effect", "digest", "version", "nameOnly", "rules", "consent", "approvers", "oneCall", "reviewerRequired", "fill", "proofRequired", "selfCall"];
 const APP_FIELDS = ["app", "publisher", "version", "digestSRI", "autoUpdate"];
@@ -371,24 +371,24 @@ const LOWER = new Set([">", ">="]);
  * bound against a bound, a list against a list? Only a policy rule of one condition is compared; an exception
  * joined by OR is left to verify.
  */
-function looserThan(asked: { operator: string; value?: unknown }, bound: { operator: string; value?: unknown }): boolean {
+function looserThan(asked: { op: string; value?: unknown }, bound: { op: string; value?: unknown }): boolean {
   const a = asked.value;
   const b = bound.value;
-  if (UPPER.has(bound.operator) && typeof b === "number") {
-    if ((UPPER.has(asked.operator) || asked.operator === "==") && typeof a === "number") return a > b || (a === b && bound.operator === "<" && asked.operator !== "<");
-    if (asked.operator === "in" && Array.isArray(a)) return a.some((v) => typeof v === "number" && (v > b || (v === b && bound.operator === "<")));
+  if (UPPER.has(bound.op) && typeof b === "number") {
+    if ((UPPER.has(asked.op) || asked.op === "==") && typeof a === "number") return a > b || (a === b && bound.op === "<" && asked.op !== "<");
+    if (asked.op === "in" && Array.isArray(a)) return a.some((v) => typeof v === "number" && (v > b || (v === b && bound.op === "<")));
   }
-  if (LOWER.has(bound.operator) && typeof b === "number") {
-    if ((LOWER.has(asked.operator) || asked.operator === "==") && typeof a === "number") return a < b || (a === b && bound.operator === ">" && asked.operator !== ">");
-    if (asked.operator === "in" && Array.isArray(a)) return a.some((v) => typeof v === "number" && (v < b || (v === b && bound.operator === ">")));
+  if (LOWER.has(bound.op) && typeof b === "number") {
+    if ((LOWER.has(asked.op) || asked.op === "==") && typeof a === "number") return a < b || (a === b && bound.op === ">" && asked.op !== ">");
+    if (asked.op === "in" && Array.isArray(a)) return a.some((v) => typeof v === "number" && (v < b || (v === b && bound.op === ">")));
   }
-  if (bound.operator === "in" && Array.isArray(b)) {
-    if (asked.operator === "in" && Array.isArray(a)) return a.some((v) => !b.includes(v));
-    if (asked.operator === "==") return !b.includes(a);
+  if (bound.op === "in" && Array.isArray(b)) {
+    if (asked.op === "in" && Array.isArray(a)) return a.some((v) => !b.includes(v));
+    if (asked.op === "==") return !b.includes(a);
   }
-  if (bound.operator === "not_in" && Array.isArray(b)) {
-    if (asked.operator === "in" && Array.isArray(a)) return a.some((v) => b.includes(v));
-    if (asked.operator === "==") return b.includes(a);
+  if (bound.op === "not_in" && Array.isArray(b)) {
+    if (asked.op === "in" && Array.isArray(a)) return a.some((v) => b.includes(v));
+    if (asked.op === "==") return b.includes(a);
   }
   return false;
 }

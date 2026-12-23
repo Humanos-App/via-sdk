@@ -28,7 +28,7 @@ const SUPPORT = "did:web:humanos.tech:agent:support";
 const ANA = "did:web:humanos.tech:user:ana";
 const ctx = { definition: () => REFUND, isMember: (did: string) => did === ANA };
 
-const atMost = (value: number): LimitCondition => ({ left: "amount", operator: "<=", value });
+const atMost = (value: number): LimitCondition => ({ left: "amount", op: "<=", value });
 const forAll = buildRule([atMost(500)], REFUND.inputSchema);
 const forIntern = buildRule([atMost(50)], REFUND.inputSchema, undefined, [INTERN]);
 const policy = (entry: Partial<PolicyTool> = {}, over: Partial<LimitsPolicy> = {}): LimitsPolicy => ({
@@ -53,7 +53,7 @@ describe("writing a rule only for named agents (§15.4)", () => {
   });
 
   it("is published on a root rule too", () => {
-    const root = buildRule([{ left: "agent.binding", operator: "==", value: "attested" }], undefined, undefined, [INTERN]);
+    const root = buildRule([{ left: "agent.binding", op: "==", value: "attested" }], undefined, undefined, [INTERN]);
     expect(limitsPolicyPublishIssues(policy({}, { rules: [root] }), ctx)).toEqual([]);
   });
 
@@ -73,14 +73,14 @@ describe("writing a rule only for named agents (§15.4)", () => {
   // @refusal
   it.each(["in", "not_in", "==", "!="] as const)("refuses a condition on `agent.did` (%s) in a rule that carries `onlyFor`", (operator) => {
     const value = operator === "in" || operator === "not_in" ? [SUPPORT] : SUPPORT;
-    const rule = buildRule([{ left: "agent.did", operator, value }], REFUND.inputSchema, undefined, [INTERN]);
+    const rule = buildRule([{ left: "agent.did", op: operator, value }], REFUND.inputSchema, undefined, [INTERN]);
     expect(ruleIssues(rule, place).join()).toMatch(/has no condition on `agent\.did`/);
   });
 
   // @refusal
   it("refuses it in a mandate's rule, at the root and on a tool: a mandate names its agents", () => {
     const mandate = (over: Partial<MandateLimits>): MandateLimits => ({ description: { text: "Refund order 1182, up to 50 EUR", lang: "en", author: "agent" }, maxCalls: 1, tools: { [TOOL]: { digest: HASH, rules: [] } }, ...over });
-    const rootRule = buildRule([{ left: "agent.binding", operator: "==", value: "attested" }], undefined, undefined, [INTERN]);
+    const rootRule = buildRule([{ left: "agent.binding", op: "==", value: "attested" }], undefined, undefined, [INTERN]);
     expect(ruleIssues(forIntern, { ...place, document: "mandate" }).join()).toMatch(/a mandate names its agents/);
     expect(mandateLimitsIssues(mandate({ tools: { [TOOL]: { digest: HASH, rules: [forIntern] } } }), ctx).join()).toMatch(/a mandate names its agents/);
     expect(mandateLimitsIssues(mandate({ rules: [rootRule] }), ctx).join()).toMatch(/a mandate names its agents/);
@@ -108,7 +108,7 @@ describe("a verifier and a rule's `onlyFor` (§15.7.3)", () => {
   // @refusal
   it.each([
     ["names nobody", { ...forIntern, onlyFor: [] }],
-    ["also carries a condition on `agent.did`", buildRule([{ left: "agent.did", operator: "in", value: [SUPPORT] }], undefined, undefined, [INTERN])],
+    ["also carries a condition on `agent.did`", buildRule([{ left: "agent.did", op: "in", value: [SUPPORT] }], undefined, undefined, [INTERN])],
   ])("finds a stored rule whose `onlyFor` %s, so no call is decided under it", (_case, rule) => {
     expect(limitsPolicyAgentRuleIssues(policy({ rules: [rule as never] }))).toEqual([expect.stringContaining(`tools.${TOOL}.rules[0]: `)]);
     expect(limitsPolicyAgentRuleIssues(policy())).toEqual([]);
@@ -149,7 +149,7 @@ describe("deciding a call under a rule only for named agents (§15.4)", () => {
   });
 
   it("runs a root rule for the agents it names alone", async () => {
-    const attested = buildRule([{ left: "agent.binding", operator: "==", value: "attested" }], undefined, undefined, [INTERN]);
+    const attested = buildRule([{ left: "agent.binding", op: "==", value: "attested" }], undefined, undefined, [INTERN]);
     const p = policy({ rules: [forAll] }, { rules: [attested] });
     expect(await call(INTERN, 10, p)).toMatchObject({ outcome: "deny", reason: "agent_binding_insufficient" });
     expect(await call(SUPPORT, 10, p)).toMatchObject({ outcome: "allow" });

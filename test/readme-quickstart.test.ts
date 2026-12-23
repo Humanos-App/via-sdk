@@ -16,7 +16,7 @@ it("the README's quickstart runs", async () => {
     inputSchema: { type: "object", properties: { amount: { type: "number" } } },
   };
   const TOOL = "stripe/create_refund";
-  const amountUpTo = (n: number) => buildRule([{ left: "amount", operator: "<=", value: n }], REFUND.inputSchema);
+  const amountUpTo = (n: number) => buildRule([{ left: "amount", op: "<=", value: n }], REFUND.inputSchema);
 
   // 1. The organization's policy: the tool needs a mandate from Ana, within 5000.
   const policy: LimitsPolicy = {

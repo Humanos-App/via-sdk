@@ -32,17 +32,17 @@ const passes = (condition: LimitCondition, params: Record<string, unknown>) =>
 describe("a condition on a list's items (§15.11)", () => {
   // One row per kind an item can be: a condition that may be signed, a list that passes it, a list that fails it.
   const kinds: [string, LimitCondition, unknown[], unknown[]][] = [
-    ["text", { left: "tags[]", operator: "in", value: ["a", "b"] }, ["a", "b", "a"], ["a", "c"]],
-    ["text, by its ending", { left: "tags[]", operator: "ends_with", value: "@company.com" }, ["x@company.com"], ["x@company.com", "y@evil.com"]],
-    ["text, by its start", { left: "tags[]", operator: "starts_with", value: ["PT", "ES"] }, ["PT50", "ES91"], ["PT50", "FR76"]],
-    ["text, by what it holds", { left: "tags[]", operator: "contains", value: "ok" }, ["ok", "look"], ["ok", "no"]],
-    ["text, kept out", { left: "tags[]", operator: "not_in", value: ["x", "y"] }, ["a"], ["a", "x"]],
-    ["number", { left: "amounts[]", operator: "<=", value: 500 }, [1, 500], [1, 500.5]],
-    ["integer", { left: "counts[]", operator: "in", value: [1, 2] }, [1, 2], [1, 3]],
-    ["boolean", { left: "flags[]", operator: "==", value: true }, [true, true], [true, false]],
-    ["datetime", { left: "dates[]", operator: "<", value: "2027-01-01T00:00:00.000Z" }, ["2026-06-01T00:00:00.000Z"], ["2026-06-01T00:00:00.000Z", "2027-06-01T00:00:00.000Z"]],
-    ["decimal", { left: "splits[]", operator: "<=", value: "50" }, ["1.0", "50.00"], ["1.0", "150.00"]],
-    ["an object's field", { left: "lines[].sku", operator: "in", value: ["A", "B"] }, [{ sku: "A" }], [{ sku: "A" }, { sku: "Z" }]],
+    ["text", { left: "tags[]", op: "in", value: ["a", "b"] }, ["a", "b", "a"], ["a", "c"]],
+    ["text, by its ending", { left: "tags[]", op: "ends_with", value: "@company.com" }, ["x@company.com"], ["x@company.com", "y@evil.com"]],
+    ["text, by its start", { left: "tags[]", op: "starts_with", value: ["PT", "ES"] }, ["PT50", "ES91"], ["PT50", "FR76"]],
+    ["text, by what it holds", { left: "tags[]", op: "contains", value: "ok" }, ["ok", "look"], ["ok", "no"]],
+    ["text, kept out", { left: "tags[]", op: "not_in", value: ["x", "y"] }, ["a"], ["a", "x"]],
+    ["number", { left: "amounts[]", op: "<=", value: 500 }, [1, 500], [1, 500.5]],
+    ["integer", { left: "counts[]", op: "in", value: [1, 2] }, [1, 2], [1, 3]],
+    ["boolean", { left: "flags[]", op: "==", value: true }, [true, true], [true, false]],
+    ["datetime", { left: "dates[]", op: "<", value: "2027-01-01T00:00:00.000Z" }, ["2026-06-01T00:00:00.000Z"], ["2026-06-01T00:00:00.000Z", "2027-06-01T00:00:00.000Z"]],
+    ["decimal", { left: "splits[]", op: "<=", value: "50" }, ["1.0", "50.00"], ["1.0", "150.00"]],
+    ["an object's field", { left: "lines[].sku", op: "in", value: ["A", "B"] }, [{ sku: "A" }], [{ sku: "A" }, { sku: "Z" }]],
   ];
 
   it.each(kinds)("is signed and run for items of kind %s: every item passes, one that does not fails, an empty list passes", (_kind, condition, good, bad) => {
@@ -63,55 +63,55 @@ describe("a condition on a list's items (§15.11)", () => {
     ["every_ends_with", "ends_with"],
     ["every_contains", "contains"],
   ])("refuses `%s`, which is gone, and names what to write", (gone, written) => {
-    const found = ruleIssues({ conditions: [{ left: "tags", operator: gone as never, value: ["a", "b"] }], expression: "x" }, place);
+    const found = ruleIssues({ conditions: [{ left: "tags", op: gone as never, value: ["a", "b"] }], expression: "x" }, place);
     expect(found).toHaveLength(1);
     expect(found[0]).toContain(`\`${gone}\` is gone`);
     expect(found[0]).toContain(`\`${written}\``);
-    expect(() => buildRule([{ left: "tags", operator: gone as never, value: ["a", "b"] }], LISTS)).toThrow();
+    expect(() => buildRule([{ left: "tags", op: gone as never, value: ["a", "b"] }], LISTS)).toThrow();
   });
 
   it("keeps `includes_all` on the list itself, and nothing else there", () => {
-    expect(issues([{ left: "tags", operator: "includes_all", value: ["audit"] }])).toEqual([]);
-    expect(passes({ left: "tags", operator: "includes_all", value: ["audit"] }, { tags: ["audit", "x"] })).toBe(true);
-    expect(passes({ left: "tags", operator: "includes_all", value: ["audit"] }, { tags: [] })).toBe(false);
-    expect(ruleIssues({ conditions: [{ left: "tags", operator: "in", value: ["a", "b"] }], expression: "x" }, place).join()).toMatch(/not an operator for the kind list/);
+    expect(issues([{ left: "tags", op: "includes_all", value: ["audit"] }])).toEqual([]);
+    expect(passes({ left: "tags", op: "includes_all", value: ["audit"] }, { tags: ["audit", "x"] })).toBe(true);
+    expect(passes({ left: "tags", op: "includes_all", value: ["audit"] }, { tags: [] })).toBe(false);
+    expect(ruleIssues({ conditions: [{ left: "tags", op: "in", value: ["a", "b"] }], expression: "x" }, place).join()).toMatch(/not an operator for the kind list/);
     // A list whose items have no kind, or are objects, takes no operator on the list itself.
     for (const left of ["loose", "lines"]) {
-      expect(ruleIssues({ conditions: [{ left, operator: "includes_all", value: ["a"] }], expression: "x" }, place).join()).toMatch(/not an operator/);
+      expect(ruleIssues({ conditions: [{ left, op: "includes_all", value: ["a"] }], expression: "x" }, place).join()).toMatch(/not an operator/);
     }
   });
 });
 
 describe("`in` with one value (§15.11)", () => {
   it("is signed `==`, and `not_in` as `!=`", () => {
-    expect(signedConditions([{ left: "amount", operator: "in", value: [5] }])).toEqual([{ left: "amount", operator: "==", value: 5 }]);
-    expect(signedConditions([{ left: "tags[]", operator: "not_in", value: ["x"] }])).toEqual([{ left: "tags[]", operator: "!=", value: "x" }]);
-    const rule = buildRule([{ left: "amount", operator: "in", value: [5] }], LISTS);
-    expect(rule.conditions).toEqual([{ left: "amount", operator: "==", value: 5 }]);
+    expect(signedConditions([{ left: "amount", op: "in", value: [5] }])).toEqual([{ left: "amount", op: "==", value: 5 }]);
+    expect(signedConditions([{ left: "tags[]", op: "not_in", value: ["x"] }])).toEqual([{ left: "tags[]", op: "!=", value: "x" }]);
+    const rule = buildRule([{ left: "amount", op: "in", value: [5] }], LISTS);
+    expect(rule.conditions).toEqual([{ left: "amount", op: "==", value: 5 }]);
     expect(rule.expression).toBe('"amount" in params && params.amount == 5.0');
     expect(ruleIssues(rule, place)).toEqual([]);
     // Two values, a check's answer and a measure are left as they came.
-    const kept: LimitCondition[] = [{ left: "amount", operator: "in", value: [5, 6] }, { left: "amount", operator: "in", right: "checks.a.b" }];
+    const kept: LimitCondition[] = [{ left: "amount", op: "in", value: [5, 6] }, { left: "amount", op: "in", right: "checks.a.b" }];
     expect(signedConditions(kept)).toEqual(kept);
   });
 
   // @refusal a stored rule is checked as the issuer would have signed it.
   it("is refused where a stored rule still carries it", () => {
-    expect(ruleIssues({ conditions: [{ left: "amount", operator: "in", value: [5] }], expression: '"amount" in params && params.amount in [5.0]' }, place)).toEqual([
+    expect(ruleIssues({ conditions: [{ left: "amount", op: "in", value: [5] }], expression: '"amount" in params && params.amount in [5.0]' }, place)).toEqual([
       'condition on "amount": `in` with one value is written `==`',
     ]);
-    expect(ruleIssues({ conditions: [{ left: "tags[]", operator: "not_in", value: ["x"] }], expression: "x" }, place)[0]).toMatch(/`not_in` with one value is written `!=`/);
+    expect(ruleIssues({ conditions: [{ left: "tags[]", op: "not_in", value: ["x"] }], expression: "x" }, place)[0]).toMatch(/`not_in` with one value is written `!=`/);
   });
 
   // §15.4 allows an exception no other form than `in` over named agents, so the rewrite would produce a rule
   // publishing refuses.
   it("is kept on `agent.did`: one DID stays `in`", () => {
-    const exception: LimitCondition[] = [{ left: "agent.did", operator: "in", value: ["did:support"] }, { left: "amount", operator: "<=", value: 500 }];
+    const exception: LimitCondition[] = [{ left: "agent.did", op: "in", value: ["did:support"] }, { left: "amount", op: "<=", value: 500 }];
     expect(signedConditions(exception)).toEqual(exception);
     const rule = buildRule(exception, LISTS);
-    expect(rule.conditions[0]).toEqual({ left: "agent.did", operator: "in", value: ["did:support"] });
+    expect(rule.conditions[0]).toEqual({ left: "agent.did", op: "in", value: ["did:support"] });
     expect(ruleIssues(rule, place)).toEqual([]);
-    expect(ruleIssues(buildRule([{ left: "agent.did", operator: "not_in", value: ["did:intern"] }], LISTS), place)).toEqual([]);
+    expect(ruleIssues(buildRule([{ left: "agent.did", op: "not_in", value: ["did:intern"] }], LISTS), place)).toEqual([]);
   });
 });
 
@@ -119,8 +119,8 @@ describe("a ladder's operators (§15.11)", () => {
   const root: RulePlace = { document: "policy", root: true };
 
   it.each(["==", "<", "<=", ">", ">="] as const)("takes `%s`", (operator) => {
-    expect(issues([{ left: "agent.assurance", operator, value: "device" }], root)).toEqual([]);
-    expect(issues([{ left: "accreditation.level", operator, value: "domain" }], root)).toEqual([]);
+    expect(issues([{ left: "agent.assurance", op: operator, value: "device" }], root)).toEqual([]);
+    expect(issues([{ left: "accreditation.level", op: operator, value: "domain" }], root)).toEqual([]);
   });
 
   // @refusal a rung added later between two would pass `>=` and fail the list.
@@ -131,15 +131,15 @@ describe("a ladder's operators (§15.11)", () => {
     ["in", ["device"]],
   ] as const)("refuses `%s`", (operator, value) => {
     for (const left of ["agent.assurance", "accreditation.level"]) {
-      const found = ruleIssues({ conditions: [{ left, operator, value: value as never }], expression: "x" }, root).join();
+      const found = ruleIssues({ conditions: [{ left, op: operator, value: value as never }], expression: "x" }, root).join();
       // One value in a list is refused for that first; either way nothing is signed.
       expect(found).toMatch(/a ladder takes `==`, `<`, `<=`, `>` and `>=`|with one value is written/);
     }
   });
 
   it("leaves a field that is no ladder its operators", () => {
-    expect(issues([{ left: "agent.binding", operator: "!=", value: "self" }], root)).toEqual([]);
-    expect(issues([{ left: "agent.root", operator: "in", value: ["aws_nitro", "apple-app-attest"] }], root)).toEqual([]);
+    expect(issues([{ left: "agent.binding", op: "!=", value: "self" }], root)).toEqual([]);
+    expect(issues([{ left: "agent.root", op: "in", value: ["aws_nitro", "apple-app-attest"] }], root)).toEqual([]);
   });
 });
 
@@ -147,8 +147,8 @@ describe("a key's runtime (§15.11)", () => {
   const root: RulePlace = { document: "policy", root: true };
 
   it("is read as the record writes it: `agent.runtime.class` and `agent.runtime.at`", () => {
-    expect(issues([{ left: "agent.runtime.class", operator: "==", value: "tee" }], root)).toEqual([]);
-    const rule = buildRule([{ left: "agent.runtime.class", operator: "==", value: "tee" }]);
+    expect(issues([{ left: "agent.runtime.class", op: "==", value: "tee" }], root)).toEqual([]);
+    const rule = buildRule([{ left: "agent.runtime.class", op: "==", value: "tee" }]);
     const run = (agent: Record<string, unknown>) => evaluateLimitRule(rule, { params: {}, agent: limitsAgentEnv(agent) }, { in: "policy" }).passed;
     // The flat pair a v0.3 projection gives is rewritten for a v0.4 rule.
     // …and its time is text (6.4, Q19).
@@ -163,12 +163,12 @@ describe("a key's runtime (§15.11)", () => {
 
   // @refusal
   it.each(["agent.runtime", "agent.runtimeAt"])("refuses the draft's `%s`", (left) => {
-    expect(ruleIssues({ conditions: [{ left, operator: "==", value: "tee" }], expression: "x" }, root).join()).toMatch(/read as `agent\.runtime\.class` and `agent\.runtime\.at`/);
+    expect(ruleIssues({ conditions: [{ left, op: "==", value: "tee" }], expression: "x" }, root).join()).toMatch(/read as `agent\.runtime\.class` and `agent\.runtime\.at`/);
   });
 });
 
 describe("the code a failed rule answers (§15.8)", () => {
-  const rule = (...lefts: string[]) => ({ conditions: lefts.map((left) => ({ left, operator: "==" as const, value: "x" })) });
+  const rule = (...lefts: string[]) => ({ conditions: lefts.map((left) => ({ left, op: "==" as const, value: "x" })) });
 
   it.each([
     [["agent.did"], "agent_not_allowed"],
@@ -313,24 +313,24 @@ describe("a time in a rule is text (6.4)", () => {
 
   // @refusal a time compared with a number, or written another way, is refused at publish or issue.
   it.each(["agent.verifiedAt", "agent.runtime.at", "accreditation.verifiedAt"])("refuses `%s` compared with a number", (left) => {
-    expect(issues([{ left, operator: ">=", value: AT }], root)).toEqual([]);
-    expect(issues([{ left, operator: ">=", value: Date.parse(AT) }], root)).not.toEqual([]);
-    expect(issues([{ left, operator: ">=", value: "2026-12-01" }], root)).not.toEqual([]);
-    expect(issues([{ left, operator: ">=", value: "2026-12-01T01:00:00.000+01:00" }], root)).not.toEqual([]);
+    expect(issues([{ left, op: ">=", value: AT }], root)).toEqual([]);
+    expect(issues([{ left, op: ">=", value: Date.parse(AT) }], root)).not.toEqual([]);
+    expect(issues([{ left, op: ">=", value: "2026-12-01" }], root)).not.toEqual([]);
+    expect(issues([{ left, op: ">=", value: "2026-12-01T01:00:00.000+01:00" }], root)).not.toEqual([]);
   });
 
   // @refusal an input of format date-time takes the same text.
   it("refuses an input's time written with no milliseconds or an offset", () => {
     const inputs: JsonSchema = { type: "object", properties: { due: { type: "string", format: "date-time" } } };
     const at: RulePlace = { document: "policy", root: false, inputs };
-    expect(ruleIssues(buildRule([{ left: "due", operator: "<=", value: AT }], inputs), at)).toEqual([]);
-    expect(ruleIssues(buildRule([{ left: "due", operator: "<=", value: "2026-12-01T00:00:00Z" }], inputs), at)).not.toEqual([]);
+    expect(ruleIssues(buildRule([{ left: "due", op: "<=", value: AT }], inputs), at)).toEqual([]);
+    expect(ruleIssues(buildRule([{ left: "due", op: "<=", value: "2026-12-01T00:00:00Z" }], inputs), at)).not.toEqual([]);
   });
 
   it("gives a rule `agent.verifiedAt` as text, and compares it in order", () => {
     const env = limitsAgentEnv({ did: "did:a", verifiedAt: Date.parse("2026-12-10T09:00:00.000Z") });
     expect(env.verifiedAt).toBe("2026-12-10T09:00:00.000Z");
-    const rule = buildRule([{ left: "agent.verifiedAt", operator: ">=", value: AT }]);
+    const rule = buildRule([{ left: "agent.verifiedAt", op: ">=", value: AT }]);
     expect(evaluateLimitRule(rule, { params: {}, agent: env }, { in: "policy" }).passed).toBe(true);
     const older = limitsAgentEnv({ did: "did:a", verifiedAt: "2026-11-30T23:59:59.999Z" });
     expect(evaluateLimitRule(rule, { params: {}, agent: older }, { in: "policy" }).passed).toBe(false);
@@ -341,12 +341,12 @@ describe("a time in a rule is text (6.4)", () => {
 // naming the agents that get it; alone in its rule, one value is written `==` as any other.
 describe("one DID on agent.did (R1)", () => {
   const root: RulePlace = { document: "policy", root: true };
-  const one = { left: "agent.did", operator: "in", value: ["did:web:a"] } as const;
+  const one = { left: "agent.did", op: "in", value: ["did:web:a"] } as const;
   it("keeps `in` beside other conditions, and rewrites it alone", () => {
-    const beside = [one, { left: "agent.assurance", operator: ">=", value: "hardware" }] as LimitCondition[];
-    expect(signedConditions(beside)[0]).toMatchObject({ operator: "in", value: ["did:web:a"] });
+    const beside = [one, { left: "agent.assurance", op: ">=", value: "hardware" }] as LimitCondition[];
+    expect(signedConditions(beside)[0]).toMatchObject({ op: "in", value: ["did:web:a"] });
     expect(issues(beside, root)).toEqual([]);
-    expect(signedConditions([one as LimitCondition])[0]).toMatchObject({ operator: "==", value: "did:web:a" });
+    expect(signedConditions([one as LimitCondition])[0]).toMatchObject({ op: "==", value: "did:web:a" });
     // Signed as written, without the issuer's rewrite, it is an issue.
     expect(ruleIssues({ conditions: [one as LimitCondition], expression: 'agent.did in ["did:web:a"]' } as never, root).join()).toMatch(/with one value is written `==`/);
   });

@@ -78,7 +78,7 @@ const mandateFor = (over: Record<string, unknown> = {}) =>
       limits: {
         description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "agent" },
         maxCalls: 1,
-        tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: "amount", operator: "<=", value: 120 }], REFUND.inputSchema)] } },
+        tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: "amount", op: "<=", value: 120 }], REFUND.inputSchema)] } },
       },
       review: { verdict: "unavailable" },
       validFrom: "2026-12-10T00:00:00.000Z",
@@ -212,7 +212,7 @@ describe("a requested mandate's rules: conditions in, the issuer generates the r
       tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules } },
     }) as MandateLimitsRequest;
   const ctx = { definition: () => REFUND };
-  const upTo120 = { conditions: [{ left: "amount", operator: "<=" as const, value: 120 }] };
+  const upTo120 = { conditions: [{ left: "amount", op: "<=" as const, value: 120 }] };
 
   it("generates each rule's expression from its conditions, the same one an SDK would have built", () => {
     const limits = limitsFromRequest(request([upTo120]), ctx);
@@ -228,7 +228,7 @@ describe("a requested mandate's rules: conditions in, the issuer generates the r
 
   // @refusal
   it("still refuses conditions the tool cannot carry, in words, once the limits are checked", () => {
-    const limits = limitsFromRequest(request([{ conditions: [{ left: "nope", operator: "<=", value: 1 }] }]), ctx);
+    const limits = limitsFromRequest(request([{ conditions: [{ left: "nope", op: "<=", value: 1 }] }]), ctx);
     expect(mandateLimitsIssues(limits, ctx).join("; ")).toContain("the tool declares no such input");
   });
 });

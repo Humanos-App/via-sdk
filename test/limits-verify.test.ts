@@ -55,7 +55,7 @@ const policyOf = (over: Partial<LimitsPolicy["tools"][string]> = {}): LimitsPoli
   version: 5,
   default: "deny",
   tools: {
-    [TOOL]: { effect: "mandate", digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: "amount", operator: "<=", value: 5000 }], REFUND.inputSchema)], approvers: [ANA], ...over },
+    [TOOL]: { effect: "mandate", digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: "amount", op: "<=", value: 5000 }], REFUND.inputSchema)], approvers: [ANA], ...over },
     "stripe/list_refunds": { effect: "allow", digest: toolDefinitionDigest(LIST) },
   },
 });
@@ -63,7 +63,7 @@ const versionOf = (content: LimitsPolicy) => ({ content, policyDigest: policyDig
 const limits = (over: Partial<MandateLimits> = {}): MandateLimits => ({
   description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "agent" },
   maxCalls: 1,
-  tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: "amount", operator: "<=", value: 120 }], REFUND.inputSchema)] } },
+  tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: "amount", op: "<=", value: 120 }], REFUND.inputSchema)] } },
   ...over,
 });
 
@@ -591,7 +591,7 @@ describe("the reviewer before a mandate is issued (§15.2)", () => {
   // @invariant §15.2: before issue the reviewer compares the rules with the words, and a mismatch refuses the request.
   it("is asked about the limits and the words, and refuses a mismatch where it enforces", async () => {
     expect(await reviewMandateRequest(policyOf(), limits(), { reviewLimits: reviewLimits("entailed") })).toEqual({ ok: true, review: { id: "reys", version: "5", verdict: "agreed" } });
-    expect(asked.at(-1)).toMatchObject({ description: { text: "Refund order 1182 to the customer, up to 120 EUR" }, maxCalls: 1, tools: { [TOOL]: { rules: [{ conditions: [{ left: "amount", operator: "<=", value: 120 }] }] } } });
+    expect(asked.at(-1)).toMatchObject({ description: { text: "Refund order 1182 to the customer, up to 120 EUR" }, maxCalls: 1, tools: { [TOOL]: { rules: [{ conditions: [{ left: "amount", op: "<=", value: 120 }] }] } } });
     expect(await reviewMandateRequest(policyOf(), limits(), { reviewLimits: reviewLimits("not_entailed") })).toMatchObject({ ok: false, reason: "semantic_denied", review: { verdict: "denied" } });
     // §15.8 — a request it could not settle is refused with the same code; the verdict tells the two apart.
     expect(await reviewMandateRequest(policyOf(), limits(), { reviewLimits: reviewLimits("escalate") })).toMatchObject({ ok: false, reason: "semantic_denied", review: { verdict: "unsettled" } });
@@ -629,8 +629,8 @@ describe("the reviewer before a mandate is issued (§15.2)", () => {
 describe("a tool Humanos routes, asked for first (§13.0)", () => {
   const LIST_TOOL = "stripe/list_refunds";
   const params = { limit: 5 };
-  const gateway = { mode: "router" as const, proposed: false, filled: {}, route: "gateway" as const };
-  const asked = { mode: "none" as const, proposed: false, filled: {}, route: "agent" as const };
+  const gateway = { mode: "router" as const, modelProposed: false, filled: {}, route: "gateway" as const };
+  const asked = { mode: "none" as const, modelProposed: false, filled: {}, route: "agent" as const };
   const selfCalling = (): LimitsPolicy => ({ ...policyOf(), tools: { ...policyOf().tools, [LIST_TOOL]: { effect: "allow", digest: toolDefinitionDigest(LIST), selfCall: true } } });
 
   // @refusal
@@ -727,7 +727,7 @@ describe("what a decision and an outcome keep (§15.8, §13.3)", () => {
 describe("a key whose evidence is older than the issuer's window (§15.11)", () => {
   const DAY = 86_400_000;
   const hardware = (verifiedAt: number): BoundKey => ({ did: SUPPORT, cnf: { jwk: supportKey.publicJwk }, assurance: "hardware", binding: "attested", verifiedAt });
-  const floor = (): LimitsPolicy => ({ ...policyOf(), rules: [buildRule([{ left: "agent.assurance", operator: ">=", value: "device" }])] });
+  const floor = (): LimitsPolicy => ({ ...policyOf(), rules: [buildRule([{ left: "agent.assurance", op: ">=", value: "device" }])] });
   const list = (over: Partial<LimitsCallDeps>) => underPolicy("stripe/list_refunds", { limit: 5 }, { policy: versionOf(floor()), ...over });
 
   it("is read at its own rung while fresh, and with no window given", async () => {
@@ -750,7 +750,7 @@ describe("a key whose evidence is older than the issuer's window (§15.11)", () 
   // @refusal the same reading under a mandate: the key the mandate binds is graded as it stands at the call.
   it("is read as `pop` / `self` under a mandate too", async () => {
     const old = hardware(now.getTime() - 31 * DAY);
-    const policy = versionOf({ ...policyOf(), rules: [buildRule([{ left: "agent.binding", operator: "==", value: "attested" }])] });
+    const policy = versionOf({ ...policyOf(), rules: [buildRule([{ left: "agent.binding", op: "==", value: "attested" }])] });
     const loadMandate = () => ({ mandate, record: { status: "ACTIVE" as const }, candidates: [old] });
     expect(await underMandate({ amount: 100 }, { policy, candidates: [old], loadMandate, attestationWindowMs: 30 * DAY })).toMatchObject({ decision: "deny", reason: "agent_binding_insufficient" });
     expect(await underMandate({ amount: 100 }, { policy, candidates: [old], loadMandate })).toMatchObject({ decision: "allow" });

@@ -110,8 +110,8 @@ export function mayFill(fill: ToolFill | undefined, param: string, kind: string)
 export interface CallLayerContext {
   /** `hosted` and `router` only where Humanos ran the layer; an agent's own gives `agent`, whatever it reports. */
   mode: "hosted" | "router" | "agent" | "none";
-  /** True only in `hosted`, where Humanos saw both the model's proposal and the call. */
-  proposed: boolean;
+  /** True only in `hosted`, where Humanos saw both the model's proposal and the call (v0.4 §14.8, 2026-12-21: `modelProposed`). */
+  modelProposed: boolean;
   /** The arguments filled from tokens, by kind: never the values. */
   filled: Record<string, string[]>;
   /**
@@ -122,7 +122,7 @@ export interface CallLayerContext {
 }
 
 /** §14.8 — what a call with no layer carries: a rule over `context` always has a value to read. */
-export const NO_LAYER_CONTEXT: CallLayerContext = { mode: "none", proposed: false, filled: {} };
+export const NO_LAYER_CONTEXT: CallLayerContext = { mode: "none", modelProposed: false, filled: {} };
 
 /** §14.5 — a token left in a call's arguments, with what the model is told about it. */
 export interface UnfilledToken extends TokenFound {

@@ -33,7 +33,7 @@ export type LimitMeasure = "length" | "count";
  */
 export interface LimitCondition {
   left: string;
-  operator: LimitOperator;
+  op: LimitOperator;
   value?: unknown;
   /** `checks.{capability}.{field}`: never an input of the same call, which would let the agent set its own ceiling. */
   right?: string;

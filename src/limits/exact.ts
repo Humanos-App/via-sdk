@@ -35,12 +35,12 @@ function leaves(params: Record<string, unknown>, prefix = ""): Leaf[] | { issue:
  * empty list is pinned by its number alone.
  */
 function pinsOf(leaf: Leaf): LimitCondition[] {
-  if ("value" in leaf) return [{ left: leaf.path, operator: "==", value: leaf.value }];
-  const count: LimitCondition = { left: leaf.path, operator: "==", value: leaf.items.length, measure: "count" };
+  if ("value" in leaf) return [{ left: leaf.path, op: "==", value: leaf.value }];
+  const count: LimitCondition = { left: leaf.path, op: "==", value: leaf.items.length, measure: "count" };
   if (leaf.items.length === 0) return [count];
   return signedConditions([
-    { left: `${leaf.path}[]`, operator: "in", value: leaf.items },
-    { left: leaf.path, operator: "includes_all", value: leaf.items },
+    { left: `${leaf.path}[]`, op: "in", value: leaf.items },
+    { left: leaf.path, op: "includes_all", value: leaf.items },
     count,
   ]);
 }
@@ -55,7 +55,7 @@ export function exactCallConditions(params: Record<string, unknown>): { rules: L
   return { rules: found.flatMap((leaf) => pinsOf(leaf).map((condition) => [condition])) };
 }
 
-const on = (c: LimitCondition, left: string, operators: readonly string[], measure?: "count") => c.left === left && operators.includes(c.operator) && c.measure === measure && c.right === undefined;
+const on = (c: LimitCondition, left: string, operators: readonly string[], measure?: "count") => c.left === left && operators.includes(c.op) && c.measure === measure && c.right === undefined;
 
 /**
  * Do these conditions, each alone in its rule, pin this leaf? A value by its equality. A list by its number and by

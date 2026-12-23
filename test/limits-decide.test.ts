@@ -37,12 +37,12 @@ const policy = (over: Partial<LimitsPolicy> = {}): LimitsPolicy => ({
   type: "VIAPolicy",
   version: 5,
   default: "deny",
-  rules: [buildRule([{ left: "agent.binding", operator: "==", value: "attested" }])],
+  rules: [buildRule([{ left: "agent.binding", op: "==", value: "attested" }])],
   tools: {
     "stripe/create_refund": {
       effect: "mandate",
       digest: toolDefinitionDigest(REFUND),
-      rules: [rule([{ left: "amount", operator: "<=", value: 5000 }])],
+      rules: [rule([{ left: "amount", op: "<=", value: 5000 }])],
       approvers: [ANA],
     },
     "stripe/list_refunds": { effect: "allow", digest: toolDefinitionDigest(LIST) },
@@ -53,7 +53,7 @@ const policy = (over: Partial<LimitsPolicy> = {}): LimitsPolicy => ({
 const limits = (over: Partial<MandateLimits> = {}): MandateLimits => ({
   description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "agent" },
   maxCalls: 1,
-  tools: { "stripe/create_refund": { digest: toolDefinitionDigest(REFUND), rules: [rule([{ left: "amount", operator: "<=", value: 120 }]), rule([{ left: "order", operator: "==", value: "1182" }])] } },
+  tools: { "stripe/create_refund": { digest: toolDefinitionDigest(REFUND), rules: [rule([{ left: "amount", op: "<=", value: 120 }]), rule([{ left: "order", op: "==", value: "1182" }])] } },
   ...over,
 });
 const presented = (over: Partial<PresentedLimits> = {}): PresentedLimits => ({ id: "urn:via:credential:m1", grantor: ANA, limits: limits(), ...over });
@@ -139,7 +139,7 @@ describe("publishing a v0.4 policy (§15.1, §15.5, §15.6)", () => {
     expect(limitsPolicyPublishIssues(p, ctx).join()).toMatch(/`consent` is `"session"` or `"person"`/);
     p.tools["stripe/create_refund"]!.consent = "session";
     // §15.6: an `allow` tool whose rule leaves its failure to a person says so too.
-    p.tools["stripe/list_refunds"] = { effect: "allow", digest: toolDefinitionDigest(LIST), rules: [rule([{ left: "limit", operator: "<=", value: 100 }], LIST, "mandate")] };
+    p.tools["stripe/list_refunds"] = { effect: "allow", digest: toolDefinitionDigest(LIST), rules: [rule([{ left: "limit", op: "<=", value: 100 }], LIST, "mandate")] };
     expect(limitsPolicyPublishIssues(p, ctx).join()).toMatch(/tool stripe\/list_refunds: it leaves calls to a person and says neither/);
     p.tools["stripe/list_refunds"]!.approvers = [ANA];
     expect(limitsPolicyPublishIssues(p, ctx)).toEqual([]);
@@ -147,9 +147,9 @@ describe("publishing a v0.4 policy (§15.1, §15.5, §15.6)", () => {
 
   it("refuses a rule the tool's inputs do not carry, and a root rule that reads an input", () => {
     const p = policy();
-    p.tools["stripe/create_refund"]!.rules = [{ conditions: [{ left: "memo", operator: "==", value: "x" }], expression: "true" }];
+    p.tools["stripe/create_refund"]!.rules = [{ conditions: [{ left: "memo", op: "==", value: "x" }], expression: "true" }];
     expect(limitsPolicyPublishIssues(p, ctx).join()).toMatch(/tool stripe\/create_refund, rule 1: .*declares no such input/);
-    expect(limitsPolicyPublishIssues(policy({ rules: [rule([{ left: "amount", operator: "<=", value: 5 }])] }), ctx).join()).toMatch(/rule 1: .*root rule reads only/);
+    expect(limitsPolicyPublishIssues(policy({ rules: [rule([{ left: "amount", op: "<=", value: 5 }])] }), ctx).join()).toMatch(/rule 1: .*root rule reads only/);
   });
 
   it("finds a tool's own entry before its server's", () => {
@@ -176,7 +176,7 @@ describe("a mandate's limits (§15.2)", () => {
 
   it("refuses a digest that is not the definition's, and a rule with a way around it", () => {
     expect(mandateLimitsIssues(limits({ tools: { "stripe/create_refund": { digest: "sha256-old", rules: [] } } }), ctx).join()).toMatch(/is not its definition's/);
-    const around = rule([{ left: "amount", operator: "<=", value: 250 }, { left: "currency", operator: "!=", value: "EUR" }]);
+    const around = rule([{ left: "amount", op: "<=", value: 250 }, { left: "currency", op: "!=", value: "EUR" }]);
     expect(mandateLimitsIssues(limits({ tools: { "stripe/create_refund": { digest: toolDefinitionDigest(REFUND), rules: [around] } } }), ctx).join()).toMatch(/one condition/);
   });
 });
@@ -212,14 +212,14 @@ describe("a request under the policy (§15.2, §15.5, §15.6)", () => {
   it("refuses a limit looser than the policy's, where the two compare", () => {
     const tools = (c: LimitCondition) => ({ "stripe/create_refund": { digest: toolDefinitionDigest(REFUND), rules: [rule([c])] } });
     // §15.8 — a failed rule answers by its cause: one on an input is `rule_failed`, never `policy_denied`.
-    expect(ask({ tools: tools({ left: "amount", operator: "<=", value: 9000 }) })).toEqual(["rule_failed"]);
-    expect(ask({ tools: tools({ left: "amount", operator: "==", value: 9000 }) })).toEqual(["rule_failed"]);
-    expect(ask({ tools: tools({ left: "amount", operator: "in", value: [100, 9000] }) })).toEqual(["rule_failed"]);
-    expect(ask({ tools: tools({ left: "amount", operator: "<=", value: 5000 }) })).toEqual([]);
+    expect(ask({ tools: tools({ left: "amount", op: "<=", value: 9000 }) })).toEqual(["rule_failed"]);
+    expect(ask({ tools: tools({ left: "amount", op: "==", value: 9000 }) })).toEqual(["rule_failed"]);
+    expect(ask({ tools: tools({ left: "amount", op: "in", value: [100, 9000] }) })).toEqual(["rule_failed"]);
+    expect(ask({ tools: tools({ left: "amount", op: "<=", value: 5000 }) })).toEqual([]);
     const p = policy();
-    p.tools["stripe/create_refund"]!.rules = [rule([{ left: "currency", operator: "in", value: ["EUR", "USD"] }])];
-    expect(ask({ tools: tools({ left: "currency", operator: "in", value: ["EUR", "GBP"] }) }, ANA, p)).toEqual(["rule_failed"]);
-    expect(ask({ tools: tools({ left: "currency", operator: "==", value: "USD" }) }, ANA, p)).toEqual([]);
+    p.tools["stripe/create_refund"]!.rules = [rule([{ left: "currency", op: "in", value: ["EUR", "USD"] }])];
+    expect(ask({ tools: tools({ left: "currency", op: "in", value: ["EUR", "GBP"] }) }, ANA, p)).toEqual(["rule_failed"]);
+    expect(ask({ tools: tools({ left: "currency", op: "==", value: "USD" }) }, ANA, p)).toEqual([]);
   });
 });
 
@@ -431,7 +431,7 @@ describe("a call decided (§15.4–§15.8)", () => {
     p.tools["stripe/create_refund"] = {
       effect: "allow",
       digest: toolDefinitionDigest(REFUND),
-      rules: [rule([{ left: "amount", operator: "<=", value: 5000 }]), rule([{ left: "amount", operator: "<=", value: 500 }], REFUND, "mandate")],
+      rules: [rule([{ left: "amount", op: "<=", value: 5000 }]), rule([{ left: "amount", op: "<=", value: 500 }], REFUND, "mandate")],
       approvers: [ANA],
     };
     expect(limitsPolicyPublishIssues(p, ctx)).toEqual([]);
@@ -455,7 +455,7 @@ describe("a call decided (§15.4–§15.8)", () => {
     ["one input of two", { amount: 900 }, "order"],
   ])("refuses `exact_call_required` an approval that pins %s of the call it would lift a rule for", async (_case, pinnedParams, input) => {
     const p = policy();
-    p.tools["stripe/create_refund"] = { effect: "allow", digest: toolDefinitionDigest(REFUND), rules: [rule([{ left: "amount", operator: "<=", value: 500 }], REFUND, "mandate")], approvers: [ANA] };
+    p.tools["stripe/create_refund"] = { effect: "allow", digest: toolDefinitionDigest(REFUND), rules: [rule([{ left: "amount", op: "<=", value: 500 }], REFUND, "mandate")], approvers: [ANA] };
     const pinned = exactCallConditions(pinnedParams) as { rules: LimitCondition[][] };
     const mandate = presented({ limits: limits({ tools: { "stripe/create_refund": { digest: toolDefinitionDigest(REFUND), rules: pinned.rules.map((c) => rule(c)) } } }) });
     expect(await refund({ amount: 900, order: "1182" }, mandate, p)).toMatchObject({ outcome: "deny", reason: "exact_call_required", input });
@@ -467,7 +467,7 @@ describe("a call decided (§15.4–§15.8)", () => {
     ["another order", { amount: 900, order: "2000" }],
   ])("refuses `rule_failed` a call with %s than the one approved", async (_case, other) => {
     const p = policy();
-    p.tools["stripe/create_refund"] = { effect: "allow", digest: toolDefinitionDigest(REFUND), rules: [rule([{ left: "amount", operator: "<=", value: 500 }], REFUND, "mandate")], approvers: [ANA] };
+    p.tools["stripe/create_refund"] = { effect: "allow", digest: toolDefinitionDigest(REFUND), rules: [rule([{ left: "amount", op: "<=", value: 500 }], REFUND, "mandate")], approvers: [ANA] };
     const pinned = exactCallConditions({ amount: 900, order: "1182" }) as { rules: LimitCondition[][] };
     const mandate = presented({ limits: limits({ tools: { "stripe/create_refund": { digest: toolDefinitionDigest(REFUND), rules: pinned.rules.map((c) => rule(c)) } } }) });
     expect(await refund(other, mandate, p)).toMatchObject({ outcome: "deny", reason: "rule_failed" });
@@ -481,7 +481,7 @@ describe("a call decided (§15.4–§15.8)", () => {
   });
 
   it("reads the operator's accreditation only when a rule does, and denies on its failure", async () => {
-    const p = policy({ rules: [buildRule([{ left: "accreditation.level", operator: ">=", value: "verified" }])] });
+    const p = policy({ rules: [buildRule([{ left: "accreditation.level", op: ">=", value: "verified" }])] });
     const call = { tool: "stripe/list_refunds", params: {}, definition: LIST, agent, madeFrom: toolDefinitionDigest(LIST) };
     expect(await decideLimits(p, call, undefined, { loadAccreditation: () => ({ level: "verified" }) })).toMatchObject({ outcome: "allow" });
     expect(await decideLimits(p, call, undefined, { loadAccreditation: () => undefined })).toMatchObject({ outcome: "deny", reason: "accreditation_insufficient" });
@@ -512,9 +512,9 @@ describe("a tool known by name only (§13.0, §15.3)", () => {
 
   // @invariant §13.0: it takes an effect, rules on the agent and the reviewer; no rule on an input, and no `fill`.
   it("takes rules on the agent, and none on an input", () => {
-    const onAgent = buildRule([{ left: "agent.did", operator: "in", value: [SUPPORT] }]);
+    const onAgent = buildRule([{ left: "agent.did", op: "in", value: [SUPPORT] }]);
     expect(limitsPolicyPublishIssues(named({ rules: [onAgent] }), ctx)).toEqual([]);
-    const onInput = { conditions: [{ left: "command", operator: "starts_with" as const, value: "ls" }], expression: "true" };
+    const onInput = { conditions: [{ left: "command", op: "starts_with" as const, value: "ls" }], expression: "true" };
     expect(limitsPolicyPublishIssues(named({ rules: [onInput] }), ctx).join()).toMatch(/declares no such input/);
     expect(limitsPolicyPublishIssues(named({ fill: { command: "person.email" } }), ctx).join()).toMatch(/takes no `fill`/);
   });
@@ -572,9 +572,9 @@ describe("what a v0.4 policy no longer carries (§15.1, §15.11)", () => {
 
   // @refusal §15.11: a ladder takes no `!=`, and a stored one-value list is not what an issuer signs.
   it("refuses a root rule that tests a ladder with `!=`, and a stored one-value `in`", () => {
-    const notPop = { conditions: [{ left: "agent.assurance", operator: "!=" as const, value: "pop" }], expression: '"assurance" in agent && agent.assurance != "pop"' };
+    const notPop = { conditions: [{ left: "agent.assurance", op: "!=" as const, value: "pop" }], expression: '"assurance" in agent && agent.assurance != "pop"' };
     expect(limitsPolicyPublishIssues(policy({ rules: [notPop] }), ctx).join()).toMatch(/a ladder takes/);
-    const one = { conditions: [{ left: "agent.binding", operator: "in" as const, value: ["attested"] }], expression: '"binding" in agent && agent.binding in ["attested"]' };
+    const one = { conditions: [{ left: "agent.binding", op: "in" as const, value: ["attested"] }], expression: '"binding" in agent && agent.binding in ["attested"]' };
     expect(limitsPolicyPublishIssues(policy({ rules: [one] }), ctx).join()).toMatch(/`in` with one value is written `==`/);
   });
 });
