@@ -297,7 +297,7 @@ describe("§16.16 the platform signs: the decision token's verifier, and the rec
   it("names the key and the operator's accreditation as the decision's record does, where they are given", async () => {
     const d = decision();
     const agent: AgentRecordSummary = { ...AGENT, keyId: `${SUB}#key-1`, root: "aws_nitro", verifiedAt: "2026-12-01T00:00:00.000Z" };
-    const accreditation = { level: "verified" as const, method: "kyb_registry" as const, registrar: PLATFORM };
+    const accreditation = { level: "verified" as const, method: "kyb_registry" as const, registrar: PLATFORM, verifiedAt: "2026-07-01T08:00:00.000Z" };
     const record = buildAgentRecord(d, agent, platformSigner, accreditation);
     expect(claimsOf(record)).toMatchObject({ agent, accreditation });
     const r = await checkWith(d, { agentRecord: record });

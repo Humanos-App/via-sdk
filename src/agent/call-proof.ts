@@ -95,6 +95,8 @@ export interface RecordAccreditation {
   level: AccreditationLevel;
   method?: AccreditationMethod;
   registrar?: string;
+  /** v0.4 §15.8 (2026-12-21, Q15): a rule may read it, so the record, and this token with it, keeps it. */
+  verifiedAt?: string;
 }
 
 /** The record token's claims (§16.16): `sub`, `aud`, `jti` are the decision token's own. */
@@ -205,7 +207,14 @@ export function buildAgentRecord(decisionToken: string, agent: AgentRecordSummar
     exp,
     agent: _summaryOf(agent),
     ...(accreditation
-      ? { accreditation: { level: accreditation.level, ...(accreditation.method !== undefined ? { method: accreditation.method } : {}), ...(accreditation.registrar !== undefined ? { registrar: accreditation.registrar } : {}) } }
+      ? {
+          accreditation: {
+            level: accreditation.level,
+            ...(accreditation.method !== undefined ? { method: accreditation.method } : {}),
+            ...(accreditation.registrar !== undefined ? { registrar: accreditation.registrar } : {}),
+            ...(accreditation.verifiedAt !== undefined ? { verifiedAt: accreditation.verifiedAt } : {}),
+          },
+        }
       : {}),
   };
   return _sign(AGENT_RECORD_TYP, claims, signer);
