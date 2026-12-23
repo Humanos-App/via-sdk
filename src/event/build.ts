@@ -340,7 +340,7 @@ export async function verifyEvent(
 export async function walkEventChain(events: ViaEvent[]): Promise<{ ok: boolean; reason?: string }> {
   for (let i = 1; i < events.length; i++) {
     const expected = eventChainLink(events[i - 1]!);
-    if (events[i]!.credentialSubject.previousEventDigest !== expected) {
+    if (previousEventLink(events[i]!) !== expected) {
       return { ok: false, reason: `previousEvent_mismatch_at_${i}` };
     }
   }
@@ -350,6 +350,17 @@ export async function walkEventChain(events: ViaEvent[]): Promise<{ ok: boolean;
 /** Who signed an event (v0.3 §2): its `issuer`. */
 export function signerOf(e: ViaEvent): string {
   return e.issuer ?? (e.proof ? didFromUrl(e.proof.verificationMethod) : "");
+}
+
+/**
+ * v0.4 §15.11 — the link an event names to the one before it: its `previousEventDigest`, or the `previousEvent` of an
+ * event signed before the renames of 2026-12-18, read as signed until the rewrite renames it (§15.7). `null` when it
+ * names none; `undefined`, which no link equals, when it names both.
+ */
+export function previousEventLink(e: ViaEvent): string | null | undefined {
+  const cs = e.credentialSubject as { previousEventDigest?: string | null; previousEvent?: string | null };
+  if (cs.previousEventDigest !== undefined && cs.previousEvent !== undefined) return undefined;
+  return cs.previousEventDigest ?? cs.previousEvent ?? null;
 }
 
 /** The next event's `previousEventDigest` — `SRI(JCS(the whole prior signed event))` (spec §0.5.4). */
@@ -401,7 +412,7 @@ export async function auditEventChain(
   for (let i = 0; i < events.length; i++) {
     const e = events[i]!;
     const cs = e.credentialSubject;
-    const prevLink = cs.previousEventDigest ?? null;
+    const prevLink = previousEventLink(e);
     const chainLinkValid = i === 0 ? prevLink === null : prevLink === eventChainLink(events[i - 1]!);
 
     let signatureValid = false;

@@ -191,6 +191,29 @@ describe("a first event's previousEventDigest (v0.4 §15.11)", () => {
     expect(eventChainLink(filled)).not.toBe(eventChainLink(absent));
   });
 
+  // v0.4 §15.7 — a chain begun before the renames goes on after them: the old name is read where it was signed.
+  it("walks a chain whose earlier events name their link `previousEvent`, as signed before the renames", async () => {
+    const first = buildChainedEvent({ subject: URN, event: "ISSUE", previous: null, signer: signer() });
+    const { proof: _proof, ...unsigned } = buildChainedEvent({ subject: URN, event: "ACCEPT", grantorBinding: BINDING, signer: signer() });
+    const before = signEvent({ ...unsigned, credentialSubject: { ...unsigned.credentialSubject, previousEvent: eventChainLink(first) } } as never, signer());
+    const after = buildChainedEvent({ subject: URN, event: "CALL_COMPLETED", specVersion: "0.4", previous: before, signer: signer() } as unknown as BuildChainedEventInput);
+
+    expect(await walkEventChain([first, before, after])).toEqual({ ok: true });
+    const audit = await auditEventChain(URN, [first, before, after], key);
+    expect(audit.ok).toBe(true);
+    expect(audit.events.map((e) => e.chainLinkValid)).toEqual([true, true, true]);
+  });
+
+  // @refusal an event naming its link twice names none: which one it meant is not for a reader to pick.
+  it("refuses an event that names its link both ways", async () => {
+    const first = buildChainedEvent({ subject: URN, event: "ISSUE", previous: null, signer: signer() });
+    const { proof: _proof, ...unsigned } = buildChainedEvent({ subject: URN, event: "ACCEPT", grantorBinding: BINDING, previous: first, signer: signer() });
+    const both = signEvent({ ...unsigned, credentialSubject: { ...unsigned.credentialSubject, previousEvent: eventChainLink(first) } } as never, signer());
+
+    expect(await walkEventChain([first, both])).toEqual({ ok: false, reason: "previousEvent_mismatch_at_1" });
+    expect((await auditEventChain(URN, [first, both], key)).events[1]!.chainLinkValid).toBe(false);
+  });
+
   // @refusal after the first, absent and `null` are a broken link, as they always were.
   it("refuses a later event whose previousEventDigest is absent or null", async () => {
     const first = buildChainedEvent({ subject: URN, event: "ISSUE", previous: null, signer: signer() });

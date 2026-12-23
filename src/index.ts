@@ -138,6 +138,7 @@ export {
   signEvent,
   verifyEvent,
   walkEventChain,
+  previousEventLink,
   eventChainLink,
   auditEventChain,
   buildChainedEvent,
