@@ -6,6 +6,7 @@ import {
   exactCallConditions,
   isLimitsPolicy,
   limitsPolicyPublishIssues,
+  limitsPolicyUnknownFields,
   mandateLimitsIssues,
   mandateRequestRefusals,
   nameOnlyDigest,
@@ -69,12 +70,32 @@ describe("publishing a v0.4 policy (§15.1, §15.5, §15.6)", () => {
 
   // @invariant §15.1 (2026-12-18): `default` is required and takes three values; v0.3's fields are not in a v0.4 policy.
   it("takes `allow`, `deny` or `mandate` as its `default`, requires one, and refuses the fields that left with VIAAction", () => {
-    for (const value of ["allow", "deny", "mandate"] as const) expect(limitsPolicyPublishIssues(policy({ default: value }), ctx)).toEqual([]);
+    for (const value of ["allow", "deny"] as const) expect(limitsPolicyPublishIssues(policy({ default: value }), ctx)).toEqual([]);
+    expect(limitsPolicyPublishIssues(policy({ default: "mandate", defaultApprovers: [ANA] }), ctx)).toEqual([]);
     for (const value of [undefined, "ask", "", true, null]) {
       expect(limitsPolicyPublishIssues(policy({ default: value as never }), ctx).join()).toMatch(/`default` is `allow`, `deny` or `mandate`/);
     }
     expect(limitsPolicyPublishIssues({ ...policy(), entries: [] } as never, ctx).join()).toMatch(/`entries` is not in a v0\.4 policy/);
     expect(limitsPolicyPublishIssues({ ...policy(), approvers: [ANA] } as never, ctx).join()).toMatch(/`approvers` is not in a v0\.4 policy/);
+  });
+
+  // @refusal 5.4 (decided 2026-12-21, Q24): under `default: "mandate"` exactly one of `defaultConsent` and
+  // `defaultApprovers`, the approvers members; neither under `allow` or `deny`.
+  it("says who approves an unnamed tool under `default: \"mandate\"`, and only there", () => {
+    const issues = (over: Partial<LimitsPolicy>) => limitsPolicyPublishIssues(policy(over), ctx).join();
+    expect(issues({ default: "mandate", defaultConsent: "person" })).toBe("");
+    expect(issues({ default: "mandate", defaultConsent: "session" })).toBe("");
+    expect(issues({ default: "mandate" })).toMatch(/says neither `defaultConsent` nor `defaultApprovers`/);
+    expect(issues({ default: "mandate", defaultConsent: "person", defaultApprovers: [ANA] })).toMatch(/carries `defaultConsent` and `defaultApprovers`/);
+    expect(issues({ default: "mandate", defaultConsent: "anyone" as never })).toMatch(/`defaultConsent` is `"session"` or `"person"`/);
+    expect(issues({ default: "mandate", defaultApprovers: [] })).toMatch(/`defaultApprovers` is a list of DIDs/);
+    expect(issues({ default: "mandate", defaultApprovers: ["did:web:example.com:user:eve"] })).toMatch(/eve is not a member/);
+    for (const value of ["allow", "deny"] as const) {
+      expect(issues({ default: value, defaultConsent: "person" })).toMatch(/are for `default: "mandate"`/);
+      expect(issues({ default: value, defaultApprovers: [ANA] })).toMatch(/are for `default: "mandate"`/);
+    }
+    // A verifier reads both: a version carrying them is not refused as unknown.
+    expect(limitsPolicyUnknownFields(policy({ default: "mandate", defaultApprovers: [ANA] }))).toEqual([]);
   });
 
   // @invariant §15.1: a whole server takes `deny` only.
@@ -284,20 +305,33 @@ describe("a call decided (§15.4–§15.8)", () => {
     });
   });
 
-  // @invariant §15.5: a tool under `default: mandate` has nobody to grant it until a member names it in the policy.
-  it("lets no mandate open a tool the policy does not name, under `default: mandate`", async () => {
-    const p = policy({ default: "mandate" });
-    const update: ToolDefinition = { name: "update" };
-    const call = { tool: "crm/update", params: {}, definition: update, agent, madeFrom: toolDefinitionDigest(update) };
+  // @invariant 5.2 (decided 2026-12-21, Q24): under `default: "mandate"` a person's mandate opens a tool the policy
+  // does not name, granted as the policy's defaults say; `tool_not_covered` is left for `default: "deny"`.
+  it("opens a tool the policy does not name, under `default: mandate`, by a mandate its default approvers granted", async () => {
+    const BOB = "did:web:humanos.tech:user:bob";
+    const p = policy({ default: "mandate", defaultApprovers: [ANA] });
+    const update: ToolDefinition = { name: "update", inputSchema: { type: "object", properties: { note: { type: "string" } } } };
+    const call = { tool: "crm/update", params: { note: "hi" }, definition: update, agent, madeFrom: toolDefinitionDigest(update) };
     const held = presented({ limits: limits({ tools: { "crm/update": { digest: toolDefinitionDigest(update), rules: [] } } }) });
-    for (const mandate of [undefined, held]) {
-      const decision = await decideLimits(p, call, mandate);
-      expect(decision).toMatchObject({ outcome: "deny", reason: "tool_not_covered", on: "policy", unset: true, tool: "crm/update" });
-      // Nobody to ask: the answer names no grantor, so an agent asks no person for it.
-      expect(decision.approvers).toBeUndefined();
-      expect(decision.consent).toBeUndefined();
-    }
-    expect(mandateRequestRefusals(p, { grantor: ANA, limits: held.limits }).map((r) => r.reason)).toEqual(["tool_not_covered"]);
+    // None presented: a person is asked, and the answer names who.
+    expect(await decideLimits(p, call, undefined)).toMatchObject({ outcome: "deny", reason: "mandate_required", on: "policy", unset: true, tool: "crm/update", approvers: [ANA] });
+    // One that lists the tool, from a default approver: opened, and the record says no entry named it.
+    expect(await decideLimits(p, call, held)).toMatchObject({ outcome: "allow", on: "mandate", unset: true });
+    // From anyone else: refused.
+    expect(await decideLimits(p, call, { ...held, grantor: BOB })).toMatchObject({ outcome: "deny", reason: "grantor_not_allowed" });
+    // 3.4: the mandate pins the definition the person was shown; a call made from another is refused.
+    const changed: ToolDefinition = { ...update, description: "now also deletes" };
+    expect(await decideLimits(p, { ...call, definition: changed, madeFrom: toolDefinitionDigest(changed) }, held)).toMatchObject({ outcome: "deny", reason: "tool_changed", on: "mandate" });
+    // An input the definition does not declare is refused, as for a tool the policy names.
+    expect(await decideLimits(p, { ...call, params: { note: "hi", owner: "eve" } }, held)).toMatchObject({ outcome: "deny", reason: "param_undeclared" });
+    // Under `defaultConsent: "person"`, a call made for nobody is not reached.
+    expect(await decideLimits(policy({ default: "mandate", defaultConsent: "person" }), call, held)).toMatchObject({ outcome: "deny", reason: "person_required" });
+    // Under `deny`, nothing opens it.
+    expect(await decideLimits(policy({ default: "deny" }), call, held)).toMatchObject({ outcome: "deny", reason: "tool_not_covered", on: "policy" });
+    // The request: accepted from a default approver, refused from anyone else.
+    expect(mandateRequestRefusals(p, { grantor: ANA, limits: held.limits })).toEqual([]);
+    expect(mandateRequestRefusals(p, { grantor: BOB, limits: held.limits }).map((r) => r.reason)).toEqual(["grantor_not_allowed"]);
+    expect(mandateRequestRefusals(policy({ default: "deny" }), { grantor: ANA, limits: held.limits }).map((r) => r.reason)).toEqual(["tool_not_covered"]);
   });
 
   // @invariant §15.8: `mandate_required` names the tool and who may grant it.

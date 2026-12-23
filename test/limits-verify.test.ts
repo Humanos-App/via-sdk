@@ -227,10 +227,25 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     const denying = { ...policyOf(), tools: { ...policyOf().tools, "slack/*": { effect: "deny" as const } } };
     expect(await callOf("slack/post", denying)).toMatchObject({ result: { decision: "deny", reason: "tool_denied", tool: "slack/post" }, looked: 0 });
     expect(await callOf("crm/update", policyOf())).toMatchObject({ result: { decision: "deny", reason: "tool_not_covered", unset: true }, looked: 0 });
-    expect(await callOf("crm/update", { ...policyOf(), default: "mandate" })).toMatchObject({ result: { decision: "deny", reason: "tool_not_covered", unset: true }, looked: 0 });
+    // 5.2, 3.4 (Q24): under `mandate` the definition on record is read, since a mandate pins the one the person was
+    // shown. With none on record, no person can have been shown it: the agent declares its tools again.
+    expect(await callOf("crm/update", { ...policyOf(), default: "mandate", defaultApprovers: [ANA] })).toMatchObject({ result: { decision: "deny", reason: "tool_changed", unset: true }, looked: 1 });
     const open = await callOf("crm/update", { ...policyOf(), default: "allow" });
     expect(open).toMatchObject({ result: { decision: "allow", unset: true, policy: POLICY_URN, agentDid: SUPPORT }, looked: 0 });
     expect(open.result.evaluations).toEqual([]);
+  });
+
+  // @invariant 5.2 (decided 2026-12-21, Q24): under `default: "mandate"` a mandate from a default approver opens a
+  // tool the policy does not name; its own rules still run, and the record carries `unset: true`.
+  it("opens a tool the policy does not name under `default: mandate`, by a mandate from a default approver", async () => {
+    const unnamed = (approvers: string[]): LimitsPolicy => ({ ...policyOf(), default: "mandate", defaultApprovers: approvers, tools: { "stripe/list_refunds": policyOf().tools["stripe/list_refunds"]! } });
+    const over = { policy: versionOf(unnamed([ANA])) };
+    expect(await underPolicy(TOOL, { amount: 10 }, over)).toMatchObject({ decision: "deny", reason: "mandate_required", unset: true, tool: TOOL, approvers: [ANA] });
+    expect(await underMandate({ amount: 10 }, over)).toMatchObject({ decision: "allow", unset: true, credentialId: mandate.id });
+    // The mandate's own limit (up to 120) still holds.
+    expect(await underMandate({ amount: 500 }, over)).toMatchObject({ decision: "deny", reason: "rule_failed" });
+    // A mandate from someone the policy does not name as a default approver opens nothing.
+    expect(await underMandate({ amount: 10 }, { policy: versionOf(unnamed(["did:web:humanos.tech:user:someone-else"])) })).toMatchObject({ decision: "deny", reason: "grantor_not_allowed" });
   });
 
   // @refusal a proof bound to another policy than the organization's proves nothing here; no `policy_denied` is answered.

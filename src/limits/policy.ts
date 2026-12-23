@@ -87,6 +87,18 @@ export function limitsPolicyPublishIssues(policy: LimitsPolicy, ctx: LimitsPubli
   if (policy.default !== "allow" && policy.default !== "deny" && policy.default !== "mandate") {
     issues.push("`default` is `allow`, `deny` or `mandate`, and is required: it says what happens to a tool `tools` does not name");
   }
+  // 5.2, 5.4 (decided 2026-12-21, Q24) — under `default: "mandate"` the policy says who approves a tool it does not
+  // name: exactly one of `defaultConsent` and `defaultApprovers`, each with a tool's meanings. Neither otherwise.
+  const { defaultConsent, defaultApprovers } = policy;
+  if (policy.default === "mandate") {
+    if (defaultConsent === undefined && defaultApprovers === undefined) issues.push('`default` is `"mandate"` and the policy says neither `defaultConsent` nor `defaultApprovers`: who approves a tool `tools` does not name');
+    else if (defaultConsent !== undefined && defaultApprovers !== undefined) issues.push("it carries `defaultConsent` and `defaultApprovers`; a policy carries one of them");
+    else if (defaultConsent !== undefined && defaultConsent !== "session" && defaultConsent !== "person") issues.push('`defaultConsent` is `"session"` or `"person"`');
+    else if (defaultApprovers !== undefined && (!Array.isArray(defaultApprovers) || defaultApprovers.length === 0 || defaultApprovers.some((did) => typeof did !== "string"))) issues.push("`defaultApprovers` is a list of DIDs");
+    else for (const did of defaultApprovers ?? []) if (!ctx.isMember(did)) issues.push(`\`defaultApprovers\`: ${did} is not a member of the organization`);
+  } else if (defaultConsent !== undefined || defaultApprovers !== undefined) {
+    issues.push('`defaultConsent` and `defaultApprovers` are for `default: "mandate"`');
+  }
   // §15.11 — a field with no value is absent, never `null`.
   for (const at of nullFields(policy)) issues.push(`\`${at}\` is null: a field with no value is absent`);
   for (const field of GONE) if (field in policy) issues.push(`\`${field}\` is not in a v0.4 policy`);
@@ -169,7 +181,7 @@ export function limitsPolicyPublishIssues(policy: LimitsPolicy, ctx: LimitsPubli
 const TOOL_FLAGS = ["oneCall", "selfCall", "nameOnly", "reviewerRequired", "proofRequired"] as const;
 
 /** §15.7.3 — the fields a v0.4 policy has, at each level: the closed lists a verifier reads. */
-const POLICY_FIELDS = ["$id", "type", "version", "default", "rules", "tools", "apps", "context"];
+const POLICY_FIELDS = ["$id", "type", "version", "default", "defaultConsent", "defaultApprovers", "rules", "tools", "apps", "context"];
 /** §15.7.3 — the fields of a rule this verifier knows. `onlyFor` since 2026-11-20: a verifier before it refuses a version that carries one. */
 export const LIMITS_RULE_FIELDS: readonly string[] = ["conditions", "expression", "otherwise", "onlyFor"];
 const CONDITION_FIELDS = ["left", "operator", "value", "right", "measure"];
@@ -395,12 +407,15 @@ export function mandateRequestRefusals(policy: LimitsPolicy, request: { grantor:
   for (const [tool, asked] of Object.entries(request.limits.tools ?? {})) {
     const found = policyToolFor(policy, tool);
     const entry = found?.entry;
-    // A tool under the default has no entry and so nobody to grant it (§15.5): a member names it first.
     if (entry?.effect === "deny") {
       refusals.push({ tool, reason: "tool_denied", detail: "the policy denies this tool" });
       continue;
     }
-    if (!entry || !leavesToAPerson(entry)) {
+    // 5.2 (decided 2026-12-21, Q24) — under `default: "mandate"` a request for a tool `tools` does not name is
+    // accepted, granted as the policy's `defaultConsent` or `defaultApprovers` say. Under `deny` a member names it
+    // first; under `allow` its call is allowed without one, so no mandate for it is ever read.
+    const byDefault = !entry && policy.default === "mandate";
+    if (!byDefault && (!entry || !leavesToAPerson(entry))) {
       refusals.push({ tool, reason: "tool_not_covered", detail: entry ? "the policy never reads a mandate for this tool" : "the policy does not name this tool" });
       continue;
     }
@@ -408,14 +423,15 @@ export function mandateRequestRefusals(policy: LimitsPolicy, request: { grantor:
     if (entry?.digest !== undefined && entry.digest !== asked.digest) {
       refusals.push({ tool, reason: "tool_changed", detail: "the policy pins another definition of this tool" });
     }
-    const consent = entry?.consent;
+    const consent = byDefault ? policy.defaultConsent : entry?.consent;
+    const approvers = byDefault ? policy.defaultApprovers : entry?.approvers;
     // §15.5.1 — a tool only the session's person may grant: the request is made in a session, and goes to its person.
     if (consent === "session") {
       if (!request.session) refusals.push({ tool, reason: "session_required", detail: "only the person the agent is working for may grant it: the request is made in a session" });
     } else if (consent === "person") {
       // §15.5.1 — the person the agent works for grants it: a member signed in, or a session's person. For nobody, the agent would choose.
       if (!request.person && !request.session) refusals.push({ tool, reason: "person_required", detail: "the person the agent is working for grants it, and this request is made for nobody: name the members who may approve in the policy" });
-    } else if (!entry?.approvers?.includes(request.grantor)) {
+    } else if (!approvers?.includes(request.grantor)) {
       refusals.push({ tool, reason: "grantor_not_allowed", detail: "the policy does not let this person grant it" });
     }
     const oneCall = entry?.oneCall === true || (entry?.effect !== "mandate" && !!entry?.rules?.some((r) => r.otherwise === "mandate" && binds(r)));

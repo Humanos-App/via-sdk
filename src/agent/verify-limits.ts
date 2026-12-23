@@ -243,11 +243,15 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   // §15.8 — a tool the policy denies or does not name pins no definition: none is looked up for it.
   const entry = policyToolFor(policy, req.tool)?.entry;
   const pinned = !!entry && entry.effect !== "deny";
+  // 5.2, 3.4 (decided 2026-12-21, Q24) — a tool no entry names, under `default: "mandate"`: the mandate that opens it
+  // pins the definition the person was shown, so the one on record is read. A capability's version is not: it is
+  // named in a policy's entry, so an unnamed one meets a stand-in and is refused `tool_changed`.
+  const byDefault = !entry && policy.default === "mandate";
   const versions = pinned && isCapabilityName(req.tool) ? ((await deps.capabilityVersions?.(req.tool)) ?? []) : [];
   const approved = versions.find((v) => v.version === entry?.version);
   const subject = approved
     ? { capability: { approved, published: versions.map(capabilityDigest) } }
-    : { definition: (!pinned || isCapabilityName(req.tool) ? null : await deps.toolDefinition(req.tool)) ?? { name: req.tool } };
+    : { definition: (!(pinned || byDefault) || isCapabilityName(req.tool) ? null : await deps.toolDefinition(req.tool)) ?? { name: req.tool } };
   let revocationReason: AccreditationRevocationReason | undefined;
   const loadAccreditation = deps.loadAccreditation
     ? async () => {
