@@ -180,7 +180,7 @@ export interface OfferedCall {
   chain?: string;
 }
 
-/** Why an app does not serve a call: what `not_offered` says. */
+/** Why an app does not serve a call: what `capability_not_offered` says. */
 export type NotOffered = "capability" | "environment" | "region" | "customer" | "currency" | "asset" | "chain";
 
 const covers = (list: readonly string[] | undefined, value: string | undefined): boolean => value === undefined || list === undefined || list.includes(value);

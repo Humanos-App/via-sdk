@@ -9,7 +9,7 @@ import { describe, it, expect } from "vitest";
 // `DidActorSegment` is the DID PATH segment (`org`/`user`/`agent`). The actor model's own
 // `ActorType` is a different vocabulary (`organization`, not `org`) — index.ts renames this one to
 // keep the two apart.
-import { generateViaDID, parseDidWeb, ACTOR_TYPES, VIA_PLATFORM_DOMAIN, type DidActorSegment } from "../src/index.js";
+import { generateViaDID, isAuthorizedFor, isViaUrn, parseDidWeb, parseKeyId, resolveVerificationKey, viaUrn, ACTOR_TYPES, VIA_PLATFORM_DOMAIN, type DidActorSegment } from "../src/index.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -58,5 +58,28 @@ describe("parseDidWeb", () => {
 
   it("refuses something that is not a did:web", () => {
     expect(() => parseDidWeb("did:key:z6Mk")).toThrow(/not a did:web/);
+  });
+});
+
+describe("reading identifiers", () => {
+  it("splits a key id into its DID and its number", () => {
+    expect(parseKeyId("did:web:humanos.tech:agent:a1#key-2")).toEqual({ did: "did:web:humanos.tech:agent:a1", index: 2 });
+  });
+
+  // @refusal
+  it.each(["did:web:x", "did:web:x#key-0", "did:web:x#key-1x", "#key-1", "did:web:x#other", "did:web:x#key-1#key-2"])("reads no key in %s", (id) => {
+    expect(parseKeyId(id)).toBeNull();
+  });
+
+  it("knows a VIA identifier by its type and its uuid", () => {
+    const urn = viaUrn("credential");
+    expect(isViaUrn(urn, "credential")).toBe(true);
+    for (const other of [urn.replace("credential", "event"), "urn:via:credential:x", `${urn} `, null, 3]) expect(isViaUrn(other, "credential")).toBe(false);
+  });
+
+  it("reads a retired actor's document, which lists no key, as authorizing none", () => {
+    const retired = { "@context": [], id: "did:web:x" };
+    expect(isAuthorizedFor(retired, "did:web:x#key-1", "assertionMethod")).toBe(false);
+    expect(() => resolveVerificationKey(retired, "did:web:x#key-1")).toThrow(/not found/);
   });
 });

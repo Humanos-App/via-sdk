@@ -38,71 +38,58 @@ export async function verifyJws(alg: string, data: Uint8Array, sig: Uint8Array, 
   }
 }
 
-/** The PoP payload (§16.6). `cnf.jkt` selects the bound key; `action_hash` binds the transaction. */
+/** The PoP payload (§16.6). `cnf.jkt` selects the bound key; `call_digest` binds the transaction. */
 export interface PopPayload {
   cnf: { jkt: string }; // RFC 7800 confirmation — thumbprint selector (D2)
   aud: string; // the verifier
   nonce: string; // server-issued, single-use
   iat: number;
-  action_hash: string; // digestSRI( JCS({ mandateId, action, params }) )
+  call_digest: string; // the digest of the call's input: see the four below
 }
 
 /**
- * `action_hash` — the §0.5.3 `digestSRI` (`sha256-` + base64) of
- * `JCS({ mandateId, action, params })`. Binds a PoP to *this* transaction, closing
- * the base-spec gap that `executionParams` reach verify unsigned (§16.6).
+ * v0.4 §2.3 — the digest of `JCS({ mandate, tool, params })`, for an act that is no call to a tool of the policy's:
+ * an agent changing its own keys (`mandate: "self:<did>"`, `tool: "key_add"` or `"key_rotate"`), and the terms a
+ * passkey signs. A call to a tool is over {@link limitsCallDigest}.
  */
-export function actionHash(mandateId: string, action: string, params: Record<string, unknown>): string {
-  return computeSRI(canonicalizeRFC8785({ mandateId, action, params }));
-}
-
-/**
- * v0.3 §21.4 — `action_hash` for a call with no mandate: `JCS({ policy, action, params })`, the policy's
- * URN in place of the mandate's id. The PoP binds the authority the agent claims, and with no mandate
- * that is its organization's policy.
- */
-export function policyActionHash(policy: string, action: string, params: Record<string, unknown>): string {
-  return computeSRI(canonicalizeRFC8785({ policy, action, params }));
+export function callDigest(mandate: string, tool: string, params: Record<string, unknown>): string {
+  return computeSRI(canonicalizeRFC8785({ mandate, tool, params }));
 }
 
 /** v0.4 §15.3 — the authority a v0.4 proof names: the mandate the call is made under, by its URN, or with none the policy. */
 export type LimitsAuthority = { mandate: string } | { policy: string };
 
 /**
- * v0.4 §15.3 — `action_hash` for a call under a v0.4 policy: `JCS({ mandate | policy, action, params, toolDigest })`.
- * `mandate` is the mandate's URN (v0.3 wrote `mandateId`); `action` is the tool's key as the call names it,
+ * v0.4 §15.3 — `call_digest` for a call under a v0.4 policy: `JCS({ mandate | policy, tool, params, toolDigest })`.
+ * `mandate` is the mandate's URN; `tool` is the tool's key as the call names it,
  * `stripe/create_refund`, or a capability's name, `wallet.send`, so two servers' tools of one name never sign the
  * same input; `toolDigest` is the digest of the definition the call was made from. The agent's key then signs which
- * definition it claimed. A proof made as v0.3 makes one carries no v0.4 call.
+ * definition it claimed.
  */
-export function limitsActionHash(authority: LimitsAuthority, action: string, params: Record<string, unknown>, toolDigest: string): string {
-  return computeSRI(canonicalizeRFC8785({ ...authorityOf(authority), action, params, toolDigest }));
+export function limitsCallDigest(authority: LimitsAuthority, tool: string, params: Record<string, unknown>, toolDigest: string): string {
+  return computeSRI(canonicalizeRFC8785({ ...authorityOf(authority), tool, params, toolDigest }));
 }
 
 /**
- * v0.4 §15.7.2 — `action_hash` for a call under a v0.4 policy by an agent that proves no definition (a host that only
+ * v0.4 §15.7.2 — `call_digest` for a call under a v0.4 policy by an agent that proves no definition (a host that only
  * speaks MCP, its key Humanos's to hold): v0.4's, with `toolUnproven: true` where the definition's digest would be.
- * It is neither v0.3's hash nor one that names a definition, so a proof made for one kind of call is never read as
- * another's.
+ * It is not a digest that names a definition, so a proof made for one kind of call is never read as another's.
  */
-export function limitsUnprovenActionHash(authority: LimitsAuthority, action: string, params: Record<string, unknown>): string {
-  return computeSRI(canonicalizeRFC8785({ ...authorityOf(authority), action, params, toolUnproven: true }));
+export function limitsUnprovenCallDigest(authority: LimitsAuthority, tool: string, params: Record<string, unknown>): string {
+  return computeSRI(canonicalizeRFC8785({ ...authorityOf(authority), tool, params, toolUnproven: true }));
 }
 
 /**
- * v0.4 §15.8 — `action_hash` for a signed call that names no tool definition by design: an outcome report
+ * v0.4 §15.8 — `call_digest` for a signed call that names no tool definition by design: an outcome report
  * (`report_outcome`, its params {@link limitsOutcomeParams}'s). Its input is
- * `JCS({ mandate | policy, action, params, noTool: true })`: the mandate the reported call was made under, by its
+ * `JCS({ mandate | policy, tool, params, noTool: true })`: the mandate the reported call was made under, by its
  * URN, or with none the policy.
  *
- * `noTool: true` is there because `{ policy, action, params }` alone is, byte for byte, v0.3 §21.4's input
- * ({@link policyActionHash}): a report signed over it would also verify as a v0.3 call of a tool of that name, and
- * the reverse. It is written under a mandate too, so the report has one form. With it the four inputs have four
- * key sets (v0.3: `mandateId`, or no fourth member; a call: `toolDigest`; an unproven call: `toolUnproven`; this:
- * `noTool`), and a proof made for one is never read as another's.
+ * `noTool: true` keeps a report's input apart from a call's. The inputs have different key sets (a call: `toolDigest`;
+ * an unproven call: `toolUnproven`; this: `noTool`), so a proof made for one is never read as another's.
  */
-export function limitsOutcomeActionHash(authority: LimitsAuthority, action: string, params: Record<string, unknown>): string {
-  return computeSRI(canonicalizeRFC8785({ ...authorityOf(authority), action, params, noTool: true }));
+export function limitsOutcomeCallDigest(authority: LimitsAuthority, tool: string, params: Record<string, unknown>): string {
+  return computeSRI(canonicalizeRFC8785({ ...authorityOf(authority), tool, params, noTool: true }));
 }
 
 /** Exactly one of `mandate` and `policy`, and nothing else: what the signed input names. */
@@ -149,7 +136,7 @@ export function algForKey(jwk: Jwk): "ES256" | "RS256" | "EdDSA" | null {
  * written for a different key family.
  */
 export function allowedPopAlgs(actorType?: string): ReadonlySet<string> {
-  return actorType === "user" || actorType === "organization"
+  return actorType === "person" || actorType === "organization"
     ? new Set(["ES256", "RS256", "EdDSA"])
     : new Set(["ES256"]);
 }

@@ -2,8 +2,7 @@
 //
 // The actor is the second SUBJECT CLASS of the unified `VIAEvent` (v0.3 §2):
 // `credentialSubject.id` is an actor DID instead of a credential URN, the event
-// kind is one of the ACTOR TAXONOMY (v0.3 §3.4), and detail rides the §16.9 `agent`
-// field. The chain is LIFECYCLE-ONLY — per-action and per-boot facts stay off it.
+// kind is one of the ACTOR TAXONOMY (v0.3 §3.4), and its own fields sit beside the core. The chain is LIFECYCLE-ONLY — per-action and per-boot facts stay off it.
 //
 // Model: the VIAActor RECORD is the chain fold ("what is true now") plus the chain
 // position it was folded to; the chain is AUTHORITATIVE ("how it got here"). A stored
@@ -21,25 +20,22 @@
 //    keys still verify; only `revoked` blocks. ("MUST NOT touch" = must not
 //    disable; the per-key sub-state set {active, rotated, revoked} needs the
 //    label to be reachable.)
-//  - FORK_EVIDENCE is state-neutral in the fold: the evidence pointer is
+//  - FORK_DETECTED is state-neutral in the fold: the evidence pointer is
 //    CHAIN-resident (the event itself), not a subject field — the kill arrives
-//    via the KEY_REVOKED / SUSPENDED events it triggers.
-//  - DELEGATED is reserved and state-neutral: delegation (and the child's
-//    `lineage`) is parked in v0.4 §8 (2026-10-11); a v0.3 fold accepts a chain
-//    that carries it and changes nothing.
+//    via the KEY_REVOKED / ACTOR_SUSPENDED events it triggers.
 import { canonicalizeRFC8785 } from "../crypto/canonicalize.js";
 import { eventChainLink } from "../event/build.js";
 import { EVENT_TYPES, type EventType } from "../crypto/proof.js";
 import type { ViaEvent } from "../types.js";
 import type { Assurance, Binding, RuntimeAttestation } from "../agent/types.js";
-import { BINDINGS, assuranceRank, isAssurance, isBinding } from "../agent/types.js";
+import { BINDINGS, assuranceRank, instantText, isAssurance, isBinding } from "../agent/types.js";
 import type { Jwk } from "../crypto/p256.js";
 import { claimHasLegacyLapse, claimValidUntil, WITHDRAWAL_REASONS, type AccreditationRevocationReason } from "../operator/types.js";
 import { isSupportedSpecVersion } from "../version.js";
 
 // ── Types (v0.3 §3.1 — assurance fields FLAT, §16 tokens verbatim) ───────────
 
-export type ActorType = "agent" | "organization" | "user";
+export type ActorType = "agent" | "organization" | "person";
 export type ActorStatus = "active" | "suspended" | "retired";
 export type ActorKeyStatus = "active" | "rotated" | "revoked";
 /**
@@ -51,7 +47,7 @@ export type ActorKeyStatus = "active" | "rotated" | "revoked";
  * can tell them apart without asking us.
  *
  * - `api_key` — registered through an organization's API key. The org is accountable, and an
- *   `AFFILIATION` event signed by that org accompanies genesis.
+ *   `ACTOR_AFFILIATED` event signed by that org accompanies genesis.
  * - `manual`  — created by a Humanos operator (support, migration, admin). No org vouched for it,
  *   so it carries the weakest provenance and is the fold's default when genesis omits the field.
  *
@@ -63,9 +59,9 @@ export type BootstrapAnchor = "api_key" | "person" | "manual";
 
 /** By-reference pointer to a signed attestation event (v0.3 §9.4 — never inline). */
 export interface AttestationRef {
-  /** SRI chain-link of the attestation-carrying event. */
-  event: string;
-  /** §16.5 evidence kind that produced it (e.g. `attestation-eat`, `custody`). */
+  /** The digest of the event that carried the attestation. */
+  eventDigest: string;
+  /** §16.5 evidence kind that produced it (e.g. `attestation_eat`, `custody`). */
   kind: string;
 }
 
@@ -137,18 +133,18 @@ export interface ViaActorSubject {
   verifiedAt?: string;
   root?: string;
   /**
-   * Pointer to the org-signed AFFILIATION event — never an inline claim. `relation` and `validUntil`
-   * restate that event's own claim for readers of the record (v0.3 §3.1): `validUntil` is when the
+   * Pointer to the org-signed `ACTOR_AFFILIATED` event — never an inline claim. `validUntil` restates
+   * that event's own claim for readers of the record: it is when the
    * affiliation lapses, absent when the event states none. Nothing is recorded when it passes, so the
    * pointer stays; a verifier compares the date with the time of the verification (§18.5 O2).
    */
-  operator?: { org: string; relation?: string; validUntil?: string; affiliationEvent: string };
+  operator?: { organization: string; validUntil?: string; affiliationEventDigest: string };
   /**
    * WHY this actor exists, when a PERSON is what let it through the door (v0.3 §3.1, §16.14).
    *
    * Present with `bootstrapAnchor: "person"`. `actor` is the person's DID — the ADDRESS they
    * authenticated at, not the party (§3.6), which is how `grantor` already behaves. `method` is
-   * graded honestly: `session` is a browser session and the weakest of the three, and `event`
+   * graded honestly: `session` is a browser session and the weakest of the three, and `eventDigest`
    * points at the signed fact behind the method only when one exists (a passkey's `KEY_ADDED`) —
    * its ABSENCE is the grading, not an omission.
    *
@@ -159,7 +155,7 @@ export interface ViaActorSubject {
   anchoredBy?: {
     actor: string;
     method: "passkey" | "otp" | "session";
-    event?: string;
+    eventDigest?: string;
     host?: string;
     /** When the person authorized — an instant something happened, like `verifiedAt`; not a `validFrom`. */
     at: string;
@@ -186,7 +182,7 @@ export interface ViaActorSubject {
    * neither implying the other.
    *
    * ORGANIZATIONS and PEOPLE carry this. **An agent never does** — it has no legal identity to
-   * verify and inherits its operator's through `operator` + `AFFILIATION` (§18.4). The presence of
+   * verify and inherits its operator's through `operator` + `ACTOR_AFFILIATED` (§18.4). The presence of
    * this field is therefore a fact about what KIND of actor this is.
    */
   accreditation?: {
@@ -211,18 +207,18 @@ export interface ViaActorSubject {
      * and O3 denies every mandate that reads `accreditation.*` with this reason, even one whose floor
      * is `unverified`, which a plain downgrade would pass.
      */
-    withdrawn?: { reason: AccreditationRevocationReason };
+    withdrawal?: { reason: AccreditationRevocationReason };
   };
   /**
    * ORGANIZATIONS only — the current version of its `VIAPolicy` (v0.3 §21.2): the one the last
-   * `POLICY_PUBLISHED` names, `event` pointing at that event. The policy's content is served apart and
+   * `POLICY_PUBLISHED` names, `eventDigest` that event's. The policy's content is served apart and
    * checked against `policyDigest`; the chain says which version is in force and who accepted it.
    */
-  policy?: { id: string; version: number; policyDigest: string; publishedBy: string; event: string };
+  policy?: { id: string; version: number; policyDigest: string; publishedBy: string; eventDigest: string };
   /**
    * ORGANIZATIONS only (v0.4 §13.2) — its installations, by each one's own URN (`urn:via:installation:…`): the app
-   * and the version installed, as the last `APP_INSTALLED` or `APP_UPDATED` names it, `event` pointing at that
-   * event. An uninstalled one is not here.
+   * and the version installed, as the last `APP_INSTALLED` or `APP_UPDATED` names it, `eventDigest` that
+   * event's. An uninstalled one is not here.
    */
   apps?: Record<string, InstalledApp>;
   /**
@@ -230,7 +226,7 @@ export interface ViaActorSubject {
    * and the `APP_ASSIGNED` that did. An assignment counts only while the organization has that installation, which
    * is read from ITS record: this chain says nothing of that, and an uninstall writes nothing here.
    */
-  assignedApps?: Record<string, { app: string; assignedBy: string; event: string }>;
+  assignedApps?: Record<string, { app: string; assignedBy: string; eventDigest: string }>;
   /**
    * Prior identifiers that resolve to this actor (v0.3 §3.6). `merge` — an actor retired INTO this
    * one (its chain ends pointing here); `inherited` — an alias such an actor held, which came with
@@ -238,13 +234,13 @@ export interface ViaActorSubject {
    */
   aliases?: { did: string; reason: "channel" | "merge" | "inherited" }[];
   /**
-   * Set by `RETIRED` when this actor was absorbed into another (§3.6c) — the surviving actor's DID.
+   * Set by `ACTOR_RETIRED` when this actor was absorbed into another (§3.6c) — the surviving actor's DID.
    * `rotatedTo` at actor scope: the old identifier is a label, not a dead end, and a verifier
    * meeting it MUST follow the pointer rather than treat the party as gone.
    */
   succeededBy?: string;
   /**
-   * Where each of this actor's key ids went on the survivor (§3.6c), set by the same `RETIRED` that
+   * Where each of this actor's key ids went on the survivor (§3.6c), set by the same `ACTOR_RETIRED` that
    * sets `succeededBy`. Key ids are DID-scoped, so following the actor pointer alone lands a pinned
    * mandate on an actor that has no key of that id — correct and useless.
    *
@@ -272,9 +268,9 @@ export interface ViaActorSubject {
 /** Where on its chain a record was folded to (v0.3 §3.1 `chain`). */
 export interface ActorChainPosition {
   /** The chain-link of the first event — the genesis. */
-  genesisEvent: string;
+  genesisEventDigest: string;
   /** The chain-link of the LAST event folded. */
-  headEvent: string;
+  headEventDigest: string;
   /** How many events were folded: the head's position, counting the genesis as 1. */
   sequence: number;
 }
@@ -295,7 +291,7 @@ export type ViaActorRecord = ViaActorSubject & { chain: ActorChainPosition };
  * `satisfies Record<EventType, …>` is the point of the shape: add a kind to EVENT_TYPES without
  * classifying it here and the build fails. Previously the actor list was a second hand-written
  * literal, so a missed entry surfaced as the fold rejecting a perfectly good chain with
- * `unknown_event_type` — a bug that reads as bad data.
+ * `event_type_unknown` — a bug that reads as bad data.
  */
 export const EVENT_SCOPE = {
   // credential-scoped — about a mandate
@@ -309,8 +305,8 @@ export const EVENT_SCOPE = {
   VP_CREATED: "credential",
   VERIFICATION_APPROVED: "credential",
   VERIFICATION_DENIED: "credential",
-  ACTION_COMPLETED: "credential",
-  ACTION_FAILED: "credential",
+  CALL_COMPLETED: "credential",
+  CALL_FAILED: "credential",
   // actor-scoped — about the actor itself
   ACTOR_REGISTERED: "actor",
   KEY_ADDED: "actor",
@@ -373,8 +369,8 @@ export const ACCREDITATION_LEVELS: ReadonlySet<string> = new Set(["unverified", 
 /** Which methods can earn which level (v0.3 §18.2). `unverified` carries no method. */
 export const ACCREDITATION_METHODS_BY_LEVEL = {
   unverified: new Set<string>(),
-  domain: new Set<string>(["dns-challenge"]),
-  verified: new Set<string>(["kyc-doc", "kyb-registry", "eidas-substantial", "eidas-high"]),
+  domain: new Set<string>(["dns_challenge"]),
+  verified: new Set<string>(["kyc_doc", "kyb_registry", "eidas_substantial", "eidas_high"]),
 } as const;
 
 export const ACTOR_EVENT_TYPES = EVENT_TYPES.filter(
@@ -394,14 +390,14 @@ export type ActorFoldResult =
 interface FoldSeed {
   /** Fold from a verified checkpoint instead of genesis (v0.3 §5 checkpointing). */
   subject: ViaActorSubject;
-  /** The checkpoint's `chain.headEvent` — the first tail event must link to it. */
-  headEvent: string;
+  /** The checkpoint's `chain.headEventDigest` — the first tail event must link to it. */
+  headEventDigest: string;
 }
 
 const fail = (reason: string, at?: number): ActorFoldResult => ({ ok: false, reason, at });
 
 /** The core fields of every event (v0.3 §2.0) — never part of a kind's own fields. */
-const CORE_FIELDS: ReadonlySet<string> = new Set(["id", "event", "previousEvent", "credentialDigest"]);
+const CORE_FIELDS: ReadonlySet<string> = new Set(["id", "event", "previousEventDigest", "credentialDigest"]);
 
 /** An event's own fields (v0.3 §2.0): directly in `credentialSubject`. Read as written: nothing is renamed, nothing invented. */
 const detailOf = (e: ViaEvent): Record<string, unknown> => {
@@ -411,7 +407,7 @@ const detailOf = (e: ViaEvent): Record<string, unknown> => {
 
 /**
  * Fold an actor chain into its current subject (v0.3 §5). Chain order is
- * `previousEvent` linkage — timestamps are metadata, never the sort key. The
+ * `previousEventDigest` linkage — timestamps are metadata, never the sort key. The
  * v0.3 §4 transition table is enforced: illegal transitions REJECT the fold.
  * Signatures are NOT verified here (that is `auditEventChain`'s job); the fold
  * checks linkage + transition semantics, so a full audit = signatures + fold +
@@ -421,7 +417,7 @@ const detailOf = (e: ViaEvent): Record<string, unknown> => {
  * The rung to record ON A KEY, from the event that introduced it (v0.3 §9.1bis rule 4).
  *
  * A key that carries a rung carries the whole rung: a key graded `pop` without a root does not
- * inherit a sibling's `aws-nitro` field by field. A key with NO rung of its own — an older writer
+ * inherit a sibling's `aws_nitro` field by field. A key with NO rung of its own — an older writer
  * graded only the actor — is `pop`/`self` with no root: possession is all that was proven when it
  * entered the chain. It never copies the actor's grade, which would let a key added with no evidence
  * count as the hardware key beside it.
@@ -480,7 +476,7 @@ export function actorSummaryFloor(
  * actor with no usable key carrying one, instead of its last; 4 = a second rotation of one key
  * refused, `key_already_rotated`; 5 = runtime per key, the actor's a shared-class summary; 6 = a
  * rungless key is pop/self, and a later AFFILIATION only from the current operator; 7 = a renewal
- * states the key's whole rung, root included, and a keyed regrade never raises, `regrade_raises`;
+ * states the key's whole rung, root included, and a keyed regrade never raises, `regrade_raised`;
  * 8 = `MERGED` folded — a merge's aliases and carried keys in one event; 9 = an accreditation's
  * `expiresAt` is recorded as `validUntil`; 10 = the aliases an absorbed actor held join the
  * survivor as `inherited`, not `channel`; 11 = an accreditation's `registrar` is the event's signer,
@@ -498,27 +494,30 @@ export function actorSummaryFloor(
  * 15 on 2026-10-16 for the first half of 16 alone); 16 = `anchoredBy` drops the removed
  * `actorSnapshot` reference, and an AFFILIATION naming an organization other than its signer is
  * refused, `affiliation_invalid`, the first one too; 17 = `POLICY_PUBLISHED` folded into an
- * organization's `policy`, refused on another actor, `policy_on_non_organization`, or out of sequence,
+ * organization's `policy`, refused on another actor, `policy_misplaced`, or out of sequence,
  * `policy_invalid`; 18 = `ACTOR_VERSION_SET` folded into an agent's `version` and a `POLICY_PUBLISHED`'s protocol
  * version into `policies`; 19 = both removed (v0.4 §15.7.1, 2026-12-10): one policy in force, no agent under a
  * version. `ACTOR_VERSION_SET` stayed reserved, folding nothing, until 23. A `specVersion` on a `POLICY_PUBLISHED` is an unknown field, ignored. Also 19: the five `APP_` kinds
  * (v0.4 §13.2) folded into an organization's `apps` and an agent's `assignedApps`, refused on another actor,
- * `app_on_non_organization` / `app_on_non_agent`, or when not the organization's to sign, out of order or
+ * `app_misplaced` / `app_misplaced`, or when not the organization's to sign, out of order or
  * misshapen, `app_invalid`; 20 = an installation's environment and features (v0.4 §13.2, 2026-12-14); 21 = its account
  * (`credentials`), and both lists keyed by the installation's own URN, which every `APP_` event names; 22 =
  * `DELEGATED`, `SNAPSHOT_ISSUED` and `ACTOR_REGULATED` (`REGULATORY`) are no longer kinds: a chain that carries one
- * is refused `unknown_event_type` where it folded before, state-neutral (v0.4 §15.11, 2026-12-18); 23 = v0.4 alone
- * (§11.2): an event of another version is refused, `unsupported_spec_version`, and an accreditation or an
+ * is refused `event_type_unknown` where it folded before, state-neutral (v0.4 §15.11, 2026-12-18); 23 = v0.4 alone
+ * (§11.2): an event of another version is refused, `spec_version_unsupported`, and an accreditation or an
  * affiliation naming its lapse `expiresAt` is refused, `accreditation_invalid` / `affiliation_invalid`, and `EXPIRE`,
- * `STEP_UP_APPROVED`, `STEP_UP_DECLINED` and `ACTOR_VERSION_SET` are no longer kinds, `unknown_event_type` — a record
- * an older fold wrote from such a chain is not a seed.
+ * `STEP_UP_APPROVED`, `STEP_UP_DECLINED` and `ACTOR_VERSION_SET` are no longer kinds, `event_type_unknown` — a record
+ * an older fold wrote from such a chain is not a seed; 24 = v0.4's final names (§15.11): every pointer to an event
+ * is `…Digest`, `operator` is `{ organization, validUntil, affiliationEventDigest }`, an accreditation's
+ * `withdrawal`; an affiliation on a person's chain is refused, `affiliation_invalid`; an alias of `ALIAS_ADDED` is
+ * always a channel's; a recovery rotates a key already revoked (§2.3, #588).
  *
  * A stored record (a checkpoint) is only as current as the fold that wrote it. Seeding a fold from
  * one written by an older version would silently omit whatever the newer fold adds, so a
  * checkpointed read MUST seed only from a record written by this version and replay the whole
  * chain otherwise.
  */
-export const ACTOR_FOLD_VERSION = 23;
+export const ACTOR_FOLD_VERSION = 24;
 
 /** v0.4 §13.2 — an app as an organization's record holds it: the manifest version installed, and who took it. */
 export interface InstalledApp {
@@ -531,7 +530,8 @@ export interface InstalledApp {
   by: string;
   /** `passkey` | `otp`, or `vetted` for an update Humanos applied. An earlier `webauthn` is read as `passkey`. */
   with: string;
-  event: string;
+  /** The digest of the event that says so. */
+  eventDigest: string;
   /** `test` or `production`, set by the install and never moved. */
   environment?: string;
   /** `customer` or `humanos`: whose account at the provider, set by the install and never moved. */
@@ -600,10 +600,10 @@ function deriveSummary(subject: ViaActorSubject): void {
 }
 
 export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldResult {
-  if (events.length === 0 && !seed) return fail("empty_chain");
+  if (events.length === 0 && !seed) return fail("chain_empty");
 
   let subject: ViaActorSubject | null = seed ? structuredClone(seed.subject) : null;
-  let prevLink: string | null = seed ? seed.headEvent : null;
+  let prevLink: string | null = seed ? seed.headEventDigest : null;
 
   for (let i = 0; i < events.length; i++) {
     const e = events[i]!;
@@ -612,26 +612,26 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
     const detail = detailOf(e);
 
     // v0.4 §11.2 — fail closed: an event of a version this SDK does not read folds nothing, and neither does the chain.
-    if (!isSupportedSpecVersion(e.specVersion)) return fail("unsupported_spec_version", i);
+    if (!isSupportedSpecVersion(e.specVersion)) return fail("spec_version_unsupported", i);
     // The `agent` wrapper events carried before 2026-10-11 is not read: refused, never folded as an event whose
     // fields — a lapse among them — are absent.
     const wrapper = (cs as unknown as { agent?: unknown }).agent;
-    if (wrapper !== null && typeof wrapper === "object") return fail("unsupported_spec_version", i);
+    if (wrapper !== null && typeof wrapper === "object") return fail("spec_version_unsupported", i);
 
     // §16.3 tokens only, checked once for every writer. An unknown rung ranks as NaN and every
     // floor comparison against NaN is false — which is fail-OPEN, so a token typo must not fold.
-    if (detail.assurance !== undefined && !isAssurance(detail.assurance)) return fail("invalid_assurance", i);
-    if (detail.binding !== undefined && !isBinding(detail.binding)) return fail("invalid_binding", i);
+    if (detail.assurance !== undefined && !isAssurance(detail.assurance)) return fail("assurance_invalid", i);
+    if (detail.binding !== undefined && !isBinding(detail.binding)) return fail("binding_invalid", i);
 
     // chain-link discipline: a chain's first event has no predecessor, every other links to the one before it.
-    // v0.4 §15.11 — a field with no value is absent, so a first event says "none" by carrying no `previousEvent`;
+    // v0.4 §15.11 — a field with no value is absent, so a first event says "none" by carrying no `previousEventDigest`;
     // one signed with `null` is read as written. Both mean first, for any version. After the first the link is
     // not optional: absent is `previous_event_missing`, `null` is a broken link.
-    if (cs.previousEvent === undefined && prevLink !== null) return fail("previous_event_missing", i);
-    if ((cs.previousEvent ?? null) !== prevLink) return fail("chain_link_broken", i);
+    if (cs.previousEventDigest === undefined && prevLink !== null) return fail("previous_event_missing", i);
+    if ((cs.previousEventDigest ?? null) !== prevLink) return fail("chain_link_broken", i);
     prevLink = eventChainLink(e);
 
-    if (!(ACTOR_EVENT_TYPES as readonly string[]).includes(kind)) return fail("unknown_event_type", i);
+    if (!(ACTOR_EVENT_TYPES as readonly string[]).includes(kind)) return fail("event_type_unknown", i);
 
     // ── genesis ──
     if (subject === null) {
@@ -649,9 +649,9 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
             ...keyMaterial(detail),
             status: "active",
             // by-reference pointer to the FOUNDING event itself — computed by the
-            // fold (an event cannot carry its own SRI), same pattern as AFFILIATION
+            // fold (an event cannot carry its own SRI), same pattern as an affiliation
             ...(detail.attestationKind
-              ? { attestation: { event: prevLink, kind: String(detail.attestationKind) } }
+              ? { attestation: { eventDigest: prevLink, kind: String(detail.attestationKind) } }
               : {}),
             // Genesis grades the actor and its first key in one act, so they start equal. They
             // diverge the moment a second key is added on different evidence.
@@ -678,8 +678,8 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
     }
 
     if (cs.id !== subject.id) return fail("subject_mismatch", i);
-    if (kind === "ACTOR_REGISTERED") return fail("duplicate_genesis", i);
-    if (subject.status === "retired") return fail("event_after_retired", i); // absorbing (v0.3 §4)
+    if (kind === "ACTOR_REGISTERED") return fail("genesis_duplicated", i);
+    if (subject.status === "retired") return fail("chain_retired", i); // absorbing (v0.3 §4)
 
     const key = (id: unknown): ActorKeyState | undefined => subject!.keys.find((k) => k.id === id);
 
@@ -687,13 +687,13 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
       // content self-loops — legal in `active` AND `suspended` (recording
       // continues while gated; the audit trail never pauses — v0.3 §4)
       case "KEY_ADDED": {
-        if (key(detail.keyId)) return fail("duplicate_key", i);
+        if (key(detail.keyId)) return fail("key_duplicated", i);
         subject.keys.push({
           id: String(detail.keyId),
           ...keyMaterial(detail),
           status: "active",
           ...(detail.attestationKind
-            ? { attestation: { event: prevLink, kind: String(detail.attestationKind) } }
+            ? { attestation: { eventDigest: prevLink, kind: String(detail.attestationKind) } }
             : {}),
           ...keyRung(detail, e.validFrom),
         });
@@ -703,19 +703,22 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         // successor active; predecessor gets the `rotated` LABEL (still usable —
         // only KEY_REVOKED disables; see the refinement note in the header)
         const pred = key(detail.predecessorId);
-        if (!pred) return fail("unknown_key", i);
-        if (pred.status === "revoked") return fail("key_already_revoked", i);
-        // §5: a key is rotated once — overwriting `rotatedTo` would strand the first successor.
+        if (!pred) return fail("key_unknown", i);
+        // §2.3 — a recovery: the organization moves the agent onto a new key when the old one is lost, so the old
+        // one may already be revoked. It stays revoked; only its succession is written. The one event on a revoked key.
+        const recovery = typeof detail.authorizedBy === "string" && detail.authorizedBy === subject.operator?.organization;
+        if (pred.status === "revoked" && !recovery) return fail("key_already_revoked", i);
+        // §2.3: a key is rotated once — overwriting `rotatedTo` would strand the first successor.
         if (pred.rotatedTo) return fail("key_already_rotated", i);
-        if (key(detail.keyId)) return fail("duplicate_key", i);
-        pred.status = "rotated";
+        if (key(detail.keyId)) return fail("key_duplicated", i);
+        if (pred.status !== "revoked") pred.status = "rotated";
         pred.rotatedTo = String(detail.keyId); // succession pointer — D7 follows it
         subject.keys.push({
           id: String(detail.keyId),
           ...keyMaterial(detail),
           status: "active",
           ...(detail.attestationKind
-            ? { attestation: { event: prevLink, kind: String(detail.attestationKind) } }
+            ? { attestation: { eventDigest: prevLink, kind: String(detail.attestationKind) } }
             : {}),
           ...keyRung(detail, e.validFrom),
         });
@@ -723,19 +726,19 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
       }
       case "KEY_REVOKED": {
         const k = key(detail.keyId);
-        if (!k) return fail("unknown_key", i);
+        if (!k) return fail("key_unknown", i);
         if (k.status === "revoked") return fail("key_already_revoked", i);
         k.status = "revoked"; // flips ONLY that key — the actor is unaffected
         break;
       }
       case "ATTESTATION_RENEWED": {
         const k = key(detail.keyId);
-        if (!k) return fail("unknown_key", i);
+        if (!k) return fail("key_unknown", i);
         // §5: revocation is terminal per key — a revoked key is never graded again.
         if (k.status === "revoked") return fail("key_already_revoked", i);
         // pointer to THIS renewal event — computed by the fold (self-link pattern). The kind is what the
         // renewal presented; one that names none presented no quote, and must not claim one.
-        k.attestation = { event: prevLink, kind: String(detail.attestationKind ?? "none") };
+        k.attestation = { eventDigest: prevLink, kind: String(detail.attestationKind ?? "none") };
         const at = (detail.verifiedAt as string) ?? e.validFrom;
         // PER-KEY, and that is the whole point. This used to move only `subject.verifiedAt`, so
         // renewing one key refreshed the freshness claim for EVERY key — a mandate pinned to a key
@@ -763,11 +766,11 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         // key graded under it, and authorization reads the key, not the summary.
         if (detail.keyId) {
           const k = key(detail.keyId);
-          if (!k) return fail("unknown_key", i);
+          if (!k) return fail("key_unknown", i);
           if (k.status === "revoked") return fail("key_already_revoked", i);
           // DOWN only, on every field (§5): a rung is earned by evidence, and this event carries
           // none. Lower or equal assurance and binding; the root kept or dropped, never named anew.
-          if (!regradeLowers(k, detail)) return fail("regrade_raises", i);
+          if (!regradeLowers(k, detail)) return fail("regrade_raised", i);
           if (detail.assurance) k.assurance = detail.assurance as Assurance;
           if (detail.binding) k.binding = detail.binding as Binding;
           if (detail.root) k.root = String(detail.root);
@@ -792,15 +795,15 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         // it never touches `assurance` (the key), `status` (the actor) or any key's state. Writing
         // it is a claim about the environment and only that.
         // §9.4ter: the runtime axis describes an AGENT's key-holding process. An organization or a
-        // person has none to attest — the mirror of `accreditation_on_agent`.
-        if (subject.actorType !== "agent") return fail("runtime_on_non_agent", i);
+        // person has none to attest — the mirror of `accreditation_misplaced`.
+        if (subject.actorType !== "agent") return fail("runtime_misplaced", i);
         const r = detail.runtime as RuntimeAttestation | undefined;
         if (!r || typeof r.class !== "string") return fail("runtime_attestation_invalid", i);
         if (!RUNTIME_CLASSES.has(r.class)) return fail("runtime_attestation_invalid", i);
         // §5: the key it names; with no `keyId` (written before keys carried a runtime) the genesis
         // key — §9.4ter (d) requires the attestation to be over the registering key.
         const attested = detail.keyId ? key(detail.keyId) : subject.keys[0];
-        if (!attested) return fail("unknown_key", i);
+        if (!attested) return fail("key_unknown", i);
         if (attested.status === "revoked") return fail("key_already_revoked", i);
         attested.runtime = { ...r, at: r.at ?? e.validFrom };
         deriveRuntimeSummary(subject);
@@ -813,7 +816,7 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
       case "POLICY_PUBLISHED": {
         // §21.2 — only an organization has a policy, and only it publishes one: signed by the
         // organization the chain is about, accepted by a member, numbered in sequence, one policy URN.
-        if (subject.actorType !== "organization") return fail("policy_on_non_organization", i);
+        if (subject.actorType !== "organization") return fail("policy_misplaced", i);
         const { policy, version, policyDigest, publishedBy } = detail as {
           policy?: unknown; version?: unknown; policyDigest?: unknown; publishedBy?: unknown;
         };
@@ -830,7 +833,7 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
           return fail("policy_invalid", i);
         }
         // v0.4 §15.7.1 — one policy in force: the newest version of the one line.
-        subject.policy = { id: policy, version, policyDigest, publishedBy, event: eventChainLink(e) };
+        subject.policy = { id: policy, version, policyDigest, publishedBy, eventDigest: eventChainLink(e) };
         break;
       }
       case "APP_INSTALLED":
@@ -838,7 +841,7 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
       case "APP_UNINSTALLED": {
         // v0.4 §13.2 — only an organization installs an app, and it signs the act itself. An install of an app
         // already installed, or an update or uninstall of one that is not, is no event of this chain.
-        if (subject.actorType !== "organization") return fail("app_on_non_organization", i);
+        if (subject.actorType !== "organization") return fail("app_misplaced", i);
         const d = detail as Record<string, unknown>;
         const ownSigner = e.issuer === subject.id || (subject.aliases ?? []).some((a) => a.did === e.issuer);
         // Each installation has an identifier of its own, minted by its install (decided 2026-12-14): every later
@@ -890,7 +893,7 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         subject.apps = {
           ...subject.apps,
           [d.installation]: {
-            app: d.app, publisher, version: d.version, digestSRI: d.digestSRI, by, with: confirmedWith(how), event: eventChainLink(e),
+            app: d.app, publisher, version: d.version, digestSRI: d.digestSRI, by, with: confirmedWith(how), eventDigest: eventChainLink(e),
             ...(environment ? { environment: environment as string } : {}),
             ...(credentials ? { credentials: credentials as string } : {}),
             ...(features ? { features } : {}),
@@ -901,14 +904,14 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
       case "APP_ASSIGNED":
       case "APP_UNASSIGNED": {
         // v0.4 §13.2 — only an agent is given an app, and only by the organization it acts for.
-        if (subject.actorType !== "agent") return fail("app_on_non_agent", i);
+        if (subject.actorType !== "agent") return fail("app_misplaced", i);
         const d = detail as Record<string, unknown>;
-        if (!isInstallationUrn(d.installation) || !isAppUrn(d.app) || !subject.operator?.org || e.issuer !== subject.operator.org) return fail("app_invalid", i);
+        if (!isInstallationUrn(d.installation) || !isAppUrn(d.app) || !subject.operator || e.issuer !== subject.operator.organization) return fail("app_invalid", i);
         // An agent is given one installation: the test one is never read as the production one.
         const assigned = subject.assignedApps?.[d.installation];
         if (kind === "APP_ASSIGNED") {
           if (assigned || !isText(d.assignedBy) || !isMemberConfirmation(d.assignedWith)) return fail("app_invalid", i);
-          subject.assignedApps = { ...subject.assignedApps, [d.installation]: { app: d.app, assignedBy: d.assignedBy, event: eventChainLink(e) } };
+          subject.assignedApps = { ...subject.assignedApps, [d.installation]: { app: d.app, assignedBy: d.assignedBy, eventDigest: eventChainLink(e) } };
         } else {
           if (!assigned || assigned.app !== d.app || !isText(d.unassignedBy) || !isMemberConfirmation(d.unassignedWith)) return fail("app_invalid", i);
           const { [d.installation]: _gone, ...rest } = subject.assignedApps!;
@@ -917,42 +920,33 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         break;
       }
       case "ACTOR_AFFILIATED": {
-        // §3.4: on a person's (`user`) chain it is reserved — a person's affiliation is parked in
-        // v0.4 §12 — and folds nothing. An `operator` here would make §18.5 project the org's
-        // accreditation as the person's own.
-        if (subject.actorType === "user") break;
-        // set the operator POINTER to this org-signed event — never inline. §18 names the claim's
-        // field, `credentialSubject.operator`.
-        const op = (cs.operator ?? {}) as { org?: unknown; relation?: unknown; validUntil?: unknown };
+        // §2.5 — an organization claims an agent, never a person: the record would read the organization's standing
+        // as the person's own.
+        if (subject.actorType === "person") return fail("affiliation_invalid", i);
+        const op = (cs.operator ?? {}) as { organization?: unknown; validUntil?: unknown };
         // A lapse under its old name, `expiresAt`, is refused — never read as no lapse.
         if (claimHasLegacyLapse(op) || claimHasLegacyLapse(detail)) return fail("affiliation_invalid", i);
-        const org = op.org ?? e.issuer;
-        const relation = op.relation;
-        // §18.4: the lapse, `validUntil`.
         const validUntil = claimValidUntil(op);
-        // §5: an organization claims an actor for itself only — the org it names is its signer, the
-        // first time too, or the actor would inherit a standing nobody granted it (§18.4). Once the
-        // actor has an operator, only that operator writes a later AFFILIATION, to renew or change
-        // the relation.
-        if (String(org) !== e.issuer || (subject.operator && e.issuer !== subject.operator.org)) {
+        // The organization it names is its signer, the first time too: else the actor would inherit a standing
+        // nobody granted it. Once the actor has an operator, only that operator writes a later one.
+        if (typeof op.organization !== "string" || op.organization !== e.issuer || (subject.operator && e.issuer !== subject.operator.organization)) {
           return fail("affiliation_invalid", i);
         }
         subject.operator = {
-          org: String(org),
-          ...(typeof relation === "string" ? { relation } : {}),
+          organization: op.organization,
           ...(validUntil ? { validUntil } : {}),
-          affiliationEvent: eventChainLink(e),
+          affiliationEventDigest: eventChainLink(e),
         };
         break;
       }
       // ── status transitions (v0.3 §4 table; illegal → reject) ──
       case "ACTOR_SUSPENDED": {
-        if (subject.status !== "active") return fail("illegal_transition", i);
+        if (subject.status !== "active") return fail("transition_not_allowed", i);
         subject.status = "suspended"; // preserves everything else
         break;
       }
       case "ACTOR_RESUMED": {
-        if (subject.status !== "suspended") return fail("illegal_transition", i);
+        if (subject.status !== "suspended") return fail("transition_not_allowed", i);
         subject.status = "active"; // pure un-flip
         break;
       }
@@ -993,23 +987,23 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         // An AGENT has no legal identity to verify and inherits its operator's (§18.4). Accepting
         // one here would let an agent hold standing no registrar granted it — the forgery the
         // affiliation conjunction exists to prevent, arriving by a different door.
-        if (subject.actorType === "agent") return fail("accreditation_on_agent", i);
+        if (subject.actorType === "agent") return fail("accreditation_misplaced", i);
         // The registrar is who SIGNED the event — its issuer (v0.3 §18.2) — never a name the claim
         // states about itself: a claim signed before 2026-10-08 may carry one, and it is not read.
         // A withdrawal for cause (v0.3 §18.2) is a bottom-rung claim whose reason is from a fixed list.
-        const w = (a as { withdrawn?: { reason?: unknown } }).withdrawn;
+        const w = (a as { withdrawal?: { reason?: unknown } }).withdrawal;
         if (w !== undefined && (a.level !== "unverified" || typeof w !== "object" || w === null || typeof w.reason !== "string" || !WITHDRAWAL_REASONS.has(w.reason))) {
           return fail("accreditation_invalid", i);
         }
         // A published `status` entry is not folded: actor status lists are parked in v0.4 (2026-10-11).
-        const { validUntil: _stated, registrar: _named, status: _published, withdrawn: _w, ...claim } = a as typeof a & { status?: unknown };
+        const { validUntil: _stated, registrar: _named, status: _published, withdrawal: _w, ...claim } = a as typeof a & { status?: unknown };
         const until = claimValidUntil(a);
         subject.accreditation = {
           ...claim,
           registrar: e.issuer,
           verifiedAt: a.verifiedAt ?? e.validFrom,
           ...(until ? { validUntil: until } : {}),
-          ...(w ? { withdrawn: { reason: w.reason as AccreditationRevocationReason } } : {}),
+          ...(w ? { withdrawal: { reason: w.reason as AccreditationRevocationReason } } : {}),
         };
         break;
       }
@@ -1017,13 +1011,12 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         // §3.6b — add the named identifier and NOTHING else: no rung, no key, no status. An alias
         // says two names denote one party; what that party IS stays the fold of its own chain.
         const did = typeof detail.alias === "string" ? detail.alias : undefined;
-        const reason = detail.aliasReason === "merge" ? "merge" : "channel";
         if (!did) return fail("alias_invalid", i);
         if (did === subject.id) return fail("alias_invalid", i); // an actor is not its own alias
         subject.aliases ??= [];
         // Idempotent by design: a migration that cannot be safely re-run is one nobody dares
         // finish. A repeat is a no-op, not a duplicate error.
-        if (!subject.aliases.some((a) => a.did === did)) subject.aliases.push({ did, reason });
+        if (!subject.aliases.some((a) => a.did === did)) subject.aliases.push({ did, reason: "channel" });
         break;
       }
       case "ACTOR_MERGED": {
@@ -1038,18 +1031,18 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
           return fail("merge_invalid", i);
         }
         const carriedIds = new Set(claim.keys.map((k) => k.keyId));
-        if (carriedIds.size !== claim.keys.length) return fail("duplicate_key", i);
+        if (carriedIds.size !== claim.keys.length) return fail("key_duplicated", i);
         for (const k of claim.keys) {
-          if (key(k.keyId)) return fail("duplicate_key", i);
-          if (k.assurance !== undefined && !isAssurance(k.assurance)) return fail("invalid_assurance", i);
-          if (k.binding !== undefined && !isBinding(k.binding)) return fail("invalid_binding", i);
+          if (key(k.keyId)) return fail("key_duplicated", i);
+          if (k.assurance !== undefined && !isAssurance(k.assurance)) return fail("assurance_invalid", i);
+          if (k.binding !== undefined && !isBinding(k.binding)) return fail("binding_invalid", i);
           // A rotated key carries its succession only onto a key carried with it: one the survivor
           // would have to find elsewhere is a pointer into nothing.
           if (k.rotatedTo !== undefined && (k.status !== "rotated" || !carriedIds.has(k.rotatedTo) || k.rotatedTo === k.keyId)) {
             return fail("merge_invalid", i);
           }
           if (k.runtime !== undefined) {
-            if (subject.actorType !== "agent") return fail("runtime_on_non_agent", i);
+            if (subject.actorType !== "agent") return fail("runtime_misplaced", i);
             if (!RUNTIME_CLASSES.has(String(k.runtime.class))) return fail("runtime_attestation_invalid", i);
           }
         }
@@ -1087,15 +1080,15 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
     }
   }
 
-  return subject ? { ok: true, subject } : fail("empty_chain");
+  return subject ? { ok: true, subject } : fail("chain_empty");
 }
 
 /** The events after which the summary is re-derived. `ASSURANCE_UPDATED` derives inside its case. */
 const KEY_EVENTS: ReadonlySet<string> = new Set(["KEY_ADDED", "KEY_ROTATED", "KEY_REVOKED", "ATTESTATION_RENEWED", "ACTOR_MERGED"]);
 
-// ── The merge claim (v0.3 §3.6c) — what `MERGED` carries ─────────────────────
+// ── The merge claim (v0.3 §3.6c) — what `ACTOR_MERGED` carries ─────────────────────
 
-/** One key of the absorbed actor as `MERGED` carries it onto the survivor — its state, unchanged. */
+/** One key of the absorbed actor as `ACTOR_MERGED` carries it onto the survivor — its state, unchanged. */
 export interface MergedKey {
   /** The id the key has on the SURVIVOR — the value of its `keySuccession` entry. */
   keyId: string;
@@ -1114,7 +1107,7 @@ export interface MergedKey {
   runtime?: RuntimeAttestation;
 }
 
-/** `credentialSubject.merge` of a `MERGED` event (v0.3 §3.6c). */
+/** `credentialSubject.merge` of a `ACTOR_MERGED` event (v0.3 §3.6c). */
 export interface MergeClaim {
   /** The actor retired into this one — recorded as an alias with reason `merge`. */
   absorbed: string;
@@ -1138,8 +1131,8 @@ function parseMergeClaim(raw: unknown): MergeClaim | null {
     if (k.status !== "active" && k.status !== "rotated") return null;
     if (k.rotatedTo !== undefined && typeof k.rotatedTo !== "string") return null;
     if (typeof k.publicKeyMultibase !== "string" && !eventJwk(k)) return null;
-    const att = k.attestation as { event?: unknown; kind?: unknown } | undefined;
-    if (att !== undefined && (typeof att !== "object" || att === null || typeof att.event !== "string" || typeof att.kind !== "string")) return null;
+    const att = k.attestation as { eventDigest?: unknown; kind?: unknown } | undefined;
+    if (att !== undefined && (typeof att !== "object" || att === null || typeof att.eventDigest !== "string" || typeof att.kind !== "string")) return null;
     if (k.runtime !== undefined && (typeof k.runtime !== "object" || k.runtime === null)) return null;
   }
   return { absorbed: m.absorbed, aliases: aliases as string[], keys: keys as MergedKey[] };
@@ -1147,7 +1140,7 @@ function parseMergeClaim(raw: unknown): MergeClaim | null {
 
 /**
  * Build both halves of a merge from the ABSORBED actor's state (v0.3 §3.6c): the `merge` claim the
- * survivor's `MERGED` carries, and the `keySuccession` the absorbed actor's `RETIRED` carries.
+ * survivor's `ACTOR_MERGED` carries, and the `keySuccession` the absorbed actor's `ACTOR_RETIRED` carries.
  *
  * Every key that is not revoked survives, with the state it has — a `rotated` key stays rotated and
  * keeps its succession when its successor survives too. Nothing is re-graded and nothing is
@@ -1156,7 +1149,7 @@ function parseMergeClaim(raw: unknown): MergeClaim | null {
  * surviving key to itself. A reader still translates through it, so a chain that renumbered reads.
  *
  * `held` names key ids the survivor already has: they are mapped in `keySuccession` and left out of
- * the claim, because the fold refuses a key id it already holds (`duplicate_key`).
+ * the claim, because the fold refuses a key id it already holds (`key_duplicated`).
  */
 export function buildMergeClaim(
   absorbed: ViaActorSubject,
@@ -1190,11 +1183,11 @@ export function buildMergeClaim(
 }
 
 /**
- * The cross-chain check of a `MERGED` (v0.3 §5.2) — does the claim state only what the absorbed
+ * The cross-chain check of a `ACTOR_MERGED` (v0.3 §5.2) — does the claim state only what the absorbed
  * actor's own chain holds? A fold sees one chain, so it cannot answer this; the appender, and any
  * auditor holding both chains, can.
  *
- * `MERGED` puts keys on an actor with no evidence of its own, so it must not be a way to add one:
+ * `ACTOR_MERGED` puts keys on an actor with no evidence of its own, so it must not be a way to add one:
  * every key it carries MUST be the target of a `keySuccession` entry of the absorbed actor, whose
  * source key is not revoked and matches in material, status and rung; every alias MUST be one of
  * the absorbed actor's; and the absorbed actor MUST be retired INTO this one, of the same type.
@@ -1283,12 +1276,23 @@ export function resolvePinnedKeysAcrossMerge(
  * Ties break on the DID string — arbitrary, but total and auditable, which "earliest wins" alone is
  * not. An actor with no `existedSince` (a record computed before the fold always set it) sorts as
  * younger: never silently win on missing data.
+ *
+ * The one exception is an organization that changes domain (§2.2, #113): a new domain is a new `did:web`, so a new
+ * actor, and it survives whatever its age. `changedDomainTo` names it, once the organization proved the new domain.
  */
 export function chooseSurvivor(
   a: ViaActorSubject,
   b: ViaActorSubject,
+  opts: { changedDomainTo?: string } = {},
 ): { survivor: ViaActorSubject; absorbed: ViaActorSubject } {
-  // §3.6c: the party's age (`existedSince`); missing sorts last.
+  if (opts.changedDomainTo !== undefined) {
+    const moved = [a, b].find((s) => s.id === opts.changedDomainTo);
+    if (!moved || a.actorType !== "organization" || b.actorType !== "organization") {
+      throw new TypeError("VIA: only an organization changes domain, and `changedDomainTo` is one of the two actors (v0.4 §2.2)");
+    }
+    return { survivor: moved, absorbed: moved === a ? b : a };
+  }
+  // §2.2: the party's age (`existedSince`); missing sorts last.
   const age = (s: ViaActorSubject) => s.existedSince ?? "\uffff";
   const aAge = age(a);
   const bAge = age(b);
@@ -1312,7 +1316,7 @@ export function resolveSuccession(
   let current = start;
   while (current.succeededBy) {
     const next = current.succeededBy;
-    if (seen.has(next)) return { ok: false, reason: "succession_cycle", path };
+    if (seen.has(next)) return { ok: false, reason: "succession_cyclic", path };
     const loaded = load(next);
     if (!loaded) return { ok: false, reason: "succession_unresolved", path: [...path, next] };
     seen.add(next);
@@ -1364,8 +1368,8 @@ export function foldActorRecord(events: ViaEvent[]): ActorRecordResult {
     record: {
       ...folded.subject,
       chain: {
-        genesisEvent: eventChainLink(events[0]!),
-        headEvent: eventChainLink(events[events.length - 1]!),
+        genesisEventDigest: eventChainLink(events[0]!),
+        headEventDigest: eventChainLink(events[events.length - 1]!),
         sequence: events.length,
       },
     },
@@ -1382,15 +1386,13 @@ export function foldActorRecord(events: ViaEvent[]): ActorRecordResult {
  * FLAT, and deliberately WITHOUT `keys[]`: pinned-key resolution is v0.3 §7's job (`resolvePinnedKeys`),
  * not a rule's. A rule that could reach into keys would be writing its own D7, badly.
  *
- * `operator` projects PRESENCE plus the DID, never the event — a rule may ask "is this
+ * `operator` projects the organization's DID, never the event — a rule may ask "is this
  * agent affiliated, and to whom", never "what did the affiliation say". Reading the claim is the
  * verifier's job, through the pointer.
  *
- * FRESHNESS. `verifiedAt` is projected for the record, not for a rule to compare with the clock:
- * the CEL context has no `now`, and a rule that names it errors and denies (v0.3 §16.8). Attestation
- * age is bounded only by the mandate entry's `maxAttestationStaleness`, enforced as A8 (§16.4, §16.7)
- * against THIS key's `verifiedAt` when a `presentingKey` is given — so renewing one key does not
- * refresh a sibling's claim — and curable by `ATTESTATION_RENEWED` moving it forward.
+ * TIMES ARE TEXT (§6.4): RFC 3339 in UTC with milliseconds, as everywhere in VIA, so a rule runs again on the record
+ * as it ran on the call. A rule compares one with a date written in it, by instant; it has no clock to read. How old
+ * a key's evidence may be is the issuer's window (`effectiveRung`), never a rule's nor a mandate's.
  */
 export function projectAgentContext(
   subject: ViaActorSubject,
@@ -1409,9 +1411,9 @@ export function projectAgentContext(
 ): Record<string, unknown> {
   const assurance = presentingKey ? (presentingKey.assurance ?? "pop") : subject.assurance;
   const binding = presentingKey ? (presentingKey.binding ?? "self") : subject.binding;
-  // v0.3 §9.3: both instants in epoch milliseconds, the unit A8 compares in, so a rule can compare them (§0.6.3).
-  const verifiedAt = _epochMs(presentingKey ? presentingKey.verifiedAt : subject.verifiedAt);
-  const runtimeAt = _epochMs((presentingKey ? presentingKey.runtime : subject.runtime)?.at);
+  const verifiedAt = instantText(presentingKey ? presentingKey.verifiedAt : subject.verifiedAt);
+  const runtime = presentingKey ? presentingKey.runtime : subject.runtime;
+  const runtimeAt = instantText(runtime?.at);
   const root = presentingKey ? presentingKey.root : subject.root;
   return {
     // The actor's own DID. §16.1 splits IDENTIFIER from AUTHENTICATOR: the DID is who the agent
@@ -1433,8 +1435,8 @@ export function projectAgentContext(
     ...(verifiedAt !== undefined ? { verifiedAt } : {}),
     status: subject.status,
     ...(root ? { root } : {}),
-    ...(subject.operator ? { operator: { org: subject.operator.org } } : {}),
-    // The RUNTIME axis (v0.3 §9.4ter). CATEGORICAL — a mandate writes `agent.runtime in ["tee"]`,
+    ...(subject.operator ? { operator: { organization: subject.operator.organization } } : {}),
+    // The RUNTIME axis (v0.3 §9.4ter). CATEGORICAL — a rule writes `agent.runtime.class == "tee"`,
     // never a rank comparison, and there is no helper that would let it. Absent evidence projects
     // as the literal string "none": a rule must be able to say "I require an attested environment"
     // and have that FAIL for an actor that has never presented one, which an undefined field
@@ -1442,18 +1444,10 @@ export function projectAgentContext(
     // KEY-SCOPED when authorizing (§9.3): the presenting key's own runtime, with NO fallback — a
     // key no attestation names is `none`, whatever its siblings run in. Without a presenting key
     // (reporting) the actor's summary.
-    runtime: (presentingKey ? presentingKey.runtime : subject.runtime)?.class ?? "none",
-    // When the class was established, so a mandate can bound freshness itself. Not compared here:
-    // a projection that silently expired a claim would hide which rule rejected the request.
-    ...(runtimeAt !== undefined ? { runtimeAt } : {}),
+    // `at` is when the class was established. Not compared here: a projection that silently expired a claim would
+    // hide which rule rejected the request.
+    runtime: { class: runtime?.class ?? "none", ...(runtimeAt !== undefined ? { at: runtimeAt } : {}) },
   };
-}
-
-/** An instant as epoch milliseconds: an ISO string parsed, a number kept; undefined when absent or unreadable. */
-function _epochMs(at: string | number | undefined): number | undefined {
-  if (at === undefined) return undefined;
-  const ms = typeof at === "number" ? at : Date.parse(at);
-  return Number.isFinite(ms) ? ms : undefined;
 }
 
 export interface ActorAudit {
@@ -1464,17 +1458,17 @@ export interface ActorAudit {
 
 /**
  * The audit primitive (v0.3 §5): RE-FOLD AND DIFF. A record names a PREFIX of the chain —
- * `chain[0..headEvent]` — so events appended after it make it stale without making it wrong.
+ * `chain[0..headEventDigest]` — so events appended after it make it stale without making it wrong.
  * Correct iff the named genesis and head are on the chain, `sequence` is the head's position, and
- * `fold(chain[0..headEvent]) == record`. The chain is authoritative — on any disagreement the
+ * `fold(chain[0..headEventDigest]) == record`. The chain is authoritative — on any disagreement the
  * record is what is wrong.
  */
 export function auditActorRecord(record: ViaActorRecord, events: ViaEvent[]): ActorAudit {
   const { chain, ...stored } = record;
-  if (events.length === 0 || chain.genesisEvent !== eventChainLink(events[0]!)) {
+  if (events.length === 0 || chain.genesisEventDigest !== eventChainLink(events[0]!)) {
     return { ok: false, reason: "chain_binding_mismatch" };
   }
-  const head = events.findIndex((e) => eventChainLink(e) === chain.headEvent);
+  const head = events.findIndex((e) => eventChainLink(e) === chain.headEventDigest);
   if (head < 0 || chain.sequence !== head + 1) return { ok: false, reason: "chain_binding_mismatch" };
   const folded = foldActorChain(events.slice(0, head + 1));
   if (!folded.ok) return { ok: false, reason: `fold_failed:${folded.reason}` };

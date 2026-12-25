@@ -3,9 +3,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import {
-  AGENT_TOOLS_SCOPE,
   agentRefsOf,
-  authorizedDIDsOf,
+  authorizedDidsOf,
   buildChainedEvent,
   buildConfirmation,
   buildConsentMandate,
@@ -73,12 +72,12 @@ const mandateFor = (over: Record<string, unknown> = {}) =>
     {
       subjectOrg: ORG,
       grantor: ANA,
-      authorizedDIDs: [ORG],
+      authorizedDids: [ORG],
       authorizedAgents: [resolved()],
       limits: {
         description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "agent" },
-        maxExecutions: 1,
-        tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: "amount", operator: "<=", value: 120 }], REFUND.inputSchema)] } },
+        maxCalls: 1,
+        tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: "amount", op: "<=", value: 120 }], REFUND.inputSchema)] } },
       },
       review: { verdict: "unavailable" },
       validFrom: "2026-12-10T00:00:00.000Z",
@@ -94,7 +93,7 @@ describe("a mandate for an agent (§15.2)", () => {
     expect(m.credentialSubject.mandate.authorizedAgents).toEqual([{ did: AGENT, keyId: `${AGENT}#key-1` }]);
     expect(m.credentialSubject.mandate).not.toHaveProperty("context");
     expect(agentRefsOf(m)).toEqual([{ did: AGENT, keyId: `${AGENT}#key-1` }]);
-    expect(authorizedDIDsOf(m)).toEqual([ORG]);
+    expect(authorizedDidsOf(m)).toEqual([ORG]);
   });
 
   // §15.11 (2026-12-18): the issuer publishes one window for every key; no field of the mandate sets one.
@@ -102,22 +101,6 @@ describe("a mandate for an agent (§15.2)", () => {
     const m = mandateFor({ maxAttestationStaleness: 600, authorizedAgents: [{ ...resolved(), maxAttestationStaleness: 60 }] });
     expect(agentRefsOf(m)).toEqual([{ did: AGENT, keyId: `${AGENT}#key-1` }]);
     expect(JSON.stringify(m)).not.toContain("maxAttestationStaleness");
-  });
-
-  it("is read as it was written when a pre-release build signed it with the `context` box and a window", () => {
-    const m = mandateFor();
-    const body = m.credentialSubject.mandate;
-    const before = { ...m, credentialSubject: { ...m.credentialSubject, mandate: { ...body, authorizedDIDs: undefined, authorizedAgents: undefined, scope: AGENT_TOOLS_SCOPE, context: { authorizedDIDs: [ORG], authorizedAgents: [{ did: AGENT, keyId: `${AGENT}#key-1`, maxAttestationStaleness: 600 }] } } } };
-    expect(agentRefsOf(before as never)).toEqual([{ did: AGENT, keyId: `${AGENT}#key-1`, maxAttestationStaleness: 600 }]);
-    expect(authorizedDIDsOf(before as never)).toEqual([ORG]);
-  });
-
-  // @refusal the top-level lists are v0.4's: on a document marked 0.3 they are no field, and name nobody.
-  it("reads the top-level lists only on a document marked 0.4", () => {
-    const m = mandateFor();
-    const marked03 = { ...m, specVersion: "0.3" };
-    expect(authorizedDIDsOf(marked03 as never)).toEqual([]);
-    expect(agentRefsOf(marked03 as never)).toEqual([]);
   });
 
   it("carries no grantorBinding and no credentialStatus, whatever its request holds", () => {
@@ -146,7 +129,7 @@ describe("the person's passkey result, kept in ACCEPT (§15.2)", () => {
     const binding = buildGrantorBinding(ANA, jwkThumbprint(passkey.publicJwk), "2026-12-10T10:00:00.000Z", termsDigest, { origin: ORIGIN }, signed);
     // v0.4 writes `passkey`; a v0.3 mandate's binding, built without the assertion, keeps the earlier name (#633).
     expect(binding.method).toBe("passkey");
-    expect(buildGrantorBinding(ANA, "thumb", "2026-12-10T10:00:00.000Z", termsDigest).method).toBe("webauthn");
+    expect(buildGrantorBinding(ANA, "thumb", "2026-12-10T10:00:00.000Z", termsDigest).method).toBe("passkey");
     const accept = buildChainedEvent({
       subject: mandate.id,
       event: "ACCEPT",
@@ -176,7 +159,7 @@ describe("the person's passkey result, kept in ACCEPT (§15.2)", () => {
   // @refusal
   it("refuses a binding whose digest is not the one the passkey signed", async () => {
     const { binding } = await build();
-    expect(await verifyKeptAssertion({ ...binding, termsDigest: "sha256-other" }, passkey.publicJwk, { rpId: RP_ID })).toEqual({ ok: false, reason: "action_hash_mismatch" });
+    expect(await verifyKeptAssertion({ ...binding, termsDigest: "sha256-other" }, passkey.publicJwk, { rpId: RP_ID })).toEqual({ ok: false, reason: "call_digest_mismatch" });
   });
 
   // @refusal
@@ -208,11 +191,11 @@ describe("a requested mandate's rules: conditions in, the issuer generates the r
   const request = (rules: unknown[]) =>
     ({
       description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "agent" },
-      maxExecutions: 1,
+      maxCalls: 1,
       tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules } },
     }) as MandateLimitsRequest;
   const ctx = { definition: () => REFUND };
-  const upTo120 = { conditions: [{ left: "amount", operator: "<=" as const, value: 120 }] };
+  const upTo120 = { conditions: [{ left: "amount", op: "<=" as const, value: 120 }] };
 
   it("generates each rule's expression from its conditions, the same one an SDK would have built", () => {
     const limits = limitsFromRequest(request([upTo120]), ctx);
@@ -228,7 +211,7 @@ describe("a requested mandate's rules: conditions in, the issuer generates the r
 
   // @refusal
   it("still refuses conditions the tool cannot carry, in words, once the limits are checked", () => {
-    const limits = limitsFromRequest(request([{ conditions: [{ left: "nope", operator: "<=", value: 1 }] }]), ctx);
+    const limits = limitsFromRequest(request([{ conditions: [{ left: "nope", op: "<=", value: 1 }] }]), ctx);
     expect(mandateLimitsIssues(limits, ctx).join("; ")).toContain("the tool declares no such input");
   });
 });
@@ -240,7 +223,7 @@ describe("a person's consent under v0.4 (§15)", () => {
   const evidence = [{ id: "urn:via:evidence:9b2e", type: ["VIAEvidence"], mediaType: "application/pdf", digestSRI: "sha256-abc123" }] as never;
   const consent = (over: Partial<BuildConsentMandateInput> = {}) =>
     stampMandate(
-      buildConsentMandate({ credentialId: "urn:via:credential:consent-1", subjectOrg: ORG, grantor: ANA, authorizedDIDs: [FIDELIDADE], evidence, validFrom: "2026-12-11T10:00:00.000Z", ...over }),
+      buildConsentMandate({ credentialId: "urn:via:credential:consent-1", subjectOrg: ORG, grantor: ANA, authorizedDids: [FIDELIDADE], evidence, validFrom: "2026-12-11T10:00:00.000Z", ...over }),
       { privateKey: HUMANOS.privateKey, verificationMethod: VM },
     );
   const present = (credential: ReturnType<typeof consent>) => buildPresentation({ credential, holder: "did:web:humanos.tech", privateKey: HUMANOS.privateKey, verificationMethod: VM });
@@ -255,11 +238,17 @@ describe("a person's consent under v0.4 (§15)", () => {
     ...over,
   });
 
+  // @refusal §7.6: a presentation bound to a verifier answers that verifier's challenge.
+  it("is refused when bound to a verifier with no challenge", async () => {
+    const bound = buildPresentation({ credential: consent(), holder: "did:web:humanos.tech", privateKey: HUMANOS.privateKey, verificationMethod: VM, domain: "fidelidade.pt" } as never);
+    expect(await verify({ presentation: bound }, deps())).toMatchObject({ decision: "deny", reason: "vp_challenge_missing" });
+  });
+
   it("is marked 0.4 and carries who, for whom and what was signed: no action, no enforcement, no binding", () => {
     const c = consent();
     expect(c.specVersion).toBe("0.4");
     // §15.2 (2026-12-18): no `scope`, no `context` box, and for a document no generated `description`: `evidence` pins what was signed.
-    expect(c.credentialSubject.mandate).toEqual({ grantor: ANA, authorizedDIDs: [FIDELIDADE, ORG] });
+    expect(c.credentialSubject.mandate).toEqual({ grantor: ANA, authorizedDids: [FIDELIDADE, ORG] });
     expect(c.evidence).toEqual(evidence);
     expect(isConsentMandate(c)).toBe(true);
     expect(consentIssues(c)).toEqual([]);
@@ -267,8 +256,8 @@ describe("a person's consent under v0.4 (§15)", () => {
   });
 
   it("keeps an authorization's own words and a number of uses where it was given them", () => {
-    const m = consent({ description: { text: "Share my ID card with Fidelidade", lang: "en", author: "grantor" }, maxExecutions: 3 }).credentialSubject.mandate;
-    expect(m).toMatchObject({ description: { text: "Share my ID card with Fidelidade" }, maxExecutions: 3, extensions: ["maxExecutions"] });
+    const m = consent({ description: { text: "Share my ID card with Fidelidade", lang: "en", author: "grantor" }, maxCalls: 3 }).credentialSubject.mandate;
+    expect(m).toMatchObject({ description: { text: "Share my ID card with Fidelidade" }, maxCalls: 3 });
   });
 
   // @refusal §15.2 (2026-12-18): no sentence Humanos generated about a document or a form, no label, and v0.4's `proposedBy`.
@@ -280,13 +269,13 @@ describe("a person's consent under v0.4 (§15)", () => {
   });
 
   // One a pre-release build signed keeps its `scope` and its `context` box, and is still verified.
-  it("is still verified when signed before, with a `scope` and the `context` box", async () => {
+  // @refusal
+  it("is refused when signed with the earlier `scope` and `context` box", async () => {
     const c = consent();
-    const before = { ...c, proof: undefined, credentialSubject: { ...c.credentialSubject, mandate: { grantor: ANA, scope: "humanos.credential.request", context: { authorizedDIDs: [FIDELIDADE, ORG] } } } };
+    const before = { ...c, proof: undefined, credentialSubject: { ...c.credentialSubject, mandate: { grantor: ANA, scope: "humanos.credential.request", context: { authorizedDids: [FIDELIDADE, ORG] } } } };
     const restamped = stampMandate(before as never, { privateKey: HUMANOS.privateKey, verificationMethod: VM });
-    expect(consentIssues(restamped)).toEqual([]);
-    expect(await verify({ presentation: present(restamped) }, deps())).toMatchObject({ decision: "allow", specVersion: "0.4" });
-    expect(await verify({ presentation: present(restamped) }, deps({ verifier: { did: "did:web:other.example" } }))).toMatchObject({ decision: "deny", reason: "verifier_not_authorized" });
+    expect(consentIssues(restamped)).not.toEqual([]);
+    expect(await verify({ presentation: present(restamped) }, deps())).toMatchObject({ decision: "deny", reason: "consent_invalid" });
   });
 
   it("is verified at a presentation with nothing to evaluate, and reports no enforcement", async () => {
@@ -298,7 +287,7 @@ describe("a person's consent under v0.4 (§15)", () => {
   it.each([
     ["a verifier it does not name", { verifier: { did: "did:web:other.example" } }, "verifier_not_authorized"],
     ["a withdrawn consent", { loadCredentialRecord: async () => ({ status: "REVOKED" as const }) }, "credential_revoked"],
-    ["one used as many times as it allowed", { loadCredentialRecord: async () => ({ status: "INACTIVE" as const, exhausted: true }) }, "max_executions_reached"],
+    ["one used as many times as it allowed", { loadCredentialRecord: async () => ({ status: "INACTIVE" as const, exhausted: true }) }, "max_calls_reached"],
     ["one past its end", { loadCredentialRecord: async () => ({ status: "ACTIVE" as const, validUntil: "2026-12-11T12:00:00.000Z" }) }, "credential_expired"],
   ])("is refused for %s", async (_case, over, reason) => {
     expect(await verify({ presentation: present(consent()) }, deps(over))).toMatchObject({ decision: "deny", reason });
@@ -317,7 +306,7 @@ describe("a person's consent under v0.4 (§15)", () => {
     expect(consentIssues(edited as never)).toEqual([`it carries \`${field}\``]);
     const restamped = stampMandate({ ...edited, proof: undefined } as never, { privateKey: HUMANOS.privateKey, verificationMethod: VM });
     // §15.8 (2026-12-18): a consent that carries `tools` is `consent_invalid`; any other field keeps the code it had.
-    expect(await verify({ presentation: present(restamped) }, deps())).toMatchObject({ decision: "deny", reason: field === "tools" ? "consent_invalid" : "unsupported_spec_version" });
+    expect(await verify({ presentation: present(restamped) }, deps())).toMatchObject({ decision: "deny", reason: field === "tools" ? "consent_invalid" : "spec_version_unsupported" });
   });
 
   it("has its binding in its ACCEPT, bound to the terms as signed, with the passkey's result to check", async () => {

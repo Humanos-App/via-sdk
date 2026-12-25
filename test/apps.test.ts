@@ -74,7 +74,7 @@ const policy = (): LimitsPolicy => ({
       effect: "allow",
       version: 1,
       digest: capabilityDigest(SEND_V1),
-      rules: [buildRule([{ left: "asset", operator: "==", value: "usdc" }], capabilityInputSchema(SEND_V1)), buildRule([{ left: "amount", operator: "<=", value: "500" }], capabilityInputSchema(SEND_V1))],
+      rules: [buildRule([{ left: "asset", op: "==", value: "usdc" }], capabilityInputSchema(SEND_V1)), buildRule([{ left: "amount", op: "<=", value: "500" }], capabilityInputSchema(SEND_V1))],
     },
   },
 });
@@ -146,8 +146,8 @@ describe("a capability in a policy and a mandate (§15.3)", () => {
     expect(limitsPolicyPublishIssues(p, ctx).join()).toMatch(/no definition is on record/);
     const limits = {
       description: { text: "Send 12.50 USDC to the supplier", lang: "en", author: "agent" as const },
-      maxExecutions: 1,
-      tools: { "wallet.send": { version: 1, digest: capabilityDigest(SEND_V1), rules: [buildRule([{ left: "amount", operator: "<=", value: "12.50" }], capabilityInputSchema(SEND_V1))] } },
+      maxCalls: 1,
+      tools: { "wallet.send": { version: 1, digest: capabilityDigest(SEND_V1), rules: [buildRule([{ left: "amount", op: "<=", value: "12.50" }], capabilityInputSchema(SEND_V1))] } },
     };
     expect(mandateLimitsIssues(limits, ctx)).toEqual([]);
   });
@@ -200,7 +200,7 @@ describe("an app's manifest (§13.2)", () => {
     },
     customerSteps: [{ step: "top_up", regions: ["US"], requires: ["customer_identity"] }],
     listing: { summary: "Wallets for agents.", settlement: "seconds, on chain", terms: "https://www.crossmint.com/legal" },
-    suggestedRules: { tools: { "wallet.send": { rules: [buildRule([{ left: "amount", operator: "<=", value: "500" }], capabilityInputSchema(SEND_V1))] } } },
+    suggestedRules: { tools: { "wallet.send": { rules: [buildRule([{ left: "amount", op: "<=", value: "500" }], capabilityInputSchema(SEND_V1))] } } },
     domains: ["crossmint.com"],
     vettedBy: VETTER,
     iat: 1793491200,
@@ -236,7 +236,7 @@ describe("an app's manifest (§13.2)", () => {
     const { service: _v, ...unreachable } = openrouter();
     expect(appManifestIssues(unreachable as ViaApp, mctx).join()).toMatch(/names its `service`/);
     const loose = wallets();
-    loose.suggestedRules = { tools: { "wallet.send": { rules: [{ conditions: [{ left: "memo", operator: "==", value: "x" }], expression: "true" }] } } };
+    loose.suggestedRules = { tools: { "wallet.send": { rules: [{ conditions: [{ left: "memo", op: "==", value: "x" }], expression: "true" }] } } };
     expect(appManifestIssues(loose, mctx).join()).toMatch(/declares no such input/);
   });
 

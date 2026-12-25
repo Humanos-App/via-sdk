@@ -41,7 +41,7 @@ const JWK = { kty: "EC", crv: "P-256", x: "x", y: "y" } as const;
 /**
  * Build one actor-scoped event, linked to `prev`. Hand-assembled rather than routed through
  * `buildChainedEvent` because these tests need to produce chains the builder would refuse —
- * a missing `previousEvent`, a mismatched subject — which is exactly what the fold must catch.
+ * a missing `previousEventDigest`, a mismatched subject — which is exactly what the fold must catch.
  */
 let seq = 0;
 function ev(
@@ -49,7 +49,7 @@ function ev(
   detail: Record<string, unknown> = {},
   opts: { prev?: ViaEvent | null | undefined; id?: string; at?: string } = {},
 ): ViaEvent {
-  const previousEvent =
+  const previousEventDigest =
     opts.prev === undefined ? undefined : opts.prev === null ? null : eventChainLink(opts.prev);
   return {
     "@context": ["https://www.w3.org/ns/credentials/v2", "https://via.humanos.tech/ns/v1"],
@@ -62,7 +62,7 @@ function ev(
     credentialSubject: {
       id: opts.id ?? ACTOR,
       event,
-      ...(previousEvent !== undefined ? { previousEvent } : {}),
+      ...(previousEventDigest !== undefined ? { previousEventDigest } : {}),
       ...detail,
     },
   } as unknown as ViaEvent;
@@ -96,19 +96,19 @@ function chain(...steps: ((prev: ViaEvent) => ViaEvent)[]): ViaEvent[] {
 
 describe("foldActorChain — the version an event names (v0.4 §11.2)", () => {
   // @invariant Fail closed: an event of a version the SDK does not read folds nothing, and neither does its chain.
-  it.each([["0.3"], ["0.2"], ["9.9"], [undefined]])("refuses an event marked %s, `unsupported_spec_version`", (marker) => {
+  it.each([["0.3"], ["0.2"], ["9.9"], [undefined]])("refuses an event marked %s, `spec_version_unsupported`", (marker) => {
     const g = genesis();
     const add = ev("KEY_ADDED", { keyId: "k2", publicKeyJwk: JWK }, { prev: g });
     if (marker === undefined) delete (add as { specVersion?: unknown }).specVersion;
     else (add as { specVersion?: unknown }).specVersion = marker;
-    expect(foldActorChain([g, add])).toMatchObject({ ok: false, reason: "unsupported_spec_version", at: 1 });
-    expect(foldActorRecord([g, add])).toMatchObject({ ok: false, reason: "unsupported_spec_version" });
+    expect(foldActorChain([g, add])).toMatchObject({ ok: false, reason: "spec_version_unsupported", at: 1 });
+    expect(foldActorRecord([g, add])).toMatchObject({ ok: false, reason: "spec_version_unsupported" });
   });
 
   it("refuses an event in the `agent` wrapper written before 2026-10-11, never folding it as one without its fields", () => {
     const g = genesis();
-    const aff = evNamed("ACTOR_AFFILIATED", { agent: { org: "did:web:acme.example", relation: "operates", expiresAt: "2026-09-30T00:00:00.000Z" } }, g, "did:web:acme.example");
-    expect(foldActorChain([g, aff])).toMatchObject({ ok: false, reason: "unsupported_spec_version", at: 1 });
+    const aff = evNamed("ACTOR_AFFILIATED", { agent: { organization: "did:web:acme.example", expiresAt: "2026-09-30T00:00:00.000Z" } }, g, "did:web:acme.example");
+    expect(foldActorChain([g, aff])).toMatchObject({ ok: false, reason: "spec_version_unsupported", at: 1 });
   });
 });
 
@@ -122,7 +122,7 @@ describe("foldActorChain — genesis", () => {
   });
 
   it("refuses an empty chain", () => {
-    expect(foldActorChain([])).toEqual({ ok: false, reason: "empty_chain" });
+    expect(foldActorChain([])).toEqual({ ok: false, reason: "chain_empty" });
   });
 
   it("refuses a chain that does not open with ACTOR_REGISTERED", () => {
@@ -130,11 +130,11 @@ describe("foldActorChain — genesis", () => {
     expect(r).toMatchObject({ ok: false, reason: "genesis_missing", at: 0 });
   });
 
-  // v0.4 §15.11 (2026-12-18) — a field with no value is absent: a first event with no `previousEvent` is the first,
+  // v0.4 §15.11 (2026-12-18) — a field with no value is absent: a first event with no `previousEventDigest` is the first,
   // as one signed with `null` is.
-  it("folds a first event whose previousEvent is absent, as one whose previousEvent is null", () => {
+  it("folds a first event whose previousEventDigest is absent, as one whose previousEventDigest is null", () => {
     const absent = ev("ACTOR_REGISTERED", { keyId: "k1", publicKeyJwk: JWK, actorType: "agent" }, {});
-    expect(absent.credentialSubject).not.toHaveProperty("previousEvent");
+    expect(absent.credentialSubject).not.toHaveProperty("previousEventDigest");
     expect(foldActorChain([absent]).ok).toBe(true);
     expect(foldActorChain([{ ...absent, specVersion: "0.4" } as ViaEvent]).ok).toBe(true);
     const next = ev("KEY_ADDED", { keyId: "k2", publicKeyJwk: JWK }, { prev: absent });
@@ -143,7 +143,7 @@ describe("foldActorChain — genesis", () => {
   });
 
   // @refusal after the first event the link is not optional: absent and `null` are refused as they always were.
-  it("refuses a later event with no previousEvent, or a null one", () => {
+  it("refuses a later event with no previousEventDigest, or a null one", () => {
     const g = genesis();
     const missing = ev("KEY_ADDED", { keyId: "k2", publicKeyJwk: JWK }, {});
     expect(foldActorChain([g, missing])).toMatchObject({ ok: false, reason: "previous_event_missing", at: 1 });
@@ -152,11 +152,11 @@ describe("foldActorChain — genesis", () => {
   });
 
   // @refusal a tail resumed from a checkpoint is never a first event: it links to the checkpoint's head.
-  it("refuses a seeded tail whose first event carries no previousEvent, or a null one", () => {
+  it("refuses a seeded tail whose first event carries no previousEventDigest, or a null one", () => {
     const g = genesis();
     const full = foldActorChain([g]);
     if (!full.ok) throw new Error(full.reason);
-    const seed = { subject: full.subject, headEvent: eventChainLink(g) };
+    const seed = { subject: full.subject, headEventDigest: eventChainLink(g) };
     expect(foldActorChain([ev("KEY_ADDED", { keyId: "k2", publicKeyJwk: JWK }, {})], seed)).toMatchObject({ ok: false, reason: "previous_event_missing", at: 0 });
     expect(foldActorChain([ev("KEY_ADDED", { keyId: "k2", publicKeyJwk: JWK }, { prev: null })], seed)).toMatchObject({ ok: false, reason: "chain_link_broken", at: 0 });
   });
@@ -185,23 +185,23 @@ describe("foldActorChain — genesis", () => {
 
   it("points the founding key's attestation at the founding event itself", () => {
     // An event cannot carry its own SRI, so the fold computes it — the self-link pattern.
-    const g = genesis({ attestationKind: "attestation-eat" });
+    const g = genesis({ attestationKind: "attestation_eat" });
     const r = foldActorChain([g]);
     if (!r.ok) throw new Error(r.reason);
     expect(r.subject.keys[0]!.attestation).toEqual({
-      event: eventChainLink(g),
-      kind: "attestation-eat",
+      eventDigest: eventChainLink(g),
+      kind: "attestation_eat",
     });
   });
 
   it("refuses a second genesis", () => {
     const c = chain((p) => ev("ACTOR_REGISTERED", { keyId: "k9", publicKeyJwk: JWK }, { prev: p }));
-    expect(foldActorChain(c)).toMatchObject({ ok: false, reason: "duplicate_genesis", at: 1 });
+    expect(foldActorChain(c)).toMatchObject({ ok: false, reason: "genesis_duplicated", at: 1 });
   });
 
   it("refuses an event kind outside the actor taxonomy", () => {
     const c = chain((p) => ev("VERIFICATION_APPROVED", {}, { prev: p }));
-    expect(foldActorChain(c)).toMatchObject({ ok: false, reason: "unknown_event_type", at: 1 });
+    expect(foldActorChain(c)).toMatchObject({ ok: false, reason: "event_type_unknown", at: 1 });
   });
 
   it("refuses an event about a different subject", () => {
@@ -239,7 +239,7 @@ describe("foldActorChain — key lifecycle", () => {
     expect(r.subject.keys.map((k) => k.id)).toEqual(["k1", "k2"]);
 
     const dupe = chain((p) => ev("KEY_ADDED", { keyId: "k1", publicKeyJwk: JWK }, { prev: p }));
-    expect(foldActorChain(dupe)).toMatchObject({ ok: false, reason: "duplicate_key", at: 1 });
+    expect(foldActorChain(dupe)).toMatchObject({ ok: false, reason: "key_duplicated", at: 1 });
   });
 
   it("KEY_ROTATED labels the predecessor and records the succession pointer", () => {
@@ -254,7 +254,7 @@ describe("foldActorChain — key lifecycle", () => {
 
   it("KEY_ROTATED refuses an unknown predecessor, a revoked one, or a colliding successor", () => {
     const unknown = chain((p) => ev("KEY_ROTATED", { predecessorId: "nope", keyId: "k2", publicKeyJwk: JWK }, { prev: p }));
-    expect(foldActorChain(unknown)).toMatchObject({ ok: false, reason: "unknown_key" });
+    expect(foldActorChain(unknown)).toMatchObject({ ok: false, reason: "key_unknown" });
 
     const revoked = chain(
       (p) => ev("KEY_REVOKED", { keyId: "k1" }, { prev: p }),
@@ -266,7 +266,7 @@ describe("foldActorChain — key lifecycle", () => {
       (p) => ev("KEY_ADDED", { keyId: "k2", publicKeyJwk: JWK }, { prev: p }),
       (p) => ev("KEY_ROTATED", { predecessorId: "k1", keyId: "k2", publicKeyJwk: JWK }, { prev: p }),
     );
-    expect(foldActorChain(collide)).toMatchObject({ ok: false, reason: "duplicate_key", at: 2 });
+    expect(foldActorChain(collide)).toMatchObject({ ok: false, reason: "key_duplicated", at: 2 });
   });
 
   it("KEY_REVOKED flips only that key, and never the actor", () => {
@@ -283,7 +283,7 @@ describe("foldActorChain — key lifecycle", () => {
 
   it("KEY_REVOKED refuses an unknown key and a double revoke", () => {
     const unknown = chain((p) => ev("KEY_REVOKED", { keyId: "nope" }, { prev: p }));
-    expect(foldActorChain(unknown)).toMatchObject({ ok: false, reason: "unknown_key" });
+    expect(foldActorChain(unknown)).toMatchObject({ ok: false, reason: "key_unknown" });
 
     const twice = chain(
       (p) => ev("KEY_REVOKED", { keyId: "k1" }, { prev: p }),
@@ -300,14 +300,14 @@ describe("foldActorChain — attestation and assurance", () => {
     const g = genesis();
     const renew = ev(
       "ATTESTATION_RENEWED",
-      { keyId: "k1", attestationKind: "attestation-eat", verifiedAt: "2026-10-01T00:00:00.000Z" },
+      { keyId: "k1", attestationKind: "attestation_eat", verifiedAt: "2026-10-01T00:00:00.000Z" },
       { prev: g },
     );
     const r = foldActorChain([g, renew]);
     if (!r.ok) throw new Error(r.reason);
     expect(r.subject.keys[0]!.attestation).toEqual({
-      event: eventChainLink(renew),
-      kind: "attestation-eat",
+      eventDigest: eventChainLink(renew),
+      kind: "attestation_eat",
     });
     expect(r.subject.verifiedAt).toBe("2026-10-01T00:00:00.000Z");
   });
@@ -316,7 +316,7 @@ describe("foldActorChain — attestation and assurance", () => {
   // rung — weaker evidence drops the root the stronger one earned, and a renewal with no quote does
   // not claim one.
   it("a weaker renewal drops the root and records no quote", () => {
-    const g = genesis({ root: "aws-nitro" });
+    const g = genesis({ root: "aws_nitro" });
     const before = foldActorChain([g]);
     if (!before.ok) throw new Error(before.reason);
     const keyId = before.subject.keys[0]!.id;
@@ -358,8 +358,8 @@ describe("foldActorChain — attestation and assurance", () => {
     const r = foldActorChain(c);
     if (!r.ok) throw new Error(r.reason);
     const [k1, k2] = r.subject.keys;
-    expect(projectAgentContext(r.subject, k1).runtime).toBe("tee");
-    expect(projectAgentContext(r.subject, k2).runtime).toBe("none");
+    expect(projectAgentContext(r.subject, k1).runtime).toMatchObject({ class: "tee" });
+    expect(projectAgentContext(r.subject, k2).runtime).toEqual({ class: "none" });
     expect(r.subject.runtime).toBeUndefined(); // the keys do not share a class: no summary
   });
 
@@ -373,7 +373,7 @@ describe("foldActorChain — attestation and assurance", () => {
 
   it("refuses a RUNTIME_ATTESTED naming a key the actor never had", () => {
     const c = chain((p) => ev("RUNTIME_ATTESTED", { keyId: "k9", runtime: { class: "tee" } }, { prev: p }));
-    expect(foldActorChain(c)).toMatchObject({ ok: false, reason: "unknown_key" });
+    expect(foldActorChain(c)).toMatchObject({ ok: false, reason: "key_unknown" });
   });
 
   // @invariant §5: a key is rotated once. A second rotation of the same predecessor would overwrite
@@ -424,7 +424,7 @@ describe("foldActorChain — attestation and assurance", () => {
   });
 
   it("the summary is DERIVED — the floor across usable keys — and ASSURANCE_UPDATED without keyId only audits it (§9.1bis rules 5–6)", () => {
-    const g = genesis({ root: "aws-nitro" }); // one key: hardware/attested, root aws-nitro
+    const g = genesis({ root: "aws_nitro" }); // one key: hardware/attested, root aws-nitro
     // Asserting a summary the keys do not support is refused: there is one writer, the keys.
     const lie = ev("ASSURANCE_UPDATED", { assurance: "pop", binding: "self" }, { prev: g });
     expect(foldActorChain([g, lie])).toMatchObject({ ok: false, reason: expect.stringContaining("summary_mismatch") });
@@ -449,7 +449,7 @@ describe("foldActorChain — attestation and assurance", () => {
   });
 
   it("a weak key added lowers the floor; revoking it raises the floor back — nobody asserts either", () => {
-    const g = genesis({ root: "aws-nitro" });
+    const g = genesis({ root: "aws_nitro" });
     const weak = ev("KEY_ADDED", { keyId: "k2", publicKeyJwk: JWK, assurance: "pop", binding: "self" }, { prev: g });
     const lowered = foldActorChain([g, weak]);
     if (!lowered.ok) throw new Error(lowered.reason);
@@ -458,21 +458,21 @@ describe("foldActorChain — attestation and assurance", () => {
     const kill = ev("KEY_REVOKED", { keyId: "k2" }, { prev: weak });
     const raised = foldActorChain([g, weak, kill]);
     if (!raised.ok) throw new Error(raised.reason);
-    expect(raised.subject).toMatchObject({ assurance: "hardware", binding: "attested", root: "aws-nitro" });
+    expect(raised.subject).toMatchObject({ assurance: "hardware", binding: "attested", root: "aws_nitro" });
   });
 
   it("an unknown assurance or binding token fails the fold — an unranked rung would fail OPEN", () => {
-    const g = genesis({ root: "aws-nitro" });
+    const g = genesis({ root: "aws_nitro" });
     // `software` was never a rung (§16.3: pop < device < hardware). Ranked, it is NaN, and every
     // floor comparison against NaN is false — so a token typo would have passed every check.
     const bogus = ev("ASSURANCE_UPDATED", { assurance: "software", binding: "self", bootstrapAnchor: "manual" }, { prev: g });
-    expect(foldActorChain([g, bogus])).toMatchObject({ ok: false, reason: expect.stringContaining("invalid_assurance") });
+    expect(foldActorChain([g, bogus])).toMatchObject({ ok: false, reason: expect.stringContaining("assurance_invalid") });
     const bogusBinding = ev("ASSURANCE_UPDATED", { assurance: "pop", binding: "floating", bootstrapAnchor: "manual" }, { prev: g });
-    expect(foldActorChain([g, bogusBinding])).toMatchObject({ ok: false, reason: expect.stringContaining("invalid_binding") });
+    expect(foldActorChain([g, bogusBinding])).toMatchObject({ ok: false, reason: expect.stringContaining("binding_invalid") });
   });
 
   it("ASSURANCE_UPDATED with keyId re-grades THAT key, and the summary follows as the floor (§9.1bis downgrade path)", () => {
-    const g = genesis({ root: "aws-nitro" });
+    const g = genesis({ root: "aws_nitro" });
     const before = foldActorChain([g]);
     if (!before.ok) throw new Error(before.reason);
     const keyId = before.subject.keys[0]!.id;
@@ -493,7 +493,7 @@ describe("foldActorChain — attestation and assurance", () => {
 
     // A keyId the actor never had fails the fold, like every other key-addressed event.
     const bad = ev("ASSURANCE_UPDATED", { keyId: "did:web:x#key-9", assurance: "pop" }, { prev: g });
-    expect(foldActorChain([g, bad])).toMatchObject({ ok: false, reason: expect.stringContaining("unknown_key") });
+    expect(foldActorChain([g, bad])).toMatchObject({ ok: false, reason: expect.stringContaining("key_unknown") });
   });
 
   // @invariant §5: a keyed regrade carries no evidence, so it lowers or keeps every rung field and
@@ -506,10 +506,10 @@ describe("foldActorChain — attestation and assurance", () => {
     for (const raise of [
       { assurance: "hardware", binding: "self" },
       { assurance: "pop", binding: "attested" },
-      { assurance: "pop", binding: "self", root: "aws-nitro" },
+      { assurance: "pop", binding: "self", root: "aws_nitro" },
     ]) {
       const up = ev("ASSURANCE_UPDATED", { keyId, ...raise }, { prev: g });
-      expect(foldActorChain([g, up])).toMatchObject({ ok: false, reason: expect.stringContaining("regrade_raises") });
+      expect(foldActorChain([g, up])).toMatchObject({ ok: false, reason: expect.stringContaining("regrade_raised") });
     }
   });
 
@@ -525,7 +525,7 @@ describe("foldActorChain — attestation and assurance", () => {
     const keyId = before.subject.keys[0]!.id;
 
     const up = ev("ASSURANCE_UPDATED", { keyId, ...raise }, { prev: g });
-    expect(foldActorChain([g, up])).toMatchObject({ ok: false, reason: "regrade_raises", at: 1 });
+    expect(foldActorChain([g, up])).toMatchObject({ ok: false, reason: "regrade_raised", at: 1 });
 
     // Stating the bottom itself raises nothing: it folds, and the key now says what it was read as.
     const same = foldActorChain([g, ev("ASSURANCE_UPDATED", { keyId, ...keep }, { prev: g })]);
@@ -535,7 +535,7 @@ describe("foldActorChain — attestation and assurance", () => {
 
   // @invariant §5: revocation is terminal per key — no later event grades a revoked key again.
   it.each([
-    ["ATTESTATION_RENEWED", { verifiedAt: "2026-10-01T00:00:00.000Z", attestationKind: "attestation-eat" }],
+    ["ATTESTATION_RENEWED", { verifiedAt: "2026-10-01T00:00:00.000Z", attestationKind: "attestation_eat" }],
     ["ATTESTATION_RENEWED", { assurance: "pop", binding: "self" }],
     ["ASSURANCE_UPDATED", { assurance: "pop", binding: "self" }],
   ])("refuses %s naming a revoked key", (event, detail) => {
@@ -577,10 +577,10 @@ describe("foldActorChain — status transitions", () => {
       (p) => ev("ACTOR_SUSPENDED", {}, { prev: p }),
       (p) => ev("ACTOR_SUSPENDED", {}, { prev: p }),
     );
-    expect(foldActorChain(twice)).toMatchObject({ ok: false, reason: "illegal_transition", at: 2 });
+    expect(foldActorChain(twice)).toMatchObject({ ok: false, reason: "transition_not_allowed", at: 2 });
 
     const bogus = chain((p) => ev("ACTOR_RESUMED", {}, { prev: p }));
-    expect(foldActorChain(bogus)).toMatchObject({ ok: false, reason: "illegal_transition", at: 1 });
+    expect(foldActorChain(bogus)).toMatchObject({ ok: false, reason: "transition_not_allowed", at: 1 });
   });
 
   it("retires from active and from suspended", () => {
@@ -603,7 +603,7 @@ describe("foldActorChain — status transitions", () => {
       (p) => ev("ACTOR_RETIRED", {}, { prev: p }),
       (p) => ev("KEY_ADDED", { keyId: "k2", publicKeyJwk: JWK }, { prev: p }),
     );
-    expect(foldActorChain(c)).toMatchObject({ ok: false, reason: "event_after_retired", at: 2 });
+    expect(foldActorChain(c)).toMatchObject({ ok: false, reason: "chain_retired", at: 2 });
   });
 
   it("content events stay legal while suspended — the audit trail does not pause", () => {
@@ -643,9 +643,9 @@ describe("foldActorChain — pointer and evidence events", () => {
     ["EXPIRE", {}],
     ["STEP_UP_APPROVED", { stepUp: { id: "urn:via:stepup:x" } }],
     ["STEP_UP_DECLINED", { stepUp: { id: "urn:via:stepup:x" } }],
-  ])("refuses a chain that carries %s: `unknown_event_type`", (kind, detail) => {
+  ])("refuses a chain that carries %s: `event_type_unknown`", (kind, detail) => {
     const refused = foldActorChain(chain((p) => ev(kind, detail, { prev: p })));
-    expect(refused).toMatchObject({ ok: false, reason: "unknown_event_type", at: 1 });
+    expect(refused).toMatchObject({ ok: false, reason: "event_type_unknown", at: 1 });
     expect((EVENT_TYPES as readonly string[]).includes(kind)).toBe(false);
     expect(EVENT_SCOPE).not.toHaveProperty(kind);
   });
@@ -653,24 +653,30 @@ describe("foldActorChain — pointer and evidence events", () => {
   // A person's affiliation is parked in v0.4 §12 (2026-10-15): on a person's chain the kind is
   // reserved, so a chain written by an implementation that affiliates people still folds here — and
   // no `operator` appears, which §18.5 would read as the person's operator.
-  it("an AFFILIATION on a person's chain is accepted and folds nothing", () => {
-    const g = genesis({ actorType: "user" });
-    const before = foldActorChain([g]);
-    const aff = evNamed("ACTOR_AFFILIATED", { operator: { org: "did:web:acme.example", relation: "operates" } }, g, "did:web:acme.example");
-    const after = foldActorChain([g, aff]);
-    if (!before.ok || !after.ok) throw new Error("fold failed");
-    expect(after.subject).toEqual(before.subject);
-    expect(after.subject).not.toHaveProperty("operator");
+  // @refusal §2.5: an organization claims an agent, never a person.
+  it("refuses an affiliation on a person's chain", () => {
+    const g = genesis({ actorType: "person" });
+    const aff = evNamed("ACTOR_AFFILIATED", { operator: { organization: "did:web:acme.example" } }, g, "did:web:acme.example");
+    expect(foldActorChain([g, aff])).toMatchObject({ ok: false, reason: "affiliation_invalid" });
+  });
+
+  // @refusal the claim names its signer: an agent never inherits a standing nobody granted it.
+  it("refuses an affiliation that names another organization than its signer, or none", () => {
+    const g = genesis();
+    for (const operator of [{ organization: "did:web:bank.example" }, {}]) {
+      const aff = evNamed("ACTOR_AFFILIATED", { operator }, g, "did:web:acme.example");
+      expect(foldActorChain([g, aff])).toMatchObject({ ok: false, reason: "affiliation_invalid" });
+    }
   });
 
   it("AFFILIATION sets an operator POINTER, never an inline claim", () => {
     const g = genesis();
-    const aff = { ...ev("ACTOR_AFFILIATED", { org: "did:web:acme.example" }, { prev: g }), issuer: "did:web:acme.example" } as ViaEvent;
+    const aff = evNamed("ACTOR_AFFILIATED", { operator: { organization: "did:web:acme.example" } }, g, "did:web:acme.example");
     const r = foldActorChain([g, aff]);
     if (!r.ok) throw new Error(r.reason);
     expect(r.subject.operator).toEqual({
-      org: "did:web:acme.example",
-      affiliationEvent: eventChainLink(aff),
+      organization: "did:web:acme.example",
+      affiliationEventDigest: eventChainLink(aff),
     });
   });
 });
@@ -690,30 +696,30 @@ describe("detail fields — each event kind reads the field the spec names", () 
   // §18: the org-signed AFFILIATION carries its claim in `credentialSubject.operator`.
   it("AFFILIATION reads the org and relation from `operator`", () => {
     const g = genesis();
-    const aff = evNamed("ACTOR_AFFILIATED", { operator: { org: "did:web:acme.example", relation: "operates" } }, g, "did:web:acme.example");
+    const aff = evNamed("ACTOR_AFFILIATED", { operator: { organization: "did:web:acme.example" } }, g, "did:web:acme.example");
     const r = foldActorChain([g, aff]);
     if (!r.ok) throw new Error(r.reason);
-    expect(r.subject.operator).toEqual({ org: "did:web:acme.example", relation: "operates", affiliationEvent: eventChainLink(aff) });
+    expect(r.subject.operator).toEqual({ organization: "did:web:acme.example", affiliationEventDigest: eventChainLink(aff) });
   });
 
   // §18.4, §3.1: the record restates the affiliation's lapse — no event marks the moment it passes.
   it("AFFILIATION records the claim's lapse as `operator.validUntil`", () => {
     const g = genesis();
     const until = "2026-12-31T23:59:59.000Z";
-    const aff = evNamed("ACTOR_AFFILIATED", { operator: { org: "did:web:acme.example", relation: "operates", validUntil: until } }, g, "did:web:acme.example");
+    const aff = evNamed("ACTOR_AFFILIATED", { operator: { organization: "did:web:acme.example", validUntil: until } }, g, "did:web:acme.example");
     const r = foldActorChain([g, aff]);
     if (!r.ok) throw new Error(r.reason);
     expect(r.subject.operator).toEqual({
-      org: "did:web:acme.example",
-      relation: "operates",
+      organization: "did:web:acme.example",
+      
       validUntil: until,
-      affiliationEvent: eventChainLink(aff),
+      affiliationEventDigest: eventChainLink(aff),
     });
   });
 
   it("records no lapse when the AFFILIATION states none", () => {
     const g = genesis();
-    const aff = evNamed("ACTOR_AFFILIATED", { operator: { org: "did:web:acme.example", relation: "operates" } }, g, "did:web:acme.example");
+    const aff = evNamed("ACTOR_AFFILIATED", { operator: { organization: "did:web:acme.example" } }, g, "did:web:acme.example");
     const r = foldActorChain([g, aff]);
     if (!r.ok) throw new Error(r.reason);
     expect(r.subject.operator).not.toHaveProperty("validUntil");
@@ -722,9 +728,9 @@ describe("detail fields — each event kind reads the field the spec names", () 
   // A renewal is a new claim: its lapse replaces the old one, and a renewal with none clears it.
   it("a later AFFILIATION from the operator replaces the lapse", () => {
     const g = genesis();
-    const first = evNamed("ACTOR_AFFILIATED", { operator: { org: "did:web:acme.example", relation: "operates", validUntil: "2026-12-31T23:59:59.000Z" } }, g, "did:web:acme.example");
-    const renewed = evNamed("ACTOR_AFFILIATED", { operator: { org: "did:web:acme.example", relation: "operates", validUntil: "2027-06-30T23:59:59.000Z" } }, first, "did:web:acme.example");
-    const open = evNamed("ACTOR_AFFILIATED", { operator: { org: "did:web:acme.example", relation: "operates" } }, renewed, "did:web:acme.example");
+    const first = evNamed("ACTOR_AFFILIATED", { operator: { organization: "did:web:acme.example", validUntil: "2026-12-31T23:59:59.000Z" } }, g, "did:web:acme.example");
+    const renewed = evNamed("ACTOR_AFFILIATED", { operator: { organization: "did:web:acme.example", validUntil: "2027-06-30T23:59:59.000Z" } }, first, "did:web:acme.example");
+    const open = evNamed("ACTOR_AFFILIATED", { operator: { organization: "did:web:acme.example" } }, renewed, "did:web:acme.example");
     const r1 = foldActorChain([g, first, renewed]);
     if (!r1.ok) throw new Error(r1.reason);
     expect(r1.subject.operator?.validUntil).toBe("2027-06-30T23:59:59.000Z");
@@ -736,19 +742,19 @@ describe("detail fields — each event kind reads the field the spec names", () 
   // @invariant Dropping a lapse's old name refuses the old claim — never read as one with no lapse.
   it("refuses an AFFILIATION or an ACCREDITED that names its lapse `expiresAt`", () => {
     const g = genesis();
-    const aff = evNamed("ACTOR_AFFILIATED", { operator: { org: "did:web:acme.example", relation: "operates", expiresAt: "2026-09-30T00:00:00.000Z" } }, g, "did:web:acme.example");
+    const aff = evNamed("ACTOR_AFFILIATED", { operator: { organization: "did:web:acme.example", expiresAt: "2026-09-30T00:00:00.000Z" } }, g, "did:web:acme.example");
     expect(foldActorChain([g, aff])).toMatchObject({ ok: false, reason: "affiliation_invalid", at: 1 });
     const org = genesis({ actorType: "organization" });
-    const acc = evNamed("ACTOR_ACCREDITED", { accreditation: { level: "verified", method: "kyb-registry", expiresAt: "2026-09-30T00:00:00.000Z" } }, org);
+    const acc = evNamed("ACTOR_ACCREDITED", { accreditation: { level: "verified", method: "kyb_registry", expiresAt: "2026-09-30T00:00:00.000Z" } }, org);
     expect(foldActorChain([org, acc])).toMatchObject({ ok: false, reason: "accreditation_invalid", at: 1 });
   });
 
   it("ACCREDITED reads the accreditation from its own `accreditation` field", () => {
     const g = genesis({ actorType: "organization" });
-    const acc = evNamed("ACTOR_ACCREDITED", { accreditation: { level: "verified", method: "kyb-registry", registrar: "humanos" } }, g);
+    const acc = evNamed("ACTOR_ACCREDITED", { accreditation: { level: "verified", method: "kyb_registry", registrar: "humanos" } }, g);
     const r = foldActorChain([g, acc]);
     if (!r.ok) throw new Error(r.reason);
-    expect(r.subject.accreditation).toMatchObject({ level: "verified", method: "kyb-registry" });
+    expect(r.subject.accreditation).toMatchObject({ level: "verified", method: "kyb_registry" });
   });
 
   // @invariant No silent default: an organization or person genesis missing its type would
@@ -761,11 +767,11 @@ describe("detail fields — each event kind reads the field the spec names", () 
 
   // §9.4ter: the runtime axis says where an AGENT's key-holding process runs. An organization or a
   // person has no such process to attest; accepting one would put a claim on their record that
-  // means nothing — the mirror of `accreditation_on_agent`.
+  // means nothing — the mirror of `accreditation_misplaced`.
   it.each(["organization", "user"])("RUNTIME_ATTESTED on %s does not fold", (actorType) => {
     const g = genesis({ actorType });
     const rt = ev("RUNTIME_ATTESTED", { runtime: { class: "tee" } }, { prev: g });
-    expect(foldActorChain([g, rt])).toMatchObject({ ok: false, reason: "runtime_on_non_agent" });
+    expect(foldActorChain([g, rt])).toMatchObject({ ok: false, reason: "runtime_misplaced" });
   });
 });
 
@@ -816,11 +822,11 @@ describe("foldActorChain — folding from a checkpoint", () => {
     if (!full.ok) throw new Error(full.reason);
 
     const tail = ev("KEY_REVOKED", { keyId: "k1" }, { prev: add });
-    const seeded = foldActorChain([tail], { subject: full.subject, headEvent: eventChainLink(add) });
+    const seeded = foldActorChain([tail], { subject: full.subject, headEventDigest: eventChainLink(add) });
     if (!seeded.ok) throw new Error(seeded.reason);
     expect(seeded.subject.keys.find((k) => k.id === "k1")!.status).toBe("revoked");
 
-    const wrongSeed = foldActorChain([tail], { subject: full.subject, headEvent: eventChainLink(g) });
+    const wrongSeed = foldActorChain([tail], { subject: full.subject, headEventDigest: eventChainLink(g) });
     expect(wrongSeed).toMatchObject({ ok: false, reason: "chain_link_broken", at: 0 });
   });
 
@@ -830,7 +836,7 @@ describe("foldActorChain — folding from a checkpoint", () => {
     if (!full.ok) throw new Error(full.reason);
     const snapshotOfSeed = JSON.stringify(full.subject);
     const tail = ev("KEY_ADDED", { keyId: "k2", publicKeyJwk: JWK }, { prev: g });
-    foldActorChain([tail], { subject: full.subject, headEvent: eventChainLink(g) });
+    foldActorChain([tail], { subject: full.subject, headEventDigest: eventChainLink(g) });
     expect(JSON.stringify(full.subject)).toBe(snapshotOfSeed);
   });
 });
@@ -887,8 +893,8 @@ describe("foldActorRecord", () => {
     const r = foldActorRecord(c);
     if (!r.ok) throw new Error(r.reason);
     expect(r.record.chain).toEqual({
-      genesisEvent: eventChainLink(c[0]!),
-      headEvent: eventChainLink(c[1]!),
+      genesisEventDigest: eventChainLink(c[0]!),
+      headEventDigest: eventChainLink(c[1]!),
       sequence: 2,
     });
   });
@@ -906,7 +912,7 @@ describe("foldActorRecord", () => {
   });
 
   it("propagates a fold failure instead of producing a record of nothing", () => {
-    expect(foldActorRecord([])).toMatchObject({ ok: false, reason: "empty_chain" });
+    expect(foldActorRecord([])).toMatchObject({ ok: false, reason: "chain_empty" });
   });
 });
 
@@ -940,7 +946,7 @@ describe("auditActorRecord", () => {
 
   it("rejects a record whose head is not in the chain, or whose sequence is not the head's position", () => {
     const { c, record } = built();
-    expect(auditActorRecord({ ...record, chain: { ...record.chain, headEvent: "sha256-nope" } }, c))
+    expect(auditActorRecord({ ...record, chain: { ...record.chain, headEventDigest: "sha256-nope" } }, c))
       .toMatchObject({ reason: "chain_binding_mismatch" });
     expect(auditActorRecord({ ...record, chain: { ...record.chain, sequence: 7 } }, c))
       .toMatchObject({ reason: "chain_binding_mismatch" });
@@ -970,7 +976,7 @@ describe("auditActorRecord", () => {
     const broken = [g, orphan, ev("KEY_ADDED", { keyId: "k3", publicKeyJwk: JWK }, { prev: g })];
     const bound: ViaActorRecord = {
       ...record,
-      chain: { genesisEvent: eventChainLink(g), headEvent: eventChainLink(broken[2]!), sequence: 3 },
+      chain: { genesisEventDigest: eventChainLink(g), headEventDigest: eventChainLink(broken[2]!), sequence: 3 },
     };
     expect(auditActorRecord(bound, broken).reason).toMatch(/^fold_failed:/);
   });
@@ -989,7 +995,7 @@ describe("EVENT_SCOPE / ACTOR_EVENT_TYPES", () => {
     for (const [kind, scope] of Object.entries(EVENT_SCOPE)) {
       if (scope !== "credential") continue;
       const c = chain((p) => ev(kind, {}, { prev: p }));
-      expect(foldActorChain(c)).toMatchObject({ ok: false, reason: "unknown_event_type" });
+      expect(foldActorChain(c)).toMatchObject({ ok: false, reason: "event_type_unknown" });
     }
   });
 });
@@ -1004,8 +1010,8 @@ describe("ACTOR_EVENT_TYPES", () => {
       if (kind === "ACTOR_REGISTERED") continue;
       const c = chain((p) => ev(kind, { keyId: "k1", predecessorId: "k1", publicKeyJwk: JWK, attestationKind: "x" }, { prev: p }));
       const r = foldActorChain(c);
-      // It may reject for a semantic reason, but never as "unknown_event_type".
-      if (!r.ok) expect(r.reason).not.toBe("unknown_event_type");
+      // It may reject for a semantic reason, but never as "event_type_unknown".
+      if (!r.ok) expect(r.reason).not.toBe("event_type_unknown");
     }
   });
 });
@@ -1031,7 +1037,7 @@ describe("projectAgentContext (§9 / KYA A.3) — the agent.* CEL namespace", ()
       binding: "attested",
       bootstrapAnchor: "api_key",
       status: "active",
-      verifiedAt: Date.parse("2026-08-01T00:00:00.000Z"), // epoch ms (§9.3)
+      verifiedAt: "2026-08-01T00:00:00.000Z",
     });
     // Pinned-key resolution is §7's job, not a rule's — a rule reaching into keys would be
     // writing its own D7, badly.
@@ -1041,12 +1047,12 @@ describe("projectAgentContext (§9 / KYA A.3) — the agent.* CEL namespace", ()
   it("operator projects PRESENCE + DID, never the event", () => {
     const ctx = projectAgentContext(
       subject({
-        operator: { org: "did:web:humanos.tech:org:acme", affiliationEvent: "sha256-xyz" },
+        operator: { organization: "did:web:humanos.tech:organization:acme", affiliationEventDigest: "sha256-xyz" },
       }),
     );
-    expect(ctx.operator).toEqual({ org: "did:web:humanos.tech:org:acme" });
+    expect(ctx.operator).toEqual({ organization: "did:web:humanos.tech:organization:acme" });
     // Reading the claim is the verifier's job, through the pointer — not a rule's.
-    expect(JSON.stringify(ctx)).not.toContain("affiliationEvent");
+    expect(JSON.stringify(ctx)).not.toContain("affiliationEventDigest");
     expect(JSON.stringify(ctx)).not.toContain("sha256-");
   });
 
@@ -1061,8 +1067,8 @@ describe("projectAgentContext (§9 / KYA A.3) — the agent.* CEL namespace", ()
     // §16's `maxAttestationStaleness` bounds a raw-pinned BoundKey. On the actor path the rung is
     // resolved THROUGH the actor, so the bound belongs to the mandate that cares. This is the
     // projection that lets it be written at all.
-    // epoch ms, as A8 compares (§9.3): a rule bounds an instant by a fixed date, never by `now` (§16.8)
-    const rule = `agent.verifiedAt >= ${Date.parse("2026-07-15T00:00:00.000Z")}`;
+    // A rule bounds an instant by a fixed date, never by `now` (§16.8).
+    const rule = 'timestamp(agent.verifiedAt) >= timestamp("2026-07-15T00:00:00.000Z")';
     expect(decide(rule, projectAgentContext(subject()))).toBe("allow");
     expect(decide(rule, projectAgentContext(subject({ verifiedAt: "2026-01-01T00:00:00.000Z" })))).toBe("deny");
   });
@@ -1103,7 +1109,7 @@ describe("projectAgentContext (§9 / KYA A.3) — the agent.* CEL namespace", ()
     const NEW = "2026-12-01T00:00:00.000Z";
     const c = chain(
       (p) => ev("KEY_ADDED", { keyId: "k2", publicKeyJwk: JWK, assurance: "hardware", binding: "attested", verifiedAt: OLD }, { prev: p }),
-      (p) => ev("ATTESTATION_RENEWED", { keyId: "k1", verifiedAt: NEW, attestationKind: "attestation-eat" }, { prev: p }),
+      (p) => ev("ATTESTATION_RENEWED", { keyId: "k1", verifiedAt: NEW, attestationKind: "attestation_eat" }, { prev: p }),
     );
     const folded = foldActorChain(c);
     expect(folded.ok).toBe(true);
@@ -1114,7 +1120,7 @@ describe("projectAgentContext (§9 / KYA A.3) — the agent.* CEL namespace", ()
     expect(k1.verifiedAt).toBe(NEW);
     expect(k2.verifiedAt).toBe(OLD); // untouched — it was not re-attested
 
-    const bound = `agent.verifiedAt >= ${Date.parse("2026-10-01T00:00:00.000Z")}`;
+    const bound = 'timestamp(agent.verifiedAt) >= timestamp("2026-10-01T00:00:00.000Z")';
     expect(decide(bound, projectAgentContext(folded.subject, k1))).toBe("allow");
     expect(decide(bound, projectAgentContext(folded.subject, k2))).toBe("deny");
   });
@@ -1135,7 +1141,7 @@ describe("projectAgentContext (§9 / KYA A.3) — the agent.* CEL namespace", ()
   it("refuses a first AFFILIATION naming an organization other than its signer", () => {
     const g = genesis();
     const forged = { ...ev("ACTOR_AFFILIATED", {}, { prev: g }), issuer: "did:web:evil.example" } as ViaEvent;
-    (forged.credentialSubject as Record<string, unknown>).operator = { org: "did:web:acme.example", relation: "operates" };
+    (forged.credentialSubject as Record<string, unknown>).operator = { organization: "did:web:acme.example" };
     expect(foldActorChain([g, forged])).toMatchObject({ ok: false, reason: "affiliation_invalid" });
   });
 
@@ -1143,16 +1149,16 @@ describe("projectAgentContext (§9 / KYA A.3) — the agent.* CEL namespace", ()
   it("refuses an AFFILIATION from an organization other than the current operator", () => {
     const g = genesis();
     const first = { ...ev("ACTOR_AFFILIATED", {}, { prev: g }), issuer: "did:web:acme.example" } as ViaEvent;
-    (first.credentialSubject as Record<string, unknown>).operator = { org: "did:web:acme.example", relation: "operates" };
+    (first.credentialSubject as Record<string, unknown>).operator = { organization: "did:web:acme.example" };
     const hijack = { ...ev("ACTOR_AFFILIATED", {}, { prev: first }), issuer: "did:web:evil.example" } as ViaEvent;
-    (hijack.credentialSubject as Record<string, unknown>).operator = { org: "did:web:evil.example", relation: "operates" };
+    (hijack.credentialSubject as Record<string, unknown>).operator = { organization: "did:web:evil.example" };
     expect(foldActorChain([g, first, hijack])).toMatchObject({ ok: false, reason: "affiliation_invalid" });
 
     const renewal = { ...ev("ACTOR_AFFILIATED", {}, { prev: first }), issuer: "did:web:acme.example" } as ViaEvent;
-    (renewal.credentialSubject as Record<string, unknown>).operator = { org: "did:web:acme.example", relation: "vouches" };
+    (renewal.credentialSubject as Record<string, unknown>).operator = { organization: "did:web:acme.example", validUntil: "2027-06-01T00:00:00.000Z" };
     const r = foldActorChain([g, first, renewal]);
     if (!r.ok) throw new Error(r.reason);
-    expect(r.subject.operator).toMatchObject({ org: "did:web:acme.example", relation: "vouches" });
+    expect(r.subject.operator).toMatchObject({ organization: "did:web:acme.example", validUntil: "2027-06-01T00:00:00.000Z" });
   });
 });
 
@@ -1184,7 +1190,7 @@ describe("RUNTIME_ATTESTED — the runtime axis", () => {
   it("projects as the literal \"none\" when never attested, so a rule can require one", () => {
     const r = foldActorChain([genesis()]);
     if (!r.ok) throw new Error("fold failed");
-    expect(projectAgentContext(r.subject).runtime).toBe("none");
+    expect(projectAgentContext(r.subject).runtime).toEqual({ class: "none" });
   });
 
   it("projects the class, and carries when it was established", () => {
@@ -1192,8 +1198,7 @@ describe("RUNTIME_ATTESTED — the runtime axis", () => {
     const r = foldActorChain(c);
     if (!r.ok) throw new Error("fold failed");
     const ctx = projectAgentContext(r.subject);
-    expect(ctx.runtime).toBe("tee");
-    expect(ctx.runtimeAt).toBe(Date.parse("2026-09-03T10:00:00.000Z")); // epoch ms, as verifiedAt (§9.3)
+    expect(ctx.runtime).toEqual({ class: "tee", at: "2026-09-03T10:00:00.000Z" });
   });
 });
 
@@ -1257,13 +1262,13 @@ describe("§3.6 aliases and succession", () => {
     );
     const r = foldActorChain(c);
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.reason).toBe("event_after_retired");
+    if (!r.ok) expect(r.reason).toBe("chain_retired");
   });
 });
 
 describe("§3.6 resolveSuccession — follow the pointer, or fail closed", () => {
   const node = (id: string, succeededBy?: string) =>
-    ({ id, actorType: "user", status: succeededBy ? "retired" : "active", keys: [], assurance: "pop",
+    ({ id, actorType: "person", status: succeededBy ? "retired" : "active", keys: [], assurance: "pop",
        binding: "self", bootstrapAnchor: "manual", verifiedAt: "2026-01-01T00:00:00.000Z",
        ...(succeededBy ? { succeededBy } : {}) }) as never;
 
@@ -1281,7 +1286,7 @@ describe("§3.6 resolveSuccession — follow the pointer, or fail closed", () =>
     const world = new Map([["b", node("b", "a")]]);
     const r = resolveSuccession(node("a", "b"), (d) => world.get(d));
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.reason).toBe("succession_cycle");
+    if (!r.ok) expect(r.reason).toBe("succession_cyclic");
   });
 
   it("fails closed when the survivor cannot be loaded", () => {
@@ -1296,9 +1301,40 @@ describe("§3.6 resolveSuccession — follow the pointer, or fail closed", () =>
   });
 });
 
+// §2.3 — a lost key is revoked first, then the organization moves the agent onto a new one.
+describe("recovery: a new key after the old one was revoked", () => {
+  const ACME = "did:web:acme.example";
+  const recovered = (authorizedBy?: string, affiliated = true) => {
+    const g = genesis();
+    const events = [g];
+    const last = () => events[events.length - 1]!;
+    if (affiliated) events.push(evNamed("ACTOR_AFFILIATED", { operator: { organization: ACME } }, g, ACME));
+    events.push(ev("KEY_REVOKED", { keyId: "k1" }, { prev: last() }));
+    events.push(ev("KEY_ROTATED", { predecessorId: "k1", keyId: "k2", publicKeyJwk: JWK, ...(authorizedBy ? { authorizedBy } : {}) }, { prev: last() }));
+    return foldActorChain(events);
+  };
+
+  // @invariant a revoked key signs nothing again: only its successor does.
+  it("points the revoked key at its successor and leaves it revoked", () => {
+    const r = recovered(ACME);
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.subject.keys.find((k) => k.id === "k1")).toMatchObject({ status: "revoked", rotatedTo: "k2" });
+    expect(r.subject.keys.find((k) => k.id === "k2")).toMatchObject({ status: "active" });
+  });
+
+  // @refusal
+  it.each([
+    ["no organization authorized it", undefined, true],
+    ["another organization authorized it", "did:web:evil.example", true],
+    ["the agent has no operator", ACME, false],
+  ])("is refused when %s", (_case, by, affiliated) => {
+    expect(recovered(by, affiliated)).toMatchObject({ ok: false, reason: "key_already_revoked" });
+  });
+});
+
 describe("§3.6c chooseSurvivor — the older actor survives", () => {
   const at = (id: string, existedSince?: string) =>
-    ({ id, actorType: "user", status: "active", keys: [], assurance: "pop", binding: "self",
+    ({ id, actorType: "person", status: "active", keys: [], assurance: "pop", binding: "self",
        bootstrapAnchor: "manual", verifiedAt: "2026-01-01T00:00:00.000Z",
        ...(existedSince ? { existedSince } : {}) }) as never;
 
@@ -1310,6 +1346,17 @@ describe("§3.6c chooseSurvivor — the older actor survives", () => {
     expect(chooseSurvivor(old, recent).survivor.id).toBe("did:old");
     expect(chooseSurvivor(recent, old).survivor.id).toBe("did:old");
     expect(chooseSurvivor(recent, old).absorbed.id).toBe("did:new");
+  });
+
+  // §2.2: a new domain is a new `did:web`, so a new actor, which survives whatever its age.
+  it("keeps the new domain when an organization changes it, and refuses that for anyone else", () => {
+    const org = (id: string, since: string) => ({ ...(at(id, since) as object), actorType: "organization" }) as never;
+    const old = org("did:web:old.example", "2020-01-01T00:00:00.000Z");
+    const moved = org("did:web:new.example", "2026-06-01T00:00:00.000Z");
+    expect(chooseSurvivor(old, moved, { changedDomainTo: "did:web:new.example" }).survivor.id).toBe("did:web:new.example");
+    expect(chooseSurvivor(old, moved).survivor.id).toBe("did:web:old.example");
+    expect(() => chooseSurvivor(old, moved, { changedDomainTo: "did:web:third.example" })).toThrow(TypeError);
+    expect(() => chooseSurvivor(at("did:a"), at("did:b"), { changedDomainTo: "did:b" })).toThrow(TypeError);
   });
 
   it("is INDEPENDENT of standing and of activity — the properties that move", () => {
@@ -1368,7 +1415,7 @@ describe("§3.6c chooseSurvivor — the older actor survives", () => {
 
 describe("§3.6c keySuccession — a mandate survives the merge, or fails closed", () => {
   const actor = (id: string, keys: string[], succ?: { to: string; map: Record<string, string> }) =>
-    ({ id, actorType: "user", status: succ ? "retired" : "active",
+    ({ id, actorType: "person", status: succ ? "retired" : "active",
        keys: keys.map((k) => ({ id: k, status: "active" })),
        assurance: "pop", binding: "self", bootstrapAnchor: "manual",
        verifiedAt: "2026-01-01T00:00:00.000Z", existedSince: "2026-01-01T00:00:00.000Z",
@@ -1443,8 +1490,8 @@ describe("§3.6c MERGED — the survivor's half of a merge, in one event", () =>
       aliases: ["did:web:humanos.tech:agent:b2-old"],
       keys: [
         active(1, { status: "rotated", rotatedTo: K(2) }),
-        active(2, { assurance: "hardware", binding: "attested", root: "aws-nitro",
-          attestation: { event: "sha256-att", kind: "attestation-eat" } }),
+        active(2, { assurance: "hardware", binding: "attested", root: "aws_nitro",
+          attestation: { eventDigest: "sha256-att", kind: "attestation_eat" } }),
       ],
     })));
     if (!r.ok) throw new Error(r.reason);
@@ -1455,7 +1502,7 @@ describe("§3.6c MERGED — the survivor's half of a merge, in one event", () =>
     const k1 = r.subject.keys.find((k) => k.id === K(1))!;
     const k2 = r.subject.keys.find((k) => k.id === K(2))!;
     expect(k1).toMatchObject({ status: "rotated", rotatedTo: K(2), assurance: "pop", binding: "self", verifiedAt: "2026-03-01T00:00:00.000Z" });
-    expect(k2).toMatchObject({ status: "active", assurance: "hardware", root: "aws-nitro", attestation: { event: "sha256-att", kind: "attestation-eat" } });
+    expect(k2).toMatchObject({ status: "active", assurance: "hardware", root: "aws_nitro", attestation: { eventDigest: "sha256-att", kind: "attestation_eat" } });
     // …and a pin on the rotated key still walks to its successor, on the survivor (§7).
     expect(resolvePinnedKeys(r.subject, K(1)).map((k) => k.id)).toEqual([K(1), K(2)]);
     expect(r.subject.status).toBe("active"); // state-neutral for the status (§4)
@@ -1471,7 +1518,7 @@ describe("§3.6c MERGED — the survivor's half of a merge, in one event", () =>
 
   // @invariant §3.6 rule 10: accreditation does not transfer — a `MERGED` carries none and moves none.
   it("moves no accreditation and no status", () => {
-    const r = foldActorChain(chain(merged({ absorbed: B, keys: [active(1)], accreditation: { level: "verified", method: "kyc-doc" } })));
+    const r = foldActorChain(chain(merged({ absorbed: B, keys: [active(1)], accreditation: { level: "verified", method: "kyc_doc" } })));
     if (!r.ok) throw new Error(r.reason);
     expect(r.subject.accreditation).toBeUndefined();
   });
@@ -1485,16 +1532,16 @@ describe("§3.6c MERGED — the survivor's half of a merge, in one event", () =>
     ["carries a key with no material", { absorbed: B, keys: [{ keyId: K(1), status: "active" }] }, "merge_invalid"],
     ["points a rotated key at a key it does not carry", { absorbed: B, keys: [active(1, { status: "rotated", rotatedTo: K(9) })] }, "merge_invalid"],
     ["gives an active key a successor", { absorbed: B, keys: [active(1, { rotatedTo: K(2) }), active(2)] }, "merge_invalid"],
-    ["carries a key id the survivor already holds", { absorbed: B, keys: [{ ...active(1), keyId: "k1" }] }, "duplicate_key"],
-    ["carries one key id twice", { absorbed: B, keys: [active(1), active(1)] }, "duplicate_key"],
-    ["carries an unknown rung", { absorbed: B, keys: [active(1, { assurance: "platinum" })] }, "invalid_assurance"],
+    ["carries a key id the survivor already holds", { absorbed: B, keys: [{ ...active(1), keyId: "k1" }] }, "key_duplicated"],
+    ["carries one key id twice", { absorbed: B, keys: [active(1), active(1)] }, "key_duplicated"],
+    ["carries an unknown rung", { absorbed: B, keys: [active(1, { assurance: "platinum" })] }, "assurance_invalid"],
   ])("refuses a MERGED that %s", (_case, merge, reason) => {
     expect(foldActorChain(chain(merged(merge)))).toMatchObject({ ok: false, reason: expect.stringContaining(reason) });
   });
 
   it("is refused on a retired actor, like every event (§4)", () => {
     const r = foldActorChain(chain((p) => ev("ACTOR_RETIRED", {}, { prev: p }), merged({ absorbed: B })));
-    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining("event_after_retired") });
+    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining("chain_retired") });
   });
 
   it("a rotated key whose successor was revoked is carried without a pointer", () => {
@@ -1509,7 +1556,7 @@ describe("§3.6c MERGED — the survivor's half of a merge, in one event", () =>
     const bEv = (event: string, detail: Record<string, unknown>, prev: ViaEvent | null) => ev(event, detail, { prev, id: B });
     const absorbedChain = () => {
       const g = bEv("ACTOR_REGISTERED", { keyId: K(1), publicKeyJwk: { ...JWK, x: "x1" }, actorType: "agent", assurance: "pop", binding: "self", bootstrapAnchor: "api_key", verifiedAt: "2026-03-01T00:00:00.000Z" }, null);
-      const rot = bEv("KEY_ROTATED", { keyId: K(2), publicKeyJwk: { ...JWK, x: "x2" }, predecessorId: K(1), assurance: "hardware", binding: "attested", root: "aws-nitro", verifiedAt: "2026-04-01T00:00:00.000Z" }, g);
+      const rot = bEv("KEY_ROTATED", { keyId: K(2), publicKeyJwk: { ...JWK, x: "x2" }, predecessorId: K(1), assurance: "hardware", binding: "attested", root: "aws_nitro", verifiedAt: "2026-04-01T00:00:00.000Z" }, g);
       const add = bEv("KEY_ADDED", { keyId: K(3), publicKeyJwk: { ...JWK, x: "x3" }, verifiedAt: "2026-04-02T00:00:00.000Z" }, rot);
       const rev = bEv("KEY_REVOKED", { keyId: K(3) }, add);
       const alias = bEv("ALIAS_ADDED", { alias: "did:web:humanos.tech:agent:b2-old", aliasReason: "channel" }, rev);
@@ -1540,7 +1587,7 @@ describe("§3.6c MERGED — the survivor's half of a merge, in one event", () =>
       expect(usable.map((k) => k.id)).toEqual([K(1), K(2)]);
       expect(resolvePinnedKeysAcrossMerge(retired, K(3), () => survivor)).toEqual([]);
       // The rung read at authorization is the carried key's own (§9.1bis rule 1).
-      expect(usable[1]).toMatchObject({ assurance: "hardware", binding: "attested", root: "aws-nitro" });
+      expect(usable[1]).toMatchObject({ assurance: "hardware", binding: "attested", root: "aws_nitro" });
     });
 
     // @invariant v0.3 §3.6c (2026-10-11): a carried key keeps the id its own DID gave it — never
@@ -1600,14 +1647,14 @@ describe("§3.6c MERGED — the survivor's half of a merge, in one event", () =>
       const elsewhere = fold([...live, bEv("ACTOR_RETIRED", { succeededBy: "did:web:humanos.tech:agent:other", keySuccession }, live.at(-1)!)]);
       expect(checkMergeClaim(merge, { id: ACTOR, actorType: "agent" }, elsewhere)).toMatchObject({ ok: false, reason: "merge_target_invalid" });
       const retired = fold([...live, bEv("ACTOR_RETIRED", { succeededBy: ACTOR, keySuccession }, live.at(-1)!)]);
-      expect(checkMergeClaim(merge, { id: ACTOR, actorType: "user" }, retired)).toMatchObject({ ok: false, reason: "merge_target_invalid" });
+      expect(checkMergeClaim(merge, { id: ACTOR, actorType: "person" }, retired)).toMatchObject({ ok: false, reason: "merge_target_invalid" });
     });
   });
 });
 
 describe("§18 ACCREDITED — a registrar's claim, on the actor's own chain", () => {
   const accredited = (over: Record<string, unknown> = {}) =>
-    (p: ViaEvent) => ev("ACTOR_ACCREDITED", { accreditation: { level: "verified", method: "kyb-registry", registrar: "humanos", verifiedAt: "2026-07-08T11:00:00.000Z", ...over } }, { prev: p });
+    (p: ViaEvent) => ev("ACTOR_ACCREDITED", { accreditation: { level: "verified", method: "kyb_registry", registrar: "humanos", verifiedAt: "2026-07-08T11:00:00.000Z", ...over } }, { prev: p });
 
   /** `chain()` always starts from an AGENT genesis, and an agent may not be accredited — so these
    *  build their own chain from an organization. */
@@ -1622,7 +1669,7 @@ describe("§18 ACCREDITED — a registrar's claim, on the actor's own chain", ()
     const r = foldActorChain(orgChain(accredited()));
     if (!before.ok || !r.ok) throw new Error("fold failed");
     expect(r.subject.accreditation?.level).toBe("verified");
-    expect(r.subject.accreditation?.method).toBe("kyb-registry");
+    expect(r.subject.accreditation?.method).toBe("kyb_registry");
     // a KYB-verified company whose key sits in our KMS is BOTH verified and pop
     expect(r.subject.assurance).toBe(before.subject.assurance);
     expect(r.subject.binding).toBe(before.subject.binding);
@@ -1642,7 +1689,7 @@ describe("§18 ACCREDITED — a registrar's claim, on the actor's own chain", ()
   // claim states about itself. A claim signed before 2026-10-08 may carry one; it is not read.
   it("records the event's signer as the registrar, whatever the claim names", () => {
     const stated = foldActorChain(orgChain(accredited({ registrar: "some-other-registrar" })));
-    const silent = foldActorChain(orgChain((p: ViaEvent) => ev("ACTOR_ACCREDITED", { accreditation: { level: "domain", method: "dns-challenge" } }, { prev: p })));
+    const silent = foldActorChain(orgChain((p: ViaEvent) => ev("ACTOR_ACCREDITED", { accreditation: { level: "domain", method: "dns_challenge" } }, { prev: p })));
     if (!stated.ok || !silent.ok) throw new Error("fold failed");
     const signer = orgChain()[0]!.issuer;
     expect(stated.subject.accreditation?.registrar).toBe(signer);
@@ -1660,10 +1707,10 @@ describe("§18 ACCREDITED — a registrar's claim, on the actor's own chain", ()
 
   // v0.3 §18.2: a withdrawal for cause is a bottom-rung claim with a reason; a re-verification replaces it.
   it("records a withdrawal for cause, and a re-verification replaces it", () => {
-    const withdraw = (p: ViaEvent) => ev("ACTOR_ACCREDITED", { accreditation: { level: "unverified", withdrawn: { reason: "sanctions" } } }, { prev: p });
+    const withdraw = (p: ViaEvent) => ev("ACTOR_ACCREDITED", { accreditation: { level: "unverified", withdrawal: { reason: "sanctions" } } }, { prev: p });
     const out = foldActorChain(orgChain(accredited(), withdraw));
     if (!out.ok) throw new Error(out.reason);
-    expect(out.subject.accreditation).toMatchObject({ level: "unverified", withdrawn: { reason: "sanctions" } });
+    expect(out.subject.accreditation).toMatchObject({ level: "unverified", withdrawal: { reason: "sanctions" } });
     const back = foldActorChain(orgChain(accredited(), withdraw, accredited()));
     if (!back.ok) throw new Error(back.reason);
     expect(back.subject.accreditation?.level).toBe("verified");
@@ -1671,8 +1718,8 @@ describe("§18 ACCREDITED — a registrar's claim, on the actor's own chain", ()
   });
 
   it("refuses a withdrawal above the bottom rung, or with a reason off the list", () => {
-    const above = foldActorChain(orgChain(accredited({ withdrawn: { reason: "fraud" } })));
-    const odd = foldActorChain(orgChain((p: ViaEvent) => ev("ACTOR_ACCREDITED", { accreditation: { level: "unverified", withdrawn: { reason: "bored" } } }, { prev: p })));
+    const above = foldActorChain(orgChain(accredited({ withdrawal: { reason: "fraud" } })));
+    const odd = foldActorChain(orgChain((p: ViaEvent) => ev("ACTOR_ACCREDITED", { accreditation: { level: "unverified", withdrawal: { reason: "bored" } } }, { prev: p })));
     expect(above.ok).toBe(false);
     if (!above.ok) expect(above.reason).toBe("accreditation_invalid");
     expect(odd.ok).toBe(false);
@@ -1681,13 +1728,13 @@ describe("§18 ACCREDITED — a registrar's claim, on the actor's own chain", ()
 
   it("REPLACES wholesale — an accreditation is one coherent statement", () => {
     const r = foldActorChain(orgChain(
-      accredited({ level: "domain", method: "dns-challenge" }),
-      accredited({ level: "verified", method: "kyb-registry" }),
+      accredited({ level: "domain", method: "dns_challenge" }),
+      accredited({ level: "verified", method: "kyb_registry" }),
     ));
     if (!r.ok) throw new Error("fold failed");
     expect(r.subject.accreditation?.level).toBe("verified");
     // not merged: the earlier method is gone, not carried alongside
-    expect(r.subject.accreditation?.method).toBe("kyb-registry");
+    expect(r.subject.accreditation?.method).toBe("kyb_registry");
   });
 
   it("REFUSES an agent — an agent inherits standing, it is never accredited (§18.4)", () => {
@@ -1695,7 +1742,7 @@ describe("§18 ACCREDITED — a registrar's claim, on the actor's own chain", ()
     // affiliation conjunction exists to prevent, arriving by a different door.
     const r = foldActorChain(chain(accredited()));  // genesis() defaults to actorType agent
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.reason).toBe("accreditation_on_agent");
+    if (!r.ok) expect(r.reason).toBe("accreditation_misplaced");
   });
 
   it("refuses a level outside the ladder", () => {
@@ -1706,7 +1753,7 @@ describe("§18 ACCREDITED — a registrar's claim, on the actor's own chain", ()
 
   it("carries a pointer to an EXTERNAL credential rather than re-typing it", () => {
     const r = foldActorChain(orgChain(accredited({
-      method: "eidas-high", registrar: "some-qtsp",
+      method: "eidas_high", registrar: "some-qtsp",
       credential: { id: "urn:eidas:…", digestSRI: "sha256-…", location: "https://qtsp.example/…" },
     })));
     if (!r.ok) throw new Error("fold failed");
@@ -1727,12 +1774,12 @@ describe("the event's own fields", () => {
   });
 
   // §2.0: ALIAS_ADDED says why it aliases in `aliasReason` — `reason` is the event's general one.
-  it("reads an alias's reason from `aliasReason`, beside a general `reason`", () => {
+  it("records an added alias as a channel, whatever the event's `reason` says", () => {
     const g = genesis();
-    const alias = ev("ALIAS_ADDED", { alias: "did:web:humanos.tech:user:old", aliasReason: "merge", reason: "consolidation" }, { prev: g });
+    const alias = ev("ALIAS_ADDED", { alias: "did:web:humanos.tech:user:old", reason: "consolidation" }, { prev: g });
     const r = foldActorChain([g, alias]);
     if (!r.ok) throw new Error(r.reason);
-    expect(r.subject.aliases).toEqual([{ did: "did:web:humanos.tech:user:old", reason: "merge" }]);
+    expect(r.subject.aliases).toEqual([{ did: "did:web:humanos.tech:user:old", reason: "channel" }]);
   });
 
   // §2.0 binds the WRITER: an event written before a field became required still folds with the
@@ -1762,7 +1809,7 @@ describe("POLICY_PUBLISHED in the fold (§5, §21.2)", () => {
         specVersion: VIA_SPEC_VERSION,
         issuer,
         validFrom: `2026-10-${String(i + 10)}T00:00:00.000Z`,
-        credentialSubject: { id: subject, event, previousEvent: prev ? eventChainLink(prev) : null, ...fields },
+        credentialSubject: { id: subject, event, previousEventDigest: prev ? eventChainLink(prev) : null, ...fields },
       } as unknown as ViaEvent);
     });
     return out;
@@ -1789,6 +1836,6 @@ describe("POLICY_PUBLISHED in the fold (§5, §21.2)", () => {
 
   it("refuses a policy on an agent or a person", () => {
     const agent = "did:web:humanos.tech:agent:x";
-    expect(foldActorChain(chain(agent, [genesis("agent"), published(1, {}, agent)]))).toMatchObject({ ok: false, reason: "policy_on_non_organization" });
+    expect(foldActorChain(chain(agent, [genesis("agent"), published(1, {}, agent)]))).toMatchObject({ ok: false, reason: "policy_misplaced" });
   });
 });

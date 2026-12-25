@@ -70,12 +70,16 @@ export const LADDERS: Readonly<Record<string, { levels: readonly string[]; rank:
   "accreditation.level": { levels: ["unverified", "domain", "verified"], rank: "accreditationRank" },
 };
 
+/** §6.4 — the times a rule reads besides an input: text, compared by instant with a date written in the rule. */
+const SCOPED_TIMES: readonly string[] = ["agent.verifiedAt", "agent.runtime.at", "accreditation.verifiedAt"];
+const isScopedTime = (operand: LeftOperand) => SCOPED_TIMES.includes(`${operand.scope}.${operand.path}`);
+
 /** §15.11 — what a ladder takes: an equality, or an order. Never `!=`, `in` or `not_in`: a rung added later between two would pass `>=` and fail the list. */
 const LADDER_OPERATORS: readonly LimitOperator[] = ["==", "<", "<=", ">", ">="];
 
 /** The ladder a condition orders, when its `left` is a ladder's field and its operator an ordering one. */
 function ladderOrdered(condition: LimitCondition, operand: LeftOperand): { levels: readonly string[]; rank: string } | undefined {
-  if (condition.measure !== undefined || !ORDERINGS.includes(condition.operator)) return undefined;
+  if (condition.measure !== undefined || !ORDERINGS.includes(condition.op)) return undefined;
   return LADDERS[`${operand.scope}.${operand.path}`];
 }
 
@@ -188,6 +192,7 @@ const listOf = (value: unknown, kind: InputKind) => `[${(Array.isArray(value) ? 
 /** The kind a condition's `left` has: declared by the tool for an input, read off the value otherwise. */
 function kindFor(condition: LimitCondition, operand: LeftOperand, inputs: JsonSchema | undefined): { kind: InputKind; items?: InputKind; format?: string } {
   if (operand.scope === "params") return inputAt(inputs, operand.path) ?? { kind: "unknown" };
+  if (isScopedTime(operand)) return { kind: "datetime" };
   const sample = Array.isArray(condition.value) ? condition.value[0] : condition.value;
   return { kind: typeof sample === "number" ? "number" : typeof sample === "boolean" ? "boolean" : "text" };
 }
@@ -201,7 +206,7 @@ const FOLDED_OPERATORS: readonly LimitOperator[] = ["==", "!=", "in", "not_in", 
  * not: it measures the value as sent.
  */
 function folded(condition: LimitCondition, operand: LeftOperand, format: string | undefined): boolean {
-  return operand.scope === "params" && format !== undefined && condition.measure === undefined && FOLDED_OPERATORS.includes(condition.operator);
+  return operand.scope === "params" && format !== undefined && condition.measure === undefined && FOLDED_OPERATORS.includes(condition.op);
 }
 
 function conditionExpression(condition: LimitCondition, inputs: JsonSchema | undefined): string {
@@ -233,16 +238,16 @@ function conditionExpression(condition: LimitCondition, inputs: JsonSchema | und
   const item = (name: string) => (fold && answer ? `lowerTrim(${name})` : name);
 
   let comparison: string;
-  const test = TEXT_TESTS[condition.operator];
+  const test = TEXT_TESTS[condition.op];
   if (condition.measure) {
     // A length or a count is a whole number, and `size()` answers an int.
-    comparison = `size(${left.ref}) ${condition.operator} ${Math.trunc(Number(condition.value))}`;
+    comparison = `size(${left.ref}) ${condition.op} ${Math.trunc(Number(condition.value))}`;
   } else {
-    switch (condition.operator) {
+    switch (condition.op) {
       case "in":
       case "not_in": {
         const held = fold && answer ? `${values()}.exists(v, ${value} == ${item("v")})` : `${value} in ${values()}`;
-        comparison = condition.operator === "in" ? held : `!(${held})`;
+        comparison = condition.op === "in" ? held : `!(${held})`;
         break;
       }
       case "starts_with":
@@ -255,7 +260,7 @@ function conditionExpression(condition: LimitCondition, inputs: JsonSchema | und
         break;
       default: {
         const ladder = ladderOrdered(condition, operand);
-        comparison = ladder ? `${ladder.rank}(${left.ref}) ${condition.operator} ${ladder.rank}(${one()})` : `${value} ${condition.operator} ${one()}`;
+        comparison = ladder ? `${ladder.rank}(${left.ref}) ${condition.op} ${ladder.rank}(${one()})` : `${value} ${condition.op} ${one()}`;
       }
     }
   }
@@ -281,7 +286,7 @@ function onAgentDid(condition: LimitCondition): boolean {
 function oneValueList(condition: LimitCondition): boolean {
   return (
     !!condition &&
-    (condition.operator === "in" || condition.operator === "not_in") &&
+    (condition.op === "in" || condition.op === "not_in") &&
     condition.right === undefined &&
     condition.measure === undefined &&
     Array.isArray(condition.value) &&
@@ -296,7 +301,7 @@ function oneValueList(condition: LimitCondition): boolean {
  * allows an exception no other form. Anything else is returned as it came.
  */
 export function signedConditions(conditions: LimitCondition[]): LimitCondition[] {
-  return conditions.map((c) => (oneValueList(c) ? { ...c, operator: c.operator === "in" ? ("==" as const) : ("!=" as const), value: (c.value as unknown[])[0] } : c));
+  return conditions.map((c) => (oneValueList(c) ? { ...c, op: c.op === "in" ? ("==" as const) : ("!=" as const), value: (c.value as unknown[])[0] } : c));
 }
 
 /**
@@ -332,7 +337,7 @@ const isScalar = (v: unknown) => typeof v === "string" || typeof v === "boolean"
 
 /** What a value must be for an operator over a kind; a sentence when it is not, else null. */
 function valueIssue(condition: LimitCondition, kind: InputKind, items: InputKind | undefined): string | null {
-  const { operator, value } = condition;
+  const { op, value } = condition;
   const fits = (v: unknown, of: InputKind) =>
     of === "number" || of === "integer" ? typeof v === "number" && Number.isFinite(v) && (of === "number" || Number.isInteger(v))
     : of === "boolean" ? typeof v === "boolean"
@@ -342,14 +347,14 @@ function valueIssue(condition: LimitCondition, kind: InputKind, items: InputKind
     : isScalar(v);
   if (condition.measure) return Number.isInteger(value) && (value as number) >= 0 ? null : "a length or a count is compared with a whole number";
   const of = kind === "list" ? (items ?? "unknown") : kind;
-  const many = operator === "in" || operator === "not_in" || LIST_OPERATORS.includes(operator);
-  const anyOf = operator in TEXT_TESTS;
-  if (many) return Array.isArray(value) && value.length > 0 && value.every((v) => fits(v, of)) ? null : `\`${operator}\` takes a list of values of the input's kind`;
+  const many = op === "in" || op === "not_in" || LIST_OPERATORS.includes(op);
+  const anyOf = op in TEXT_TESTS;
+  if (many) return Array.isArray(value) && value.length > 0 && value.every((v) => fits(v, of)) ? null : `\`${op}\` takes a list of values of the input's kind`;
   if (anyOf) {
     const texts = Array.isArray(value) ? value : [value];
-    return texts.length > 0 && texts.every((v) => typeof v === "string" && v.length > 0) ? null : `\`${operator}\` takes a text, or a list of them`;
+    return texts.length > 0 && texts.every((v) => typeof v === "string" && v.length > 0) ? null : `\`${op}\` takes a text, or a list of them`;
   }
-  return fits(value, of) ? null : `\`${operator}\` takes one value of the input's kind`;
+  return fits(value, of) ? null : `\`${op}\` takes one value of the input's kind`;
 }
 
 /** §15.4 — what a condition on `agent.did` may be compared with: a DID is named, never ordered. */
@@ -365,9 +370,9 @@ const AGENT_DID_OPERATORS: readonly LimitOperator[] = ["==", "!=", "in", "not_in
 export function agentConditionIssue(condition: LimitCondition, conditions: number): string | null {
   const operand = condition && typeof condition.left === "string" ? parseOperand(condition.left) : null;
   if (!operand || operand.scope !== "agent" || operand.path !== "did") return null;
-  if (!AGENT_DID_OPERATORS.includes(condition.operator)) return `\`${condition.operator}\` does not compare an agent's DID: it takes \`in\`, \`not_in\`, \`==\` or \`!=\``;
+  if (!AGENT_DID_OPERATORS.includes(condition.op)) return `\`${condition.op}\` does not compare an agent's DID: it takes \`in\`, \`not_in\`, \`==\` or \`!=\``;
   if (conditions <= 1) return null;
-  if (condition.operator !== "in") return `an exception names the agents that get it — \`in\`, never \`${condition.operator}\`, beside other conditions`;
+  if (condition.op !== "in") return `an exception names the agents that get it — \`in\`, never \`${condition.op}\`, beside other conditions`;
   if (condition.right !== undefined) return "an exception names the agents that get it in the rule itself, never by a check's answer";
   return null;
 }
@@ -420,9 +425,9 @@ export function ruleIssues(rule: LimitRule, place: RulePlace): string[] {
       issues.push(bare ? `${at}: an input is written by its bare name, \`${bare}\`; \`params.\` is only for an input named ${RULE_SCOPES.join(", ")}` : `${at}: \`left\` names nothing`);
       continue;
     }
-    const gone = GONE_OPERATORS[c.operator as string];
+    const gone = GONE_OPERATORS[c.op as string];
     if (gone) {
-      issues.push(`${at}: \`${c.operator}\` is gone: a condition on a list's items is written with \`[]\` on \`left\` and \`${gone}\``);
+      issues.push(`${at}: \`${c.op}\` is gone: a condition on a list's items is written with \`[]\` on \`left\` and \`${gone}\``);
       continue;
     }
     // §15.11 — a key's runtime is read as the record writes it.
@@ -432,11 +437,11 @@ export function ruleIssues(rule: LimitRule, place: RulePlace): string[] {
     }
     // §15.11 — one meaning signs one rule.
     if (oneValueList(c)) {
-      issues.push(`${at}: \`${c.operator}\` with one value is written \`${c.operator === "in" ? "==" : "!="}\``);
+      issues.push(`${at}: \`${c.op}\` with one value is written \`${c.op === "in" ? "==" : "!="}\``);
       continue;
     }
-    if (c.measure === undefined && LADDERS[`${operand.scope}.${operand.path}`] && !LADDER_OPERATORS.includes(c.operator)) {
-      issues.push(`${at}: a ladder takes \`==\`, \`<\`, \`<=\`, \`>\` and \`>=\`, never \`${c.operator}\``);
+    if (c.measure === undefined && LADDERS[`${operand.scope}.${operand.path}`] && !LADDER_OPERATORS.includes(c.op)) {
+      issues.push(`${at}: a ladder takes \`==\`, \`<\`, \`<=\`, \`>\` and \`>=\`, never \`${c.op}\``);
       continue;
     }
     if ((c.value === undefined) === (c.right === undefined)) issues.push(`${at}: carries a \`value\` or a \`right\`, and only one`);
@@ -465,26 +470,27 @@ export function ruleIssues(rule: LimitRule, place: RulePlace): string[] {
     if (c.measure !== undefined) {
       const measured = c.measure === "length" ? kind === "text" : c.measure === "count" ? kind === "list" : false;
       if (!measured) issues.push(`${at}: \`measure\` is \`length\` of a text or \`count\` of a list`);
-      else if (!COMPARISONS.includes(c.operator)) issues.push(`${at}: a length or a count takes a number comparison`);
+      else if (!COMPARISONS.includes(c.op)) issues.push(`${at}: a length or a count takes a number comparison`);
     } else {
       const allowed =
-        operand.scope !== "params" ? SCOPED_OPERATORS
+        isScopedTime(operand) ? OPERATORS_BY_KIND.datetime
+        : operand.scope !== "params" ? SCOPED_OPERATORS
         : kind === "list" ? (items === "unknown" || items === "object" || items === "list" || items === undefined ? [] : LIST_OPERATORS)
         : OPERATORS_BY_KIND[kind];
-      if (!allowed.includes(c.operator)) issues.push(`${at}: \`${c.operator}\` is not an operator for ${kind === "unknown" ? "an input of no declared kind" : `the kind ${kind}`}`);
+      if (!allowed.includes(c.op)) issues.push(`${at}: \`${c.op}\` is not an operator for ${isScopedTime(operand) ? "a time" : kind === "unknown" ? "an input of no declared kind" : `the kind ${kind}`}`);
     }
     const ladder = ladderOrdered(c, operand);
     if (ladder && c.right === undefined && !ladder.levels.includes(c.value as string)) {
-      issues.push(`${at}: \`${c.operator}\` compares a place on the ladder ${ladder.levels.join(" < ")}, and ${JSON.stringify(c.value)} is not on it`);
+      issues.push(`${at}: \`${c.op}\` compares a place on the ladder ${ladder.levels.join(" < ")}, and ${JSON.stringify(c.value)} is not on it`);
       continue;
     }
     if (c.right === undefined && c.value !== undefined) {
-      const wrong = operand.scope === "params" ? valueIssue(c, kind, items) : valueIssue(c, "unknown", undefined);
+      const wrong = operand.scope === "params" ? valueIssue(c, kind, items) : valueIssue(c, isScopedTime(operand) ? "datetime" : "unknown", undefined);
       if (wrong) issues.push(`${at}: ${wrong}`);
       // §15.11 — an email or a host name is compared trimmed: a value of spaces alone would be the empty text,
       // which every text starts with, ends with and contains.
-      else if (folded(c, operand, format) && c.operator in TEXT_TESTS && (Array.isArray(c.value) ? c.value : [c.value]).some((v) => typeof v === "string" && lowerTrim(v) === "")) {
-        issues.push(`${at}: \`${c.operator}\` takes a text that is more than spaces`);
+      else if (folded(c, operand, format) && c.op in TEXT_TESTS && (Array.isArray(c.value) ? c.value : [c.value]).some((v) => typeof v === "string" && lowerTrim(v) === "")) {
+        issues.push(`${at}: \`${c.op}\` takes a text that is more than spaces`);
       }
     }
   }

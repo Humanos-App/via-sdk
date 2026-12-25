@@ -45,14 +45,14 @@ const policy = (entry: Partial<PolicyTool> = {}): LimitsPolicy => ({
   type: "VIAPolicy",
   version: 4,
   default: "deny",
-  tools: { [TOOL]: { effect: "allow", digest: HASH, consent: "session", rules: [rule([{ left: "amount", operator: "<=", value: 100 }], "mandate")], ...entry } },
+  tools: { [TOOL]: { effect: "allow", digest: HASH, consent: "session", rules: [rule([{ left: "amount", op: "<=", value: 100 }], "mandate")], ...entry } },
 });
 const pinning = (params: Record<string, unknown>, grantor = MARIA): PresentedLimits => {
   const pinned = exactCallConditions(params);
   if ("issue" in pinned) throw new Error(pinned.issue);
   const limits: MandateLimits = {
     description: { text: "Send 250 to João", lang: "en", author: "agent" },
-    maxExecutions: 1,
+    maxCalls: 1,
     tools: { [TOOL]: { digest: HASH, rules: pinned.rules.map((c) => rule(c)) } },
   };
   return { id: "urn:via:credential:m1", grantor, limits };
@@ -126,27 +126,27 @@ describe("whose approval counts, by what the policy says of the tool (§15.5, §
 describe("the rules that pin one call (§15.6)", () => {
   it("writes one rule of equality for each value the call carries, at any depth", () => {
     expect(exactCallConditions({ amount: 250, to: { iban: "PT50" } })).toEqual({
-      rules: [[{ left: "amount", operator: "==", value: 250 }], [{ left: "to.iban", operator: "==", value: "PT50" }]],
+      rules: [[{ left: "amount", op: "==", value: 250 }], [{ left: "to.iban", op: "==", value: "PT50" }]],
     });
   });
 
   it("pins a list by its items, both ways, and their number", () => {
     expect(exactCallConditions({ tags: ["rent", "may"] })).toEqual({
       rules: [
-        [{ left: "tags[]", operator: "in", value: ["rent", "may"] }],
-        [{ left: "tags", operator: "includes_all", value: ["rent", "may"] }],
-        [{ left: "tags", operator: "==", value: 2, measure: "count" }],
+        [{ left: "tags[]", op: "in", value: ["rent", "may"] }],
+        [{ left: "tags", op: "includes_all", value: ["rent", "may"] }],
+        [{ left: "tags", op: "==", value: 2, measure: "count" }],
       ],
     });
     // §15.11 — one item is an equality, as the issuer signs it; an empty list is pinned by its number alone.
     expect(exactCallConditions({ tags: ["rent"] })).toEqual({
       rules: [
-        [{ left: "tags[]", operator: "==", value: "rent" }],
-        [{ left: "tags", operator: "includes_all", value: ["rent"] }],
-        [{ left: "tags", operator: "==", value: 1, measure: "count" }],
+        [{ left: "tags[]", op: "==", value: "rent" }],
+        [{ left: "tags", op: "includes_all", value: ["rent"] }],
+        [{ left: "tags", op: "==", value: 1, measure: "count" }],
       ],
     });
-    expect(exactCallConditions({ tags: [] })).toEqual({ rules: [[{ left: "tags", operator: "==", value: 0, measure: "count" }]] });
+    expect(exactCallConditions({ tags: [] })).toEqual({ rules: [[{ left: "tags", op: "==", value: 0, measure: "count" }]] });
   });
 
   // @refusal
@@ -159,9 +159,9 @@ describe("the rules that pin one call (§15.6)", () => {
 
   // @invariant a rule passes when any of its conditions holds: a pin beside another condition is a way out.
   it("does not count a pin written beside another condition in the same rule", () => {
-    const loose = [rule([{ left: "amount", operator: "==", value: 250 }, { left: "amount", operator: "<=", value: 100000 }])];
+    const loose = [rule([{ left: "amount", op: "==", value: 250 }, { left: "amount", op: "<=", value: 100000 }])];
     expect(unpinnedInput(loose, { amount: 250 })).toBe("amount");
-    expect(unpinnedInput([rule([{ left: "amount", operator: "==", value: 250 }])], { amount: 250 })).toBeNull();
+    expect(unpinnedInput([rule([{ left: "amount", op: "==", value: 250 }])], { amount: 250 })).toBeNull();
   });
 
   it("decides a call with a pinned list, and refuses one whose list differs", async () => {

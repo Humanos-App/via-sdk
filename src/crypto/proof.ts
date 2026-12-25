@@ -16,7 +16,7 @@ export type ProofPurpose = "assertionMethod" | "authentication";
  * change here can't drift a hand-maintained mirror, because there is none.
  *
  * v0.3 extends the v0.2 set with the actor-scoped lifecycle (v0.3 §3.4), key management and the
- * two-phase execution outcomes; `EXPIRE`/`EXHAUST` came the other way, from v0.2 §19.
+ * two-phase execution outcomes; `EXHAUST` came the other way, from v0.2 §19.
  */
 export const EVENT_TYPES = [
   "ISSUE",
@@ -25,7 +25,7 @@ export const EVENT_TYPES = [
   "STAMP",
   "REVOKE",
   // Terminal by the mandate's own signed limits; actor = platform (observer, not authority).
-  // EXHAUST (§19 Bounded-Use): the last `maxExecutions` use was spent — not REVOKE (which asserts
+  // EXHAUST (§19 Bounded-Use): the last `maxCalls` use was spent — not REVOKE (which asserts
   // "withdrawn" about a mandate used exactly as agreed). A mandate past `validUntil` gets no event (4.6).
   "EXHAUST",
   "CANCEL",
@@ -39,8 +39,8 @@ export const EVENT_TYPES = [
   // v0.3 §2.1 two-phase outcomes — the execution result after a
   // VERIFICATION_APPROVED decision (agent-attested, gateway-signed).
   // CREDENTIAL-scoped: they name a credential URN, never an actor DID.
-  "ACTION_COMPLETED",
-  "ACTION_FAILED",
+  "CALL_COMPLETED",
+  "CALL_FAILED",
   // v0.3 §3.4 — the ACTOR-SCOPED lifecycle taxonomy (subject = the actor DID,
   // not a credential URN). Lifecycle-only: per-action and per-boot facts stay
   // off the actor chain (v0.3 §2/§9.5).

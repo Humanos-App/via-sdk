@@ -44,9 +44,10 @@ export interface DidDocument {
   "@context": string[];
   id: string;
   controller?: string;
-  verificationMethod: VerificationMethod[];
-  authentication: string[];
-  assertionMethod: string[];
+  verificationMethod?: VerificationMethod[];
+  /** Absent on a document that lists no key: a retired actor signs nothing. */
+  authentication?: string[];
+  assertionMethod?: string[];
 }
 
 export interface BuildDidDocumentInput {
@@ -87,7 +88,7 @@ export function buildDidDocument(input: BuildDidDocumentInput): DidDocument {
 }
 
 export function findVerificationMethod(doc: DidDocument, vmId: string): VerificationMethod | undefined {
-  return doc.verificationMethod.find((vm) => vm.id === vmId);
+  return doc.verificationMethod?.find((vm) => vm.id === vmId);
 }
 
 export function isAuthorizedFor(
@@ -95,7 +96,7 @@ export function isAuthorizedFor(
   vmId: string,
   purpose: "assertionMethod" | "authentication",
 ): boolean {
-  return doc[purpose].includes(vmId);
+  return doc[purpose]?.includes(vmId) ?? false;
 }
 
 /**

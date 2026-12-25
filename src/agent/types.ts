@@ -37,24 +37,24 @@ export interface RuntimeAttestation {
    *
    * Deliberately NOT `validFrom` (considered 2026-10-07, when `expiresAt` became `validUntil`). It is
    * when the environment was CHECKED, the family of `verifiedAt` — rules read it as
-   * `agent.runtimeAt` beside `agent.verifiedAt`. `validFrom` is when a signed statement was made,
-   * and the event carrying this attestation has one of its own with a different value: a `MERGED`
+   * `agent.runtime.at` beside `agent.verifiedAt`. `validFrom` is when a signed statement was made,
+   * and the event carrying this attestation has one of its own with a different value: a `ACTOR_MERGED`
    * signed in October carries a runtime attested in March.
    */
   at: string;
-  /** The mechanism that produced it (`nitro`, `sev-snp`, `tdx`, `app-attest`, `play-integrity`, `tpm`). */
+  /** The mechanism that produced it (`nitro`, `sev_snp`, `tdx`, `app_attest`, `play_integrity`, `tpm`). */
   mechanism?: string;
   /** SHA-256 of the matched pinned root's DER, hex — the anchor the environment chained to. */
-  rootFingerprint?: string | null;
+  rootFingerprint?: string;
   /** The image identifier whose expected measurement matched (`tee` only). */
   measurementId?: string;
-  /** SRI chain-link of the event carrying the raw attestation. Evidence by reference (§9.4). */
-  event?: string;
+  /** The digest of the event carrying the raw attestation: evidence by reference. */
+  eventDigest?: string;
 }
 /** How the key is held. */
 export type Binding = "self" | "custodial" | "attested";
 /** The pinned trust anchor confinement chained to. */
-export type Root = "aws-nitro" | "fido" | (string & {});
+export type Root = "aws_nitro" | "fido" | (string & {});
 
 export const ASSURANCE_RANK: Record<Assurance, number> = { pop: 1, device: 2, hardware: 3 };
 export const BINDINGS: readonly Binding[] = ["self", "custodial", "attested"];
@@ -82,13 +82,12 @@ export type AgentReasonCode =
   | "pop_replayed"
   | "nonce_expired"
   | "aud_mismatch"
-  | "action_hash_mismatch"
+  | "call_digest_mismatch"
   | "custody_reference_invalid"
   | "attestation_chain_invalid"
   | "attestation_key_mismatch"
   | "attestation_nonce_invalid"
   | "attestation_pcr_mismatch"
-  | "attestation_stale"
   | "root_not_accepted"
   | "agent_assurance_insufficient"
   | "agent_binding_insufficient";
@@ -139,12 +138,10 @@ export interface BoundKey {
   binding: Binding;
   root?: Root;
   custodyRef?: CustodyRef | null;
-  /** Seconds; the mandate's re-attest window (§16.4, A8), set by its author at issuance — never by registration. */
-  maxAttestationStaleness?: number;
   /**
    * When registration locked the rung (principle P-B). ON THE WIRE this is an ISO-8601 string —
    * v0.3 §16.4. A NUMBER (epoch ms) is what a registration result carries, so both are accepted
-   * here and normalized through {@link boundKeyVerifiedAtMs}.
+   * here and normalized through {@link instantText}.
    */
   verifiedAt: string | number;
   /**
@@ -188,9 +185,9 @@ export interface RegistrationEvidenceRecord {
  */
 export type ConfinementEvidence =
   | { type: "none" } // REFUSED since 2026-10-14 (`pop_invalid`): it proves nothing; chains that recorded it read as written
-  | { type: "device-self"; proof: string; nonExportable?: boolean; note?: string } // -> pop/self (a CLAIM is not evidence)
+  | { type: "device_self"; proof: string; nonExportable?: boolean; note?: string } // -> pop/self (a CLAIM is not evidence)
   | { type: "custody"; ref: CustodyRef; proof: string } // -> pop/custodial (oracle upgrades the BINDING, not the rung)
-  | { type: "attestation-eat"; docB64: string; proof?: string } // COSE_Sign1 -> hardware/attested (nitro); unpinned -> pop/self, with `proof`
+  | { type: "attestation_eat"; docB64: string; proof?: string } // COSE_Sign1 -> hardware/attested (nitro); unpinned -> pop/self, with `proof`
   | { type: "webauthn"; attestationObjectB64: string; clientDataJSONB64: string; proof?: string }; // -> hardware/attested (fido); unpinned -> pop/self, with `proof`
 
 /** The output of validating evidence — a `BoundKey` on success, or a deny reason (§16.5). */
@@ -222,12 +219,11 @@ export interface NitroCa {
 }
 
 /**
- * `verifiedAt` as epoch ms, whichever encoding the entry carries — the ISO string on the wire or
- * the number a registration result carries. NaN for a string that does not parse, which the
- * A8 staleness check then treats as "no usable freshness" (a comparison with NaN is false, so an
- * entry with a re-attest window and an unreadable instant is denied as stale).
+ * An instant as VIA writes it: RFC 3339 in UTC with milliseconds (v0.4 §6.4), from a text or the epoch milliseconds a
+ * registration result carries. Undefined when absent or unreadable, so a rule on it does not hold.
  */
-export function boundKeyVerifiedAtMs(bk: Pick<BoundKey, "verifiedAt">): number {
-  return typeof bk.verifiedAt === "number" ? bk.verifiedAt : Date.parse(bk.verifiedAt);
+export function instantText(at: string | number | undefined): string | undefined {
+  if (at === undefined) return undefined;
+  const ms = typeof at === "number" ? at : Date.parse(at);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
 }
-

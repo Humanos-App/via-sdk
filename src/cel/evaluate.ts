@@ -140,7 +140,7 @@ function resolveRef(ref: string, ctx: Record<string, unknown>): unknown {
  *
  * So throwing is the whole fix: `evaluateCel` catches it as `result: "error"`, a caller denies on
  * anything that is not `pass`, and the verifier reports the rule. That is the same fail-closed
- * reading the fold already takes on an unknown rung (`invalid_assurance`).
+ * reading the fold already takes on an unknown rung (`assurance_invalid`).
  */
 const rank = (table: Record<string, number>, fn: string, inner: string, ctx: Record<string, unknown>): string => {
   const v = resolveAssuranceArg(inner, ctx);

@@ -1,7 +1,7 @@
 /** v0.4 §15 — one agent tool call under a v0.4 policy: the proof, the policy's limits, a §15.2 mandate, the reviewer. */
 import { beforeAll, describe, expect, it } from "vitest";
 import {
-  actionHash,
+  callDigest,
   buildLimitsMandate,
   buildLimitsVerificationEvent,
   buildLimitsOutcomeEvent,
@@ -13,7 +13,7 @@ import {
   generateEd25519Key,
   generateP256Key,
   jwkThumbprint,
-  limitsActionHash,
+  limitsCallDigest,
   policyDigest,
   projectAccreditation,
   reviewMandateRequest,
@@ -55,15 +55,15 @@ const policyOf = (over: Partial<LimitsPolicy["tools"][string]> = {}): LimitsPoli
   version: 5,
   default: "deny",
   tools: {
-    [TOOL]: { effect: "mandate", digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: "amount", operator: "<=", value: 5000 }], REFUND.inputSchema)], approvers: [ANA], ...over },
+    [TOOL]: { effect: "mandate", digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: "amount", op: "<=", value: 5000 }], REFUND.inputSchema)], approvers: [ANA], ...over },
     "stripe/list_refunds": { effect: "allow", digest: toolDefinitionDigest(LIST) },
   },
 });
 const versionOf = (content: LimitsPolicy) => ({ content, policyDigest: policyDigest(content as never) });
 const limits = (over: Partial<MandateLimits> = {}): MandateLimits => ({
   description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "agent" },
-  maxExecutions: 1,
-  tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: "amount", operator: "<=", value: 120 }], REFUND.inputSchema)] } },
+  maxCalls: 1,
+  tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: "amount", op: "<=", value: 120 }], REFUND.inputSchema)] } },
   ...over,
 });
 
@@ -74,7 +74,7 @@ const sign = (body: ViaMandateCredential) => stampMandate(body, { privateKey: HU
 const issue = (over: Partial<Parameters<typeof buildLimitsMandate>[0]> = {}) =>
   sign(
     buildLimitsMandate(
-      { subjectOrg: ORG, grantor: ANA, authorizedDIDs: [VERIFIER], authorizedAgents: [keyOf(supportKey)], limits: limits(), review: { verdict: "unavailable" }, validFrom: "2026-01-01T00:00:00.000Z", ...over },
+      { subjectOrg: ORG, grantor: ANA, authorizedDids: [VERIFIER], authorizedAgents: [keyOf(supportKey)], limits: limits(), review: { verdict: "unavailable" }, validFrom: "2026-01-01T00:00:00.000Z", ...over },
       { definition: (tool) => DEFS[tool] ?? null },
     ),
   );
@@ -84,7 +84,7 @@ beforeAll(async () => {
   mandate = issue();
 });
 
-const popFor = (hash: string) => buildPoP({ cnf: { jkt: jwkThumbprint(supportKey.publicJwk) }, aud: VERIFIER, nonce: "n-1", iat: 1, action_hash: hash }, supportKey.privateJwk);
+const popFor = (hash: string) => buildPoP({ cnf: { jkt: jwkThumbprint(supportKey.publicJwk) }, aud: VERIFIER, nonce: "n-1", iat: 1, call_digest: hash }, supportKey.privateJwk);
 let loads: string[];
 const deps = (over: Partial<LimitsCallDeps> = {}, presented: ViaMandateCredential = mandate): LimitsCallDeps => ({
   verifier: { did: VERIFIER },
@@ -102,12 +102,12 @@ const held = (tool: string) => toolDefinitionDigest(DEFS[tool]!);
 const underPolicy = async (tool: string, params: Record<string, unknown>, over: Partial<LimitsCallDeps> = {}) => {
   loads = [];
   const toolDigest = held(tool);
-  return verifyLimitsCall({ agentDid: SUPPORT, policy: POLICY_URN, pop: await popFor(limitsActionHash({ policy: POLICY_URN }, tool, params, toolDigest)), tool, params, toolDigest }, deps(over));
+  return verifyLimitsCall({ agentDid: SUPPORT, policy: POLICY_URN, pop: await popFor(limitsCallDigest({ policy: POLICY_URN }, tool, params, toolDigest)), tool, params, toolDigest }, deps(over));
 };
 const underMandate = async (params: Record<string, unknown>, over: Partial<LimitsCallDeps> = {}, presented: ViaMandateCredential = mandate, tool = TOOL, toolDigest = held(tool)) => {
   loads = [];
   return verifyLimitsCall(
-    { agentDid: SUPPORT, mandate: presented.id, pop: await popFor(limitsActionHash({ mandate: presented.id }, tool, params, toolDigest)), tool, params, toolDigest },
+    { agentDid: SUPPORT, mandate: presented.id, pop: await popFor(limitsCallDigest({ mandate: presented.id }, tool, params, toolDigest)), tool, params, toolDigest },
     deps(over, presented),
   );
 };
@@ -117,17 +117,17 @@ describe("a v0.4 mandate (§15.2, §15.7)", () => {
   it("is marked 0.4, lists its tools, and carries no action and no enforcement", () => {
     expect(mandate.specVersion).toBe("0.4");
     const m = mandate.credentialSubject.mandate;
-    expect(m).toMatchObject({ grantor: ANA, maxExecutions: 1, review: { verdict: "unavailable" }, extensions: ["maxExecutions"] });
+    expect(m).toMatchObject({ grantor: ANA, maxCalls: 1, review: { verdict: "unavailable" } });
     expect(Object.keys(m.tools!)).toEqual([TOOL]);
     expect(m).not.toHaveProperty("action");
     expect(m).not.toHaveProperty("enforcement");
   });
 
   // @invariant §15.2 (2026-12-18): no `scope`, no `context` box. Who may use it, and the agents it binds, sit directly in it.
-  it("carries no `scope` and no `context`: `authorizedDIDs` and `authorizedAgents` sit directly in the mandate", () => {
+  it("carries no `scope` and no `context`: `authorizedDids` and `authorizedAgents` sit directly in the mandate", () => {
     const m = mandate.credentialSubject.mandate;
-    expect(Object.keys(m).sort()).toEqual(["authorizedAgents", "authorizedDIDs", "description", "extensions", "grantor", "maxExecutions", "review", "tools"]);
-    expect(m.authorizedDIDs).toEqual([VERIFIER]);
+    expect(Object.keys(m).sort()).toEqual(["authorizedAgents", "authorizedDids", "description", "grantor", "maxCalls", "review", "tools"]);
+    expect(m.authorizedDids).toEqual([VERIFIER]);
     // An agent is named by its DID and, where the mandate pins one, its key: no fact of the key is copied, and no window.
     expect(m.authorizedAgents).toEqual([{ did: SUPPORT }]);
     expect(issue({ authorizedAgents: [{ did: SUPPORT, keyId: `${SUPPORT}#key-2`, maxAttestationStaleness: 60 } as never] }).credentialSubject.mandate.authorizedAgents).toEqual([{ did: SUPPORT, keyId: `${SUPPORT}#key-2` }]);
@@ -152,7 +152,7 @@ describe("a v0.4 mandate (§15.2, §15.7)", () => {
   });
 
   it("is not built with limits that could not be signed, or with no agent", () => {
-    expect(() => issue({ limits: limits({ maxExecutions: undefined as never }) })).toThrow(/maxExecutions/);
+    expect(() => issue({ limits: limits({ maxCalls: undefined as never }) })).toThrow(/maxCalls/);
     expect(() => issue({ limits: limits({ tools: {} }) })).toThrow(/lists no tool/);
     expect(() => issue({ authorizedAgents: [] })).toThrow(/binds an agent/);
   });
@@ -171,13 +171,13 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     expect(await underPolicy(TOOL, { amount: 100 })).toMatchObject({ decision: "deny", reason: "mandate_required", tool: TOOL, approvers: [ANA], policy: POLICY_URN });
     loads = [];
     const unknown = "urn:via:credential:unknown";
-    const r = await verifyLimitsCall({ agentDid: SUPPORT, mandate: unknown, pop: await popFor(limitsActionHash({ mandate: unknown }, TOOL, { amount: 1 }, held(TOOL))), tool: TOOL, params: { amount: 1 }, toolDigest: held(TOOL) }, deps());
+    const r = await verifyLimitsCall({ agentDid: SUPPORT, mandate: unknown, pop: await popFor(limitsCallDigest({ mandate: unknown }, TOOL, { amount: 1 }, held(TOOL))), tool: TOOL, params: { amount: 1 }, toolDigest: held(TOOL) }, deps());
     expect(r).toMatchObject({ decision: "deny", reason: "mandate_not_found", policy: POLICY_URN });
   });
 
   it("allows a call within both limits on the mandate's chain, and says the reviewer gave no answer", async () => {
     const r = await underMandate({ amount: 100 });
-    expect(r).toMatchObject({ decision: "allow", credentialId: mandate.id, review: { verdict: "unavailable" }, actionHash: limitsActionHash({ mandate: mandate.id }, TOOL, { amount: 100 }, held(TOOL)) });
+    expect(r).toMatchObject({ decision: "allow", credentialId: mandate.id, review: { verdict: "unavailable" }, callDigest: limitsCallDigest({ mandate: mandate.id }, TOOL, { amount: 100 }, held(TOOL)) });
     expect(r.evaluations).toEqual([
       { in: "policy", tool: TOOL, expression: '"amount" in params && params.amount <= 5000.0', passed: true },
       { in: "mandate", tool: TOOL, expression: '"amount" in params && params.amount <= 120.0', passed: true },
@@ -199,7 +199,7 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     const callOf = async (tool: string, policy: LimitsPolicy) => {
       let looked = 0;
       const result = await verifyLimitsCall(
-        { agentDid: SUPPORT, policy: POLICY_URN, pop: await popFor(limitsActionHash({ policy: POLICY_URN }, tool, {}, digest)), tool, params: {}, toolDigest: digest },
+        { agentDid: SUPPORT, policy: POLICY_URN, pop: await popFor(limitsCallDigest({ policy: POLICY_URN }, tool, {}, digest)), tool, params: {}, toolDigest: digest },
         deps({ policy: versionOf(policy), toolDefinition: () => (looked++, null) }),
       );
       return { result, looked };
@@ -218,7 +218,7 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     const other = "urn:via:policy:another";
     const params = { limit: 5 };
     const r = await verifyLimitsCall(
-      { agentDid: SUPPORT, policy: other, pop: await popFor(limitsActionHash({ policy: other }, "stripe/list_refunds", params, held("stripe/list_refunds"))), tool: "stripe/list_refunds", params, toolDigest: held("stripe/list_refunds") },
+      { agentDid: SUPPORT, policy: other, pop: await popFor(limitsCallDigest({ policy: other }, "stripe/list_refunds", params, held("stripe/list_refunds"))), tool: "stripe/list_refunds", params, toolDigest: held("stripe/list_refunds") },
       deps(),
     );
     expect(r).toMatchObject({ decision: "deny", reason: "pop_invalid" });
@@ -241,16 +241,16 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     expect(await underMandate({ amount: 100 }, {}, sign(hollow))).toMatchObject({ decision: "deny", reason: "consent_invalid" });
   });
 
-  // A mandate a pre-release build signed keeps the `context` box, and is read as it was written.
-  it("still reads a v0.4 mandate signed with the `context` box", async () => {
+  // @refusal §15.2: nothing reads the earlier `scope` label and `context` box.
+  it("refuses a mandate signed with the `context` box as `consent_invalid`", async () => {
     const before = structuredClone(mandate);
     delete (before as { proof?: unknown }).proof;
-    const m = before.credentialSubject.mandate;
+    const m = before.credentialSubject.mandate as unknown as Record<string, unknown>;
     m.scope = "humanos.agent.tools";
-    m.context = { authorizedDIDs: m.authorizedDIDs!, authorizedAgents: m.authorizedAgents as never };
-    delete m.authorizedDIDs;
+    m.context = { authorizedDids: m.authorizedDids, authorizedAgents: m.authorizedAgents };
+    delete m.authorizedDids;
     delete m.authorizedAgents;
-    expect(await underMandate({ amount: 100 }, {}, sign(before))).toMatchObject({ decision: "allow", credentialId: mandate.id });
+    expect(await underMandate({ amount: 100 }, {}, sign(before))).toMatchObject({ decision: "deny", reason: "consent_invalid" });
   });
 
   // The tool's own inputs are the params: one named `action` is an input, not v0.3's discriminator.
@@ -269,23 +269,23 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
   // @invariant §15.3: a call names the definition it was made from, under the agent's own signature.
   it("refuses a call that names no definition, and a proof made over another one", async () => {
     const params = { amount: 100 };
-    const none = await verifyLimitsCall({ agentDid: SUPPORT, mandate: mandate.id, pop: await popFor(actionHash(mandate.id, TOOL, params)), tool: TOOL, params } as never, deps());
+    const none = await verifyLimitsCall({ agentDid: SUPPORT, mandate: mandate.id, pop: await popFor(callDigest(mandate.id, TOOL, params)), tool: TOOL, params } as never, deps());
     expect(none).toMatchObject({ decision: "deny", reason: "tool_changed", detail: "the call names no definition of the tool", policy: POLICY_URN });
     // The proof signs the digest: one signed over the old definition does not carry a call that claims the new one.
     const swapped = await verifyLimitsCall(
-      { agentDid: SUPPORT, mandate: mandate.id, pop: await popFor(limitsActionHash({ mandate: mandate.id }, TOOL, params, "sha256-old")), tool: TOOL, params, toolDigest: held(TOOL) },
+      { agentDid: SUPPORT, mandate: mandate.id, pop: await popFor(limitsCallDigest({ mandate: mandate.id }, TOOL, params, "sha256-old")), tool: TOOL, params, toolDigest: held(TOOL) },
       deps(),
     );
-    expect(swapped).toMatchObject({ decision: "deny", reason: "action_hash_mismatch" });
+    expect(swapped).toMatchObject({ decision: "deny", reason: "call_digest_mismatch" });
     // v0.3's proof, which covers no definition, carries no v0.4 call.
-    const v03 = await verifyLimitsCall({ agentDid: SUPPORT, mandate: mandate.id, pop: await popFor(actionHash(mandate.id, TOOL, params)), tool: TOOL, params, toolDigest: held(TOOL) }, deps());
-    expect(v03).toMatchObject({ decision: "deny", reason: "action_hash_mismatch" });
+    const v03 = await verifyLimitsCall({ agentDid: SUPPORT, mandate: mandate.id, pop: await popFor(callDigest(mandate.id, TOOL, params)), tool: TOOL, params, toolDigest: held(TOOL) }, deps());
+    expect(v03).toMatchObject({ decision: "deny", reason: "call_digest_mismatch" });
   });
 
   // @invariant §15.5, §15.6: the grantor and the number of calls are read against the policy as it stands.
   it("refuses a grantor the policy no longer allows, and several calls where one is now required", async () => {
     expect(await underMandate({ amount: 100 }, { policy: versionOf(policyOf({ approvers: [RUI] })) })).toMatchObject({ decision: "deny", reason: "grantor_not_allowed", credentialId: mandate.id, approvers: [RUI] });
-    const three = issue({ limits: limits({ maxExecutions: 3 }) });
+    const three = issue({ limits: limits({ maxCalls: 3 }) });
     expect(await underMandate({ amount: 100 }, { policy: versionOf(policyOf({ oneCall: true })) }, three)).toMatchObject({ decision: "deny", reason: "one_call_required" });
     expect(await underMandate({ amount: 100 }, {}, three)).toMatchObject({ decision: "allow" });
   });
@@ -296,12 +296,12 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     delete unsigned.proof;
     unsigned.specVersion = "0.3" as never;
     const old = sign(unsigned);
-    expect(await underMandate({ amount: 100 }, {}, old)).toMatchObject({ decision: "deny", reason: "unsupported_spec_version", credentialId: old.id });
+    expect(await underMandate({ amount: 100 }, {}, old)).toMatchObject({ decision: "deny", reason: "spec_version_unsupported", credentialId: old.id });
     const edited = structuredClone(mandate);
-    edited.credentialSubject.mandate.maxExecutions = 500;
+    edited.credentialSubject.mandate.maxCalls = 500;
     expect(await underMandate({ amount: 100 }, {}, edited)).toMatchObject({ decision: "deny", reason: "credential_stamp_invalid" });
     const spent = { loadMandate: () => ({ mandate, record: { status: "REVOKED" as const, exhausted: true }, candidates: [keyOf(supportKey)] }) };
-    expect(await underMandate({ amount: 100 }, spent)).toMatchObject({ decision: "deny", reason: "max_executions_reached" });
+    expect(await underMandate({ amount: 100 }, spent)).toMatchObject({ decision: "deny", reason: "max_calls_reached" });
   });
 
   it("refuses a key the mandate does not bind", async () => {
@@ -321,11 +321,6 @@ describe("the agent's proof on a v0.4 call", () => {
 
   it("refuses a proof whose nonce was already used, `pop_replayed`", async () => {
     expect(await underPolicy("stripe/list_refunds", { limit: 5 }, { validateNonce: () => "pop_replayed" })).toMatchObject({ decision: "deny", reason: "pop_replayed" });
-  });
-
-  it("refuses a key attested longer ago than its window, `attestation_stale`", async () => {
-    const stale = { ...keyOf(supportKey), maxAttestationStaleness: 60, verifiedAt: now.getTime() - 3_600_000 };
-    expect(await underPolicy("stripe/list_refunds", { limit: 5 }, { candidates: [stale] })).toMatchObject({ decision: "deny", reason: "attestation_stale" });
   });
 
   it("refuses a mandate whose agents could not be resolved, `actor_unresolvable`", async () => {
@@ -417,7 +412,7 @@ describe("the decision's signed event (§15.8)", () => {
       params: { amount: 100 },
       review: { id: "reys", version: "5", verdict: "agreed" },
       policyDigest: versionOf(policyOf()).policyDigest,
-      actionHash: limitsActionHash({ mandate: mandate.id }, TOOL, { amount: 100 }, held(TOOL)),
+      callDigest: limitsCallDigest({ mandate: mandate.id }, TOOL, { amount: 100 }, held(TOOL)),
       agent: { assurance: "device", binding: "self", verifiedAt: new Date(now.getTime() - 1000).toISOString() },
       evaluations: [
         { in: "policy", tool: TOOL, expression: '"amount" in params && params.amount <= 5000.0', passed: true },
@@ -426,7 +421,7 @@ describe("the decision's signed event (§15.8)", () => {
     });
     expect(ev.specVersion).toBe("0.4");
     // None of v0.3's names, and none of the draft's.
-    for (const gone of ["enforcement", "executionParams", "reviewed", "toolHash", "keyIdEvaluated", "assuranceEvaluated", "bindingEvaluated", "rootUsed", "attestationFreshnessAt", "levelEvaluated", "methodEvaluated", "registrarEvaluated", "proofHeld", "toolProven", "callerUnproven", "toolUnproven", "unset"]) {
+    for (const gone of ["enforcement", "action", "reviewed", "keyIdEvaluated", "assuranceEvaluated", "bindingEvaluated", "rootUsed", "attestationFreshnessAt", "levelEvaluated", "methodEvaluated", "registrarEvaluated", "proofHeld", "toolProven", "callerUnproven", "toolUnproven", "unset"]) {
       expect(ev.credentialSubject).not.toHaveProperty(gone);
     }
   });
@@ -434,18 +429,18 @@ describe("the decision's signed event (§15.8)", () => {
   it("names the key that made the call and the operator's accreditation, as objects", async () => {
     const result = await underPolicy("stripe/list_refunds", { limit: 5 });
     const ev = buildLimitsVerificationEvent(
-      { result, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), params: { limit: 5 }, issuer: VERIFIER, popNonceRef: "n-1", keyId: `${SUPPORT}#key-1`, accreditation: { level: "verified", method: "kyb-registry", registrar: "did:web:registrar.example" } },
+      { result, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), params: { limit: 5 }, issuer: VERIFIER, popNonceRef: "n-1", keyId: `${SUPPORT}#key-1`, accreditation: { level: "verified", method: "kyb_registry", registrar: "did:web:registrar.example" } },
       signer(),
     );
     expect((await verifyEvent(ev, async () => HUMANOS.publicKey)).valid).toBe(true);
     expect(ev.credentialSubject.agent).toEqual({ keyId: `${SUPPORT}#key-1`, assurance: "device", binding: "self", verifiedAt: new Date(now.getTime() - 1000).toISOString() });
-    expect(ev.credentialSubject.accreditation).toEqual({ level: "verified", method: "kyb-registry", registrar: "did:web:registrar.example" });
+    expect(ev.credentialSubject.accreditation).toEqual({ level: "verified", method: "kyb_registry", registrar: "did:web:registrar.example" });
     // A key with a root names it; nothing is written `null` for one without.
     const rooted = buildLimitsVerificationEvent(
-      { result: { ...result, agent: { ...result.agent!, assurance: "hardware", binding: "attested", root: "aws-nitro" } }, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), issuer: VERIFIER, popNonceRef: "n-1" },
+      { result: { ...result, agent: { ...result.agent!, assurance: "hardware", binding: "attested", root: "aws_nitro" } }, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), issuer: VERIFIER, popNonceRef: "n-1" },
       signer(),
     );
-    expect(rooted.credentialSubject.agent).toMatchObject({ assurance: "hardware", binding: "attested", root: "aws-nitro" });
+    expect(rooted.credentialSubject.agent).toMatchObject({ assurance: "hardware", binding: "attested", root: "aws_nitro" });
     expect(rooted.credentialSubject).not.toHaveProperty("accreditation");
     expect(rooted.credentialSubject).not.toHaveProperty("params");
   });
@@ -453,7 +448,7 @@ describe("the decision's signed event (§15.8)", () => {
   it("says `unset: true` for a tool the policy does not name, allowed by its default", async () => {
     const digest = "sha256-x";
     const result = await verifyLimitsCall(
-      { agentDid: SUPPORT, policy: POLICY_URN, pop: await popFor(limitsActionHash({ policy: POLICY_URN }, "crm/update", {}, digest)), tool: "crm/update", params: {}, toolDigest: digest },
+      { agentDid: SUPPORT, policy: POLICY_URN, pop: await popFor(limitsCallDigest({ policy: POLICY_URN }, "crm/update", {}, digest)), tool: "crm/update", params: {}, toolDigest: digest },
       deps({ policy: versionOf({ ...policyOf(), default: "allow" }) }),
     );
     const ev = buildLimitsVerificationEvent({ result, tool: "crm/update", toolDigest: digest, params: {}, issuer: VERIFIER, popNonceRef: "n-1" }, signer());
@@ -494,7 +489,7 @@ describe("the decision's signed event (§15.8)", () => {
     expect((await verifyEvent(ev, async () => HUMANOS.publicKey)).valid).toBe(true);
     expect(ev.credentialSubject).toMatchObject({ id: POLICY_URN, agentDid: SUPPORT, event: "VERIFICATION_DENIED", reason, tool: TOOL, callerUnproven: true, params: { amount: 1 } });
     expect(ev.specVersion).toBe("0.4");
-    for (const claimed of ["agent", "accreditation", "assuranceEvaluated", "bindingEvaluated", "rootUsed", "attestationFreshnessAt", "keyIdEvaluated", "levelEvaluated", "actionHash", "popNonceRef", "proofHeld"]) {
+    for (const claimed of ["agent", "accreditation", "assuranceEvaluated", "bindingEvaluated", "rootUsed", "attestationFreshnessAt", "keyIdEvaluated", "levelEvaluated", "callDigest", "popNonceRef", "proofHeld"]) {
       expect(ev.credentialSubject).not.toHaveProperty(claimed);
     }
     if (call.toolDigest !== "h") expect(ev.credentialSubject).not.toHaveProperty("toolDigest");
@@ -528,7 +523,7 @@ describe("the reviewer before a mandate is issued (§15.2)", () => {
   // @invariant §15.2: before issue the reviewer compares the rules with the words, and a mismatch refuses the request.
   it("is asked about the limits and the words, and refuses a mismatch where it enforces", async () => {
     expect(await reviewMandateRequest(policyOf(), limits(), { reviewLimits: reviewLimits("entailed") })).toEqual({ ok: true, review: { id: "reys", version: "5", verdict: "agreed" } });
-    expect(asked.at(-1)).toMatchObject({ description: { text: "Refund order 1182 to the customer, up to 120 EUR" }, maxExecutions: 1, tools: { [TOOL]: { rules: [{ conditions: [{ left: "amount", operator: "<=", value: 120 }] }] } } });
+    expect(asked.at(-1)).toMatchObject({ description: { text: "Refund order 1182 to the customer, up to 120 EUR" }, maxCalls: 1, tools: { [TOOL]: { rules: [{ conditions: [{ left: "amount", op: "<=", value: 120 }] }] } } });
     expect(await reviewMandateRequest(policyOf(), limits(), { reviewLimits: reviewLimits("not_entailed") })).toMatchObject({ ok: false, reason: "semantic_denied", review: { verdict: "denied" } });
     // §15.8 — a request it could not settle is refused with the same code; the verdict tells the two apart.
     expect(await reviewMandateRequest(policyOf(), limits(), { reviewLimits: reviewLimits("escalate") })).toMatchObject({ ok: false, reason: "semantic_denied", review: { verdict: "unsettled" } });
@@ -643,20 +638,20 @@ describe("what a decision and an outcome keep (§15.8, §13.3)", () => {
     expect(ev.credentialSubject).toMatchObject({ event: "VERIFICATION_APPROVED", pop: "eyJ.agent.token", app: "urn:via:app:stripe", digestSRI: "sha256-app-3", params });
   });
 
-  // §15.8 (2026-12-18): the outcome of a call decided under a v0.4 policy names its decision's event in `decisionEvent`.
-  it("names the decision's event as `decisionEvent`, and the provider's reference, on an outcome Humanos recorded", () => {
+  // §15.8 (2026-12-18): the outcome of a call decided under a v0.4 policy names its decision's event in `viaEvent`.
+  it("names the decision's event as `viaEvent`, and the provider's reference, on an outcome Humanos recorded", () => {
     const signer = { privateKey: HUMANOS.privateKey, verificationMethod: HUMANOS_VM };
-    const ev = buildLimitsOutcomeEvent({ policy: { id: POLICY_URN, agentDid: SUPPORT }, outcome: "completed", decisionEvent: "urn:via:event:d-1", issuer: VERIFIER, providerRef: "re_3Nx81", validFrom: "2026-11-20T10:00:00+01:00" }, signer);
+    const ev = buildLimitsOutcomeEvent({ policy: { id: POLICY_URN, agentDid: SUPPORT }, outcome: "completed", viaEvent: "urn:via:event:d-1", issuer: VERIFIER, providerRef: "re_3Nx81", validFrom: "2026-11-20T10:00:00+01:00" }, signer);
     expect(ev.specVersion).toBe("0.4");
     expect(ev.validFrom).toBe("2026-11-20T09:00:00.000Z");
-    expect(ev.credentialSubject).toMatchObject({ id: POLICY_URN, agentDid: SUPPORT, event: "ACTION_COMPLETED", decisionEvent: "urn:via:event:d-1", providerRef: "re_3Nx81" });
+    expect(ev.credentialSubject).toMatchObject({ id: POLICY_URN, agentDid: SUPPORT, event: "CALL_COMPLETED", viaEvent: "urn:via:event:d-1", providerRef: "re_3Nx81" });
     expect(ev.credentialSubject).not.toHaveProperty("decision");
-    const failed = buildLimitsOutcomeEvent({ mandate: mandate.id, outcome: "failed", decisionEvent: "urn:via:event:d-2", issuer: VERIFIER, reason: "tool_timeout" }, signer);
-    expect(failed.credentialSubject).toMatchObject({ id: mandate.id, event: "ACTION_FAILED", decisionEvent: "urn:via:event:d-2", reason: "tool_timeout" });
+    const failed = buildLimitsOutcomeEvent({ mandate: mandate.id, outcome: "failed", viaEvent: "urn:via:event:d-2", issuer: VERIFIER, reason: "tool_timed_out" }, signer);
+    expect(failed.credentialSubject).toMatchObject({ id: mandate.id, event: "CALL_FAILED", viaEvent: "urn:via:event:d-2", reason: "tool_timed_out" });
     // §15.8.1 — a failure's reason is a code, never what the tool answered.
-    expect(() => buildLimitsOutcomeEvent({ mandate: mandate.id, outcome: "failed", decisionEvent: "urn:via:event:d-2", issuer: VERIFIER, reason: "card 4242 declined" as never }, signer)).toThrow(/a code of a failure/);
-    expect(() => buildLimitsOutcomeEvent({ mandate: mandate.id, outcome: "completed", decisionEvent: "", issuer: VERIFIER }, signer)).toThrow(/names the event/);
-    expect(limitsOutcomeParams("urn:via:event:d-1", "failed", "tool_error")).toEqual({ decisionEvent: "urn:via:event:d-1", outcome: "failed", error: "tool_error" });
+    expect(() => buildLimitsOutcomeEvent({ mandate: mandate.id, outcome: "failed", viaEvent: "urn:via:event:d-2", issuer: VERIFIER, reason: "card 4242 declined" as never }, signer)).toThrow(/a code of a failure/);
+    expect(() => buildLimitsOutcomeEvent({ mandate: mandate.id, outcome: "completed", viaEvent: "", issuer: VERIFIER }, signer)).toThrow(/names the event/);
+    expect(limitsOutcomeParams("urn:via:event:d-1", "failed", "tool_error")).toEqual({ viaEvent: "urn:via:event:d-1", outcome: "failed", error: "tool_error" });
   });
 });
 
@@ -664,7 +659,7 @@ describe("what a decision and an outcome keep (§15.8, §13.3)", () => {
 describe("a key whose evidence is older than the issuer's window (§15.11)", () => {
   const DAY = 86_400_000;
   const hardware = (verifiedAt: number): BoundKey => ({ did: SUPPORT, cnf: { jwk: supportKey.publicJwk }, assurance: "hardware", binding: "attested", verifiedAt });
-  const floor = (): LimitsPolicy => ({ ...policyOf(), rules: [buildRule([{ left: "agent.assurance", operator: ">=", value: "device" }])] });
+  const floor = (): LimitsPolicy => ({ ...policyOf(), rules: [buildRule([{ left: "agent.assurance", op: ">=", value: "device" }])] });
   const list = (over: Partial<LimitsCallDeps>) => underPolicy("stripe/list_refunds", { limit: 5 }, { policy: versionOf(floor()), ...over });
 
   it("is read at its own rung while fresh, and with no window given", async () => {
@@ -687,7 +682,7 @@ describe("a key whose evidence is older than the issuer's window (§15.11)", () 
   // @refusal the same reading under a mandate: the key the mandate binds is graded as it stands at the call.
   it("is read as `pop` / `self` under a mandate too", async () => {
     const old = hardware(now.getTime() - 31 * DAY);
-    const policy = versionOf({ ...policyOf(), rules: [buildRule([{ left: "agent.binding", operator: "==", value: "attested" }])] });
+    const policy = versionOf({ ...policyOf(), rules: [buildRule([{ left: "agent.binding", op: "==", value: "attested" }])] });
     const loadMandate = () => ({ mandate, record: { status: "ACTIVE" as const }, candidates: [old] });
     expect(await underMandate({ amount: 100 }, { policy, candidates: [old], loadMandate, attestationWindowMs: 30 * DAY })).toMatchObject({ decision: "deny", reason: "agent_binding_insufficient" });
     expect(await underMandate({ amount: 100 }, { policy, candidates: [old], loadMandate })).toMatchObject({ decision: "allow" });

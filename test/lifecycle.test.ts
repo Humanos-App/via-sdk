@@ -7,6 +7,7 @@ import {
   stampMandate,
   verifyStamp,
   buildEvent,
+  buildOtpGrantorBinding,
   signEvent,
   verifyEvent,
   walkEventChain,
@@ -53,7 +54,7 @@ beforeAll(() => {
   mandate = buildConsentMandate({
     subjectOrg: orgDid,
     grantor: userDid,
-    authorizedDIDs: [verifierDid],
+    authorizedDids: [verifierDid],
     validFrom: "2026-01-01T00:00:00.000Z",
     description: { text: "Share my policy documents with Fidelidade.", lang: "en", author: "grantor" },
   });
@@ -62,16 +63,17 @@ beforeAll(() => {
   mandate = stampMandate(mandate, { privateKey: platform.privateKey, verificationMethod: vm(VIA_PLATFORM_DID) });
 
   issueEvent = signEvent(
-    buildEvent({ subject: mandate.id, event: "ISSUE", issuer: orgDid, credential: mandate, previousEvent: null }),
+    buildEvent({ subject: mandate.id, event: "ISSUE", issuer: orgDid, credential: mandate, previousEventDigest: null }),
     { privateKey: org.privateKey, verificationMethod: vm(orgDid) },
   );
   acceptEvent = signEvent(
     buildEvent({
       subject: mandate.id,
       event: "ACCEPT",
+      grantorBinding: buildOtpGrantorBinding(userDid, "email", "2026-01-01T00:00:00.000Z"),
       issuer: userDid,
       credential: mandate,
-      previousEvent: computeSRI(canonicalizeRFC8785(issueEvent)),
+      previousEventDigest: computeSRI(canonicalizeRFC8785(issueEvent)),
     }),
     { privateKey: user.privateKey, verificationMethod: vm(userDid) },
   );
@@ -107,7 +109,7 @@ describe("mandate securing STAMP + consent events", () => {
     expect(bad.valid).toBe(false);
     expect(bad.reason).toBe("credentialDigest_mismatch");
 
-    // ordered chain: previousEvent must reference the prior event; reorder breaks it
+    // ordered chain: previousEventDigest must reference the prior event; reorder breaks it
     expect((await walkEventChain([issueEvent, acceptEvent])).ok).toBe(true);
     expect((await walkEventChain([acceptEvent, issueEvent])).ok).toBe(false);
   });
@@ -141,8 +143,8 @@ describe("verify flow (§0.8)", () => {
     ["an unauthorized verifier", "verifier_not_authorized", { verifier: { did: "did:web:intruder.tld" } }],
     ["a revoked credential", "credential_revoked", { loadCredentialRecord: async () => ({ status: "REVOKED" as const }) }],
     // @invariant §19.5: a spent grant was used exactly as agreed, not withdrawn — the issuer's record says so.
-    ["a spent grant", "max_executions_reached", { loadCredentialRecord: async () => ({ status: "REVOKED" as const, exhausted: true }) }],
-    ["a consent not yet valid", "not_yet_valid", { loadCredentialRecord: async () => ({ ...activeRecord, validFrom: "2027-01-01T00:00:00.000Z" }) }],
+    ["a spent grant", "max_calls_reached", { loadCredentialRecord: async () => ({ status: "REVOKED" as const, exhausted: true }) }],
+    ["a consent not yet valid", "credential_not_yet_valid", { loadCredentialRecord: async () => ({ ...activeRecord, validFrom: "2027-01-01T00:00:00.000Z" }) }],
     ["an expired consent", "credential_expired", { loadCredentialRecord: async () => ({ ...activeRecord, validUntil: "2026-01-02T00:00:00.000Z" }) }],
   ])("denies %s", async (_why, reason, over) => {
     const r = await verify({ presentation: vp }, { ...deps(), ...over });
@@ -150,7 +152,7 @@ describe("verify flow (§0.8)", () => {
   });
 
   // @invariant §16.10: the VP path carries no proof-of-possession, so a mandate bound to agents fails
-  // closed here — never verified on `authorizedDIDs` alone.
+  // closed here — never verified on `authorizedDids` alone.
   it("refuses a mandate bound to agents on the VP path, which carries no PoP", async () => {
     const unsigned = structuredClone(mandate);
     delete unsigned.proof;

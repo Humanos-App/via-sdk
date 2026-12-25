@@ -1,11 +1,11 @@
 // Agent-binding verification (§16.7) and what the v0.4 call verifier (`verifyLimitsCall`, verify-limits.ts) shares
 // with it:
-//  • verifyAgentBinding — the PoP identity checks A1–A6 + A8 (pure; returns the validated rung as an `agent.*` env).
-//    A7 (the rung floor) is a rule over `agent.*`, not a separate check (§16.8 / C1).
-import { actionHash, decodePoP, limitsActionHash, limitsOutcomeActionHash, limitsUnprovenActionHash, policyActionHash, verifyPoPSignature } from "./pop.js";
+//  • verifyAgentBinding — the PoP identity checks A1–A6 (pure; returns the validated rung as an `agent.*` env).
+//    The rung floor is a rule over `agent.*`, not a separate check (§16.8 / C1).
+import { callDigest, decodePoP, limitsCallDigest, limitsOutcomeCallDigest, limitsUnprovenCallDigest, verifyPoPSignature } from "./pop.js";
 import { jwkThumbprint } from "../crypto/p256.js";
 import type { AccreditationRevocationReason } from "../operator/types.js";
-import { boundKeyVerifiedAtMs, type AgentReasonCode, type Assurance, type Binding, type BoundKey, type Root } from "./types.js";
+import { instantText, type AgentReasonCode, type Assurance, type Binding, type BoundKey, type Root } from "./types.js";
 import type { CredentialStatus, MandateDescription, ViaMandateCredential } from "../types.js";
 import type { ResolvePublicKey } from "../mandate/build.js";
 
@@ -14,17 +14,17 @@ export interface AgentEnv {
   assurance: Assurance;
   binding: Binding;
   root?: Root;
-  /** Epoch ms — normalized from the entry's encoding (§16.4 ISO, or epoch ms as a resolved key carries it). */
-  verifiedAt: number;
+  /** RFC 3339 in UTC with milliseconds (§6.4); absent when the key's evidence carries no readable date. */
+  verifiedAt?: string;
   /** The entry's `did` (§16.4) — identity for rules (`agent.did`), never authentication. */
   did?: string;
-  /** The selected key's id (§16.7 step 0 / §9.9 `keyIdEvaluated`) — present on an id-pinned entry. */
+  /** The selected key's id, as the decision's record names it — present on an id-pinned entry. */
   keyId?: string;
 }
 
 export interface PopCheckInput {
   /**
-   * Whose key is presenting — `agent` (the default) or `user`/`organization`. Selects the permitted
+   * Whose key is presenting — `agent` (the default), `person` or `organization`. Selects the permitted
    * PoP algorithms (§16.6): agents ES256-only because §16.2 chose P-256 for keys the ISSUER
    * controls; a person's authenticator chooses for them, so RS256 and EdDSA are permitted there.
    */
@@ -33,18 +33,18 @@ export interface PopCheckInput {
   pop: string; // the via-pop+jwt JWS
   verifier: string; // aud
   /** The mandate the call is made under — or, with no mandate, `policy` (§21.4). Exactly one. */
-  mandateId?: string;
+  mandate?: string;
   /** §21.4 — the organization's policy, by URN, for a call with no mandate. */
   policy?: string;
-  action: string;
+  tool: string;
   params: Record<string, unknown>;
   /** v0.4 §15.3 — under a v0.4 policy: the digest of the definition the call was made from, which the proof covers. */
   toolDigest?: string;
-  /** v0.4 §15.7.2 — `true` for an agent that proves no definition: the proof is over `limitsUnprovenActionHash`. */
+  /** v0.4 §15.7.2 — `true` for an agent that proves no definition: the proof is over `limitsUnprovenCallDigest`. */
   toolUnproven?: true;
   /**
    * v0.4 §15.8 — `true` for a signed call that names no tool definition by design, an outcome report: the proof is
-   * over `limitsOutcomeActionHash`. Never together with `toolDigest` or `toolUnproven`.
+   * over `limitsOutcomeCallDigest`. Never together with `toolDigest` or `toolUnproven`.
    */
   noTool?: true;
 }
@@ -53,14 +53,14 @@ export interface PopCheckDeps {
    * A5 — single-use/freshness of the PoP nonce; returns 'ok' or a deny reason. REQUIRED (0.3.6): without
    * it a captured PoP replays for as long as its other checks hold, and the verifier would not know.
    */
-  validateNonce: (nonce: string, mandateId: string) => string | Promise<string>;
+  validateNonce: (nonce: string, mandate: string) => string | Promise<string>;
   now?: Date;
 }
 
 /** The authority a PoP is bound to: the mandate's id, or with no mandate the policy's URN (§21.4). */
-function boundAuthority(input: Pick<PopCheckInput, "mandateId" | "policy">): string {
-  const authority = input.mandateId ?? input.policy;
-  if (!authority || (input.mandateId && input.policy)) {
+function boundAuthority(input: Pick<PopCheckInput, "mandate" | "policy">): string {
+  const authority = input.mandate ?? input.policy;
+  if (!authority || (input.mandate && input.policy)) {
     throw new TypeError("VIA: a PoP is bound to a mandate or, with no mandate, to a policy — exactly one (v0.3 §21.4)");
   }
   return authority;
@@ -77,13 +77,17 @@ export interface PopCheckResult {
   reason?: AgentReasonCode;
   agent?: AgentEnv;
   boundKey?: BoundKey;
-  /** §16.6 — the `action_hash` the PoP bound, checked: the call's fingerprint a decision event records (§2). */
-  actionHash?: string;
+  /** §16.6 — the `call_digest` the PoP bound, checked: the call's fingerprint a decision event records (§2). */
+  callDigest?: string;
 }
 
-/** §16.7 A1–A6 + A8 — decode, select the bound key, verify the signature, aud, nonce, action_hash, staleness. */
+/** v0.4 §7.4, checks 6 to 8 — decode, select the bound key, verify the signature, `aud`, the nonce, `call_digest`. */
 export async function verifyAgentBinding(input: PopCheckInput, deps: PopCheckDeps): Promise<PopCheckResult> {
   requireNonceCheck(deps ?? {});
+  // A call under a policy says what it was made from: only an agent's change to its own keys names neither.
+  if (input.policy && input.noTool !== true && input.toolUnproven !== true && input.toolDigest === undefined) {
+    throw new TypeError("VIA: a call under a policy carries its tool's digest, or says it is unproven (v0.4 §7.2)");
+  }
   // One kind of call, one hash: a caller that says two kinds at once is miswired, and guessing one would let a
   // proof made for the other pass. Thrown before the nonce is spent.
   if (input.noTool === true && (input.toolDigest !== undefined || input.toolUnproven === true)) {
@@ -99,79 +103,46 @@ export async function verifyAgentBinding(input: PopCheckInput, deps: PopCheckDep
   if (d.payload.aud !== input.verifier) return { ok: false, reason: "aud_mismatch" }; // A4
 
   const authority = boundAuthority(input);
+  const named = input.policy ? { policy: input.policy } : { mandate: authority };
   const nonce = await deps.validateNonce(d.payload.nonce, authority); // A5
   if (nonce !== "ok") return { ok: false, reason: nonce as AgentReasonCode };
 
   const expected =
-    input.noTool === true
-      ? limitsOutcomeActionHash(input.policy ? { policy: input.policy } : { mandate: input.mandateId! }, input.action, input.params)
-      : input.toolUnproven === true
-      ? limitsUnprovenActionHash(input.policy ? { policy: input.policy } : { mandate: input.mandateId! }, input.action, input.params)
-      : input.toolDigest !== undefined
-      ? limitsActionHash(input.policy ? { policy: input.policy } : { mandate: input.mandateId! }, input.action, input.params, input.toolDigest)
-      : input.policy
-        ? policyActionHash(input.policy, input.action, input.params)
-        : actionHash(input.mandateId!, input.action, input.params);
-  if (d.payload.action_hash !== expected) {
-    return { ok: false, reason: "action_hash_mismatch" }; // A6
+    input.noTool === true ? limitsOutcomeCallDigest(named, input.tool, input.params)
+    : input.toolUnproven === true ? limitsUnprovenCallDigest(named, input.tool, input.params)
+    : input.toolDigest !== undefined ? limitsCallDigest(named, input.tool, input.params, input.toolDigest)
+    : callDigest(authority, input.tool, input.params);
+  if (d.payload.call_digest !== expected) {
+    return { ok: false, reason: "call_digest_mismatch" }; // A6
   }
 
-  // A8
-  if (attestationStale(bk, deps.now ?? new Date())) return { ok: false, reason: "attestation_stale" };
-
-  return { ok: true, boundKey: bk, agent: agentEnvOf(bk), actionHash: expected };
-}
-
-/**
- * §16.7 A8 — the key's attestation is older than its entry's re-attest window. `verifiedAt` is ISO on the wire
- * or epoch ms on a resolved key; compared in ms either way. An unparseable instant on an entry WITH a window is stale:
- * `now - NaN > x` is false, so the condition is written to fail closed rather than fall through.
- */
-export function attestationStale(bk: BoundKey, now: Date): boolean {
-  return bk.maxAttestationStaleness !== undefined && !(now.getTime() - boundKeyVerifiedAtMs(bk) <= bk.maxAttestationStaleness * 1000);
+  return { ok: true, boundKey: bk, agent: agentEnvOf(bk), callDigest: expected };
 }
 
 /** §16.8 — the validated rung of the entry whose key signed, as the CEL `agent.*` reads it. */
 export function agentEnvOf(bk: BoundKey): AgentEnv {
+  const verifiedAt = instantText(bk.verifiedAt);
   return {
     assurance: bk.assurance,
     binding: bk.binding,
     root: bk.root,
-    verifiedAt: boundKeyVerifiedAtMs(bk),
+    ...(verifiedAt !== undefined ? { verifiedAt } : {}),
     ...(bk.did ? { did: bk.did } : {}),
     ...(bk.keyId ? { keyId: bk.keyId } : {}),
   };
 }
 
-/**
- * A candidate stands in for a SIGNED entry of the same actor, and that entry's re-attest window
- * (§16.4, A8) is a term of the mandate, not of the key: it holds whatever key now presents. A
- * candidate list built from the actor carries no window of its own, so without this A8 would never
- * run on an id-pinned mandate. Where several bounds apply, the strictest wins.
- */
-export function withSignedWindow(candidates: BoundKey[], signed: Pick<BoundKey, "did" | "maxAttestationStaleness">[]): BoundKey[] {
-  return candidates.map((c) => {
-    // After a merge the candidate names the survivor, not the DID the entry signed; with no entry of
-    // its own it is held to every entry's window rather than to none.
-    const own = signed.filter((e) => e.did !== undefined && e.did === c.did);
-    const windows = [c, ...(own.length ? own : signed)]
-      .map((e) => e.maxAttestationStaleness)
-      .filter((w): w is number => w !== undefined);
-    return windows.length ? { ...c, maxAttestationStaleness: Math.min(...windows) } : c;
-  });
-}
-
 export interface CredentialRecordLike {
   status: CredentialStatus;
   /**
-   * §19.5 — the issuer's record says the grant is SPENT: its `maxExecutions` bound was used up. An
-   * inactive record with this set denies `max_executions_reached`, not `credential_revoked` — used
+   * §19.5 — the issuer's record says the grant is SPENT: its `maxCalls` bound was used up. An
+   * inactive record with this set denies `max_calls_reached`, not `credential_revoked` — used
    * exactly as agreed is not withdrawn. Only the issuer knows; a status bit alone cannot say why.
    */
   exhausted?: boolean;
   validFrom?: string;
   validUntil?: string;
-  authorizedDIDs?: string[];
+  authorizedDids?: string[];
 }
 
 /** The dependencies {@link verifyLimitsCall} takes from here. */
@@ -219,12 +190,13 @@ export const ACCREDITATION_ENV_FIELDS = ["level", "method", "registrar", "verifi
  *
  * Two that are deliberately absent: when the claim lapses — O4 denies an expired claim before any
  * rule runs, so a rule has nothing to decide — and the operator's organization, which is
- * `agent.operator.org` (§9.3), a relationship and not a standing.
+ * `agent.operator.organization` (§9.3), a relationship and not a standing.
  */
 export function projectAccreditation(loaded: Record<string, unknown>): Record<string, unknown> {
   const env: Record<string, unknown> = {};
   for (const field of ACCREDITATION_ENV_FIELDS) {
-    if (loaded[field] !== undefined && loaded[field] !== null) env[field] = loaded[field];
+    const value = field === "verifiedAt" ? instantText(loaded[field] as string | number | undefined) : loaded[field];
+    if (value !== undefined && value !== null) env[field] = value;
   }
   // An accreditation with no level is the bottom of the ladder, never an object a rank cannot read.
   if (env.level === undefined) env.level = "unverified";
@@ -248,9 +220,9 @@ export type AccreditationLoad =
 /** §20.6 — what a reviewer is asked. The words, their author, and the call. */
 export interface SemanticReviewInput {
   description: MandateDescription;
-  action: string;
+  tool: string;
   params: Record<string, unknown>;
-  mandateId: string;
+  mandate: string;
 }
 
 /**
@@ -286,7 +258,7 @@ export interface HeldMandate {
 /**
  * v0.3 §9.3 — what rules read of the agent: the projection and the presenting key's rung, never its `keyId`. A key's id
  * changes when it rotates and a raw-key pin has none, so a rule over it would start denying; the decision event records
- * it as `keyIdEvaluated` (§9.9), from the PoP's result (2026-10-26).
+ * it as `agent.keyId`, from the PoP's result (2026-10-26).
  */
 export function _celAgent(extras: Record<string, unknown> | undefined, agent: AgentEnv | undefined): Record<string, unknown> {
   const { keyId: _keyId, ...rule } = { ...(extras ?? {}), ...agent } as Record<string, unknown>;

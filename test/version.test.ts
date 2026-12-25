@@ -40,7 +40,7 @@ const newMandate = () =>
   buildConsentMandate({
     subjectOrg: generateViaDID("org", { uuid: "o" }),
     grantor: generateViaDID("user", { uuid: "u" }),
-    authorizedDIDs: [verifierDid],
+    authorizedDids: [verifierDid],
     validFrom: "2026-01-01T00:00:00.000Z",
     description: { text: "Act for Acme within this scope.", lang: "en", author: "grantor" },
   });
@@ -70,9 +70,9 @@ describe("builders stamp the marker", () => {
     const key = generateEd25519Key();
     const signer = { privateKey: key.privateKey, verificationMethod: vmPlatform };
     expect(newMandate().specVersion).toBe("0.4");
-    expect(buildEvent({ subject: "urn:via:credential:x", event: "ISSUE", issuer: VIA_PLATFORM_DID, previousEvent: null }).specVersion).toBe("0.4");
-    expect(buildAccreditation({ subject: "did:web:acme.com", level: "domain", method: "dns-challenge", registrarDid: VIA_PLATFORM_DID }, signer).specVersion).toBe("0.4");
-    expect(buildAffiliation({ subject: "did:web:humanos.tech:agent:a", org: "did:web:acme.com", relation: "operates" }, signer).specVersion).toBe("0.4");
+    expect(buildEvent({ subject: "urn:via:credential:x", event: "ISSUE", issuer: VIA_PLATFORM_DID, previousEventDigest: null }).specVersion).toBe("0.4");
+    expect(buildAccreditation({ subject: "did:web:acme.com", level: "domain", method: "dns_challenge", registrarDid: VIA_PLATFORM_DID }, signer).specVersion).toBe("0.4");
+    expect(buildAffiliation({ subject: "did:web:humanos.tech:agent:a", organization: "did:web:acme.com" }, signer).specVersion).toBe("0.4");
   });
 });
 
@@ -153,13 +153,13 @@ describe("verify is forward-safe (fails closed on unsupported versions)", () => 
   // @invariant v0.4 §11.2: 0.3 is not read — a consent of today's shape, validly signed, marked 0.3 is refused.
   it.each(["0.3", "0.2", "0.5"])("denies a validly-signed VP whose credential is marked %s", async (marker) => {
     const r = await verify({ presentation: present(remarked(newMandate(), marker)) }, deps);
-    expect(r).toMatchObject({ decision: "deny", reason: "unsupported_spec_version", specVersion: "unknown" });
+    expect(r).toMatchObject({ decision: "deny", reason: "spec_version_unsupported", specVersion: "unknown" });
   });
 
   it("denies a credential with no marker at all", async () => {
     const { specVersion: _none, ...unmarked } = newMandate();
     const r = await verify({ presentation: present(unmarked as ViaMandateCredential) }, deps);
-    expect(r).toMatchObject({ decision: "deny", reason: "unsupported_spec_version", specVersion: "unknown" });
+    expect(r).toMatchObject({ decision: "deny", reason: "spec_version_unsupported", specVersion: "unknown" });
   });
 });
 
@@ -174,7 +174,7 @@ describe("an event marked 0.3 is refused (v0.4 §11.2)", () => {
         subject: "did:web:acme.com",
         event: "ACTOR_REGISTERED",
         issuer: VIA_PLATFORM_DID,
-        previousEvent: null,
+        previousEventDigest: null,
         actorType: "organization",
         keyId: "did:web:acme.com#key-1",
         publicKeyMultibase: "z6MkAcme",
@@ -183,29 +183,29 @@ describe("an event marked 0.3 is refused (v0.4 §11.2)", () => {
       signer,
     );
     expect(foldActorChain([genesis])).toMatchObject({ ok: true });
-    expect(foldActorChain([resign(genesis)])).toMatchObject({ ok: false, reason: "unsupported_spec_version", at: 0 });
+    expect(foldActorChain([resign(genesis)])).toMatchObject({ ok: false, reason: "spec_version_unsupported", at: 0 });
   });
 
   it("by the accreditation verifier", async () => {
-    const accreditation = buildAccreditation({ subject: "did:web:acme.com", level: "domain", method: "dns-challenge", registrarDid: VIA_PLATFORM_DID }, signer);
+    const accreditation = buildAccreditation({ subject: "did:web:acme.com", level: "domain", method: "dns_challenge", registrarDid: VIA_PLATFORM_DID }, signer);
     const r = await verifyAccreditation(
       { agentDid: "did:web:humanos.tech:agent:a", accreditation: resign(accreditation) },
       { resolvePublicKey: () => registrar.publicKey },
     );
     expect(r).toMatchObject({ ok: false, accreditation: { level: "unverified" } });
-    expect(r.detail).toContain("unsupported_spec_version");
+    expect(r.detail).toContain("spec_version_unsupported");
   });
 
   it("by verifyEvent and auditEventChain, though its signature holds", async () => {
     const issue = signEvent(
-      buildEvent({ subject: "urn:via:credential:x", event: "ISSUE", issuer: VIA_PLATFORM_DID, previousEvent: null }),
+      buildEvent({ subject: "urn:via:credential:x", event: "ISSUE", issuer: VIA_PLATFORM_DID, previousEventDigest: null }),
       signer,
     );
     const key = () => registrar.publicKey;
     expect(await verifyEvent(issue, key)).toEqual({ valid: true });
-    expect(await verifyEvent(resign(issue), key)).toEqual({ valid: false, reason: "unsupported_spec_version" });
+    expect(await verifyEvent(resign(issue), key)).toEqual({ valid: false, reason: "spec_version_unsupported" });
     const audit = await auditEventChain("urn:via:credential:x", [resign(issue)], key);
-    expect(audit).toMatchObject({ ok: false, reason: "unsupported_spec_version" });
+    expect(audit).toMatchObject({ ok: false, reason: "spec_version_unsupported" });
   });
 });
 

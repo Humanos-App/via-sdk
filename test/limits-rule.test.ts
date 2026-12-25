@@ -171,8 +171,8 @@ describe("a tool's key and definition (§15.3)", () => {
 
   it("writes and runs a limit on an optional input and a nested model's input", () => {
     const place: RulePlace = { document: "policy", root: false, inputs: PYDANTIC };
-    const amount = buildRule([{ left: "amount", operator: "<=", value: 100 }], PYDANTIC);
-    const iban = buildRule([{ left: "recipient.iban", operator: "starts_with", value: "PT" }], PYDANTIC);
+    const amount = buildRule([{ left: "amount", op: "<=", value: 100 }], PYDANTIC);
+    const iban = buildRule([{ left: "recipient.iban", op: "starts_with", value: "PT" }], PYDANTIC);
     expect(ruleIssues(amount, place)).toEqual([]);
     expect(ruleIssues(iban, place)).toEqual([]);
     const env = (params: Record<string, unknown>) => ({ params: inputsWithDefaults(PYDANTIC, params), agent: { did: "did:a" } });
@@ -209,36 +209,36 @@ describe("a rule's expression (§15.4)", () => {
     expect(parseOperand("params")).toEqual({ scope: "params", path: "params" });
     for (const needless of ["params.params", "params.amount", "params.", "params.recipient.iban"]) expect(parseOperand(needless)).toBeNull();
     for (const scope of ["agent", "accreditation", "context", "checks"]) expect(parseOperand(`params.${scope}`)).toEqual({ scope: "params", path: scope });
-    expect(ruleIssues({ conditions: [{ left: "params.amount", operator: "<=", value: 5 }], expression: "x" }, { document: "policy", inputs: REFUND, root: false }).join()).toMatch(/written by its bare name, `amount`/);
-    const input = buildRule([{ left: "params.agent.team", operator: "==", value: "billing" }], TICKET);
+    expect(ruleIssues({ conditions: [{ left: "params.amount", op: "<=", value: 5 }], expression: "x" }, { document: "policy", inputs: REFUND, root: false }).join()).toMatch(/written by its bare name, `amount`/);
+    const input = buildRule([{ left: "params.agent.team", op: "==", value: "billing" }], TICKET);
     expect(input.expression).toBe('"agent" in params && "team" in params.agent && params.agent.team == "billing"');
     expect(ruleIssues(input, { document: "policy", inputs: TICKET, root: false })).toEqual([]);
     const env = { params: { agent: { team: "billing" } }, agent: { team: "support", did: "did:a" } };
     expect(evaluate(input, env)).toBe("pass");
     // Bare, the same words read the calling agent's record, not the tool's input.
-    expect(evaluate(buildRule([{ left: "agent.team", operator: "==", value: "billing" }], TICKET), env)).toBe("fail");
+    expect(evaluate(buildRule([{ left: "agent.team", op: "==", value: "billing" }], TICKET), env)).toBe("fail");
   });
 
   it("writes each condition with the test that its value is there", () => {
-    expect(ruleExpression([{ left: "amount", operator: "<=", value: 500 }], REFUND)).toBe('"amount" in params && params.amount <= 500.0');
-    expect(ruleExpression([{ left: "max-items", operator: ">=", value: 1 }], REFUND)).toBe('"max-items" in params && params["max-items"] >= 1.0');
-    expect(ruleExpression([{ left: "recipient.iban", operator: "starts_with", value: "PT" }], REFUND)).toBe(
+    expect(ruleExpression([{ left: "amount", op: "<=", value: 500 }], REFUND)).toBe('"amount" in params && params.amount <= 500.0');
+    expect(ruleExpression([{ left: "max-items", op: ">=", value: 1 }], REFUND)).toBe('"max-items" in params && params["max-items"] >= 1.0');
+    expect(ruleExpression([{ left: "recipient.iban", op: "starts_with", value: "PT" }], REFUND)).toBe(
       '"recipient" in params && "iban" in params.recipient && ["PT"].exists(s, params.recipient.iban.startsWith(s))',
     );
-    expect(ruleExpression([{ left: "lines[].price", operator: "<=", value: 500 }], REFUND)).toBe(
+    expect(ruleExpression([{ left: "lines[].price", op: "<=", value: 500 }], REFUND)).toBe(
       '"lines" in params && params.lines.all(i1, "price" in i1 && i1.price <= 500.0)',
     );
-    expect(ruleExpression([{ left: "when", operator: "<", value: "2027-01-01T00:00:00Z" }], REFUND)).toBe(
+    expect(ruleExpression([{ left: "when", op: "<", value: "2027-01-01T00:00:00Z" }], REFUND)).toBe(
       '"when" in params && timestamp(params.when) < timestamp("2027-01-01T00:00:00Z")',
     );
-    expect(ruleExpression([{ left: "reason", operator: "<=", value: 80, measure: "length" }], REFUND)).toBe('"reason" in params && size(params.reason) <= 80');
+    expect(ruleExpression([{ left: "reason", op: "<=", value: 80, measure: "length" }], REFUND)).toBe('"reason" in params && size(params.reason) <= 80');
   });
 
   // @invariant §15.4: in a policy, one rule's conditions join by OR — an exception for the agents it names.
   it("joins a policy's conditions by OR", () => {
     const conditions: LimitCondition[] = [
-      { left: "agent.did", operator: "in", value: ["did:support"] },
-      { left: "amount", operator: "<=", value: 500 },
+      { left: "agent.did", op: "in", value: ["did:support"] },
+      { left: "amount", op: "<=", value: 500 },
     ];
     expect(ruleExpression(conditions, REFUND)).toBe('("did" in agent && agent.did in ["did:support"]) || ("amount" in params && params.amount <= 500.0)');
     const rule = buildRule(conditions, REFUND);
@@ -252,7 +252,7 @@ describe("a rule's expression (§15.4)", () => {
   });
 
   it("reads a check's answer on the right, and fails when the check gave none", () => {
-    const conditions: LimitCondition[] = [{ left: "amount", operator: "<=", right: "checks.order.get.paid" }];
+    const conditions: LimitCondition[] = [{ left: "amount", op: "<=", right: "checks.order.get.paid" }];
     expect(ruleExpression(conditions, REFUND)).toBe('"amount" in params && "order.get" in checks && "paid" in checks["order.get"] && params.amount <= checks["order.get"].paid');
     expect(run(conditions, { amount: 40 }, { checks: { "order.get": { paid: 50 } } })).toBe("pass");
     expect(run(conditions, { amount: 60 }, { checks: { "order.get": { paid: 50 } } })).toBe("fail");
@@ -264,43 +264,43 @@ describe("a rule over a call (§15.3, §15.4)", () => {
   // @invariant §15.3: an input the call leaves out is checked at its default, and fails with none. No condition is
   // skipped because its input is absent.
   it("checks an absent input at its default, and fails one with no default", () => {
-    expect(run([{ left: "currency", operator: "==", value: "EUR" }], {})).toBe("pass"); // the declared default
-    expect(run([{ left: "currency", operator: "==", value: "USD" }], {})).toBe("fail");
-    expect(run([{ left: "amount", operator: "<=", value: 500 }], {})).toBe("fail");
-    for (const operator of ["!=", "not_in"] as const) {
-      expect(run([{ left: "reason", operator, value: operator === "!=" ? "fraud" : ["fraud"] }], {})).toBe("fail");
+    expect(run([{ left: "currency", op: "==", value: "EUR" }], {})).toBe("pass"); // the declared default
+    expect(run([{ left: "currency", op: "==", value: "USD" }], {})).toBe("fail");
+    expect(run([{ left: "amount", op: "<=", value: 500 }], {})).toBe("fail");
+    for (const op of ["!=", "not_in"] as const) {
+      expect(run([{ left: "reason", op, value: op === "!=" ? "fraud" : ["fraud"] }], {})).toBe("fail");
     }
-    expect(run([{ left: "to[]", operator: "not_in", value: ["x@evil.com", "y@evil.com"] }], {})).toBe("fail");
-    expect(run([{ left: "recipient.iban", operator: "starts_with", value: "PT" }], {})).toBe("fail");
-    expect(run([{ left: "recipient.country", operator: "==", value: "PT" }], { recipient: { iban: "PT50" } })).toBe("pass");
+    expect(run([{ left: "to[]", op: "not_in", value: ["x@evil.com", "y@evil.com"] }], {})).toBe("fail");
+    expect(run([{ left: "recipient.iban", op: "starts_with", value: "PT" }], {})).toBe("fail");
+    expect(run([{ left: "recipient.country", op: "==", value: "PT" }], { recipient: { iban: "PT50" } })).toBe("pass");
   });
 
-  it("runs each operator of each kind", () => {
+  it("runs each op of each kind", () => {
     const cases: [LimitCondition, Record<string, unknown>, "pass" | "fail"][] = [
-      [{ left: "amount", operator: "<=", value: 500 }, { amount: 500 }, "pass"],
-      [{ left: "amount", operator: "<", value: 500 }, { amount: 500 }, "fail"],
-      [{ left: "amount", operator: "in", value: [10, 20.5] }, { amount: 20.5 }, "pass"],
-      [{ left: "amount", operator: "not_in", value: [10, 20] }, { amount: 10 }, "fail"],
-      [{ left: "max-items", operator: "==", value: 3 }, { "max-items": 3 }, "pass"],
-      [{ left: "currency", operator: "in", value: ["EUR", "USD"] }, { currency: "GBP" }, "fail"],
-      [{ left: "currency", operator: "!=", value: "GBP" }, { currency: "EUR" }, "pass"],
-      [{ left: "reason", operator: "contains", value: ["duplicate", "damaged"] }, { reason: "item damaged in transit" }, "pass"],
-      [{ left: "reason", operator: "ends_with", value: "!" }, { reason: "no" }, "fail"],
-      [{ left: "notify", operator: "==", value: true }, { notify: false }, "fail"],
-      [{ left: "when", operator: ">=", value: "2026-01-01T00:00:00Z" }, { when: "2026-06-01T00:00:00Z" }, "pass"],
-      [{ left: "when", operator: "<", value: "2026-01-01T00:00:00Z" }, { when: "2026-06-01T00:00:00Z" }, "fail"],
-      [{ left: "to[]", operator: "ends_with", value: "@company.com" }, { to: ["a@company.com", "b@company.com"] }, "pass"],
-      [{ left: "to[]", operator: "ends_with", value: "@company.com" }, { to: ["a@company.com", "b@evil.com"] }, "fail"],
-      [{ left: "to[]", operator: "in", value: ["a@x.com", "b@x.com"] }, { to: ["a@x.com"] }, "pass"],
-      [{ left: "to[]", operator: "!=", value: "ceo@x.com" }, { to: ["a@x.com", "ceo@x.com"] }, "fail"],
-      [{ left: "to", operator: "includes_all", value: ["audit@x.com"] }, { to: ["a@x.com"] }, "fail"],
-      [{ left: "to", operator: "<=", value: 2, measure: "count" }, { to: ["a", "b", "c"] }, "fail"],
-      [{ left: "reason", operator: "<=", value: 5, measure: "length" }, { reason: "short" }, "pass"],
-      [{ left: "recipient.iban", operator: "starts_with", value: ["PT", "ES"] }, { recipient: { iban: "ES91" } }, "pass"],
-      [{ left: "lines[].price", operator: "<=", value: 500 }, { lines: [{ price: 10 }, { price: 600 }] }, "fail"],
-      [{ left: "lines[].price", operator: "<=", value: 500 }, { lines: [] }, "pass"], // holds for an empty list
-      [{ left: "lines[].price", operator: "<=", value: 500 }, { lines: [{ price: 10 }, { sku: "A" }] }, "fail"], // an item without it
-      [{ left: "lines[].sku", operator: "in", value: ["A", "B"] }, { lines: [{ sku: "A" }, { sku: "B" }] }, "pass"],
+      [{ left: "amount", op: "<=", value: 500 }, { amount: 500 }, "pass"],
+      [{ left: "amount", op: "<", value: 500 }, { amount: 500 }, "fail"],
+      [{ left: "amount", op: "in", value: [10, 20.5] }, { amount: 20.5 }, "pass"],
+      [{ left: "amount", op: "not_in", value: [10, 20] }, { amount: 10 }, "fail"],
+      [{ left: "max-items", op: "==", value: 3 }, { "max-items": 3 }, "pass"],
+      [{ left: "currency", op: "in", value: ["EUR", "USD"] }, { currency: "GBP" }, "fail"],
+      [{ left: "currency", op: "!=", value: "GBP" }, { currency: "EUR" }, "pass"],
+      [{ left: "reason", op: "contains", value: ["duplicate", "damaged"] }, { reason: "item damaged in transit" }, "pass"],
+      [{ left: "reason", op: "ends_with", value: "!" }, { reason: "no" }, "fail"],
+      [{ left: "notify", op: "==", value: true }, { notify: false }, "fail"],
+      [{ left: "when", op: ">=", value: "2026-01-01T00:00:00Z" }, { when: "2026-06-01T00:00:00Z" }, "pass"],
+      [{ left: "when", op: "<", value: "2026-01-01T00:00:00Z" }, { when: "2026-06-01T00:00:00Z" }, "fail"],
+      [{ left: "to[]", op: "ends_with", value: "@company.com" }, { to: ["a@company.com", "b@company.com"] }, "pass"],
+      [{ left: "to[]", op: "ends_with", value: "@company.com" }, { to: ["a@company.com", "b@evil.com"] }, "fail"],
+      [{ left: "to[]", op: "in", value: ["a@x.com", "b@x.com"] }, { to: ["a@x.com"] }, "pass"],
+      [{ left: "to[]", op: "!=", value: "ceo@x.com" }, { to: ["a@x.com", "ceo@x.com"] }, "fail"],
+      [{ left: "to", op: "includes_all", value: ["audit@x.com"] }, { to: ["a@x.com"] }, "fail"],
+      [{ left: "to", op: "<=", value: 2, measure: "count" }, { to: ["a", "b", "c"] }, "fail"],
+      [{ left: "reason", op: "<=", value: 5, measure: "length" }, { reason: "short" }, "pass"],
+      [{ left: "recipient.iban", op: "starts_with", value: ["PT", "ES"] }, { recipient: { iban: "ES91" } }, "pass"],
+      [{ left: "lines[].price", op: "<=", value: 500 }, { lines: [{ price: 10 }, { price: 600 }] }, "fail"],
+      [{ left: "lines[].price", op: "<=", value: 500 }, { lines: [] }, "pass"], // holds for an empty list
+      [{ left: "lines[].price", op: "<=", value: 500 }, { lines: [{ price: 10 }, { sku: "A" }] }, "fail"], // an item without it
+      [{ left: "lines[].sku", op: "in", value: ["A", "B"] }, { lines: [{ sku: "A" }, { sku: "B" }] }, "pass"],
     ];
     for (const [condition, params, expected] of cases) expect([condition, run([condition], params)]).toEqual([condition, expected]);
   });
@@ -308,28 +308,28 @@ describe("a rule over a call (§15.3, §15.4)", () => {
   // @invariant §13.1, §15.4: an input declared a decimal reaches a rule as an exact decimal, never a text or a float.
   it("compares an amount declared a decimal exactly", () => {
     const SEND: JsonSchema = { type: "object", properties: { amount: { type: "string", format: "decimal" }, splits: { type: "array", items: { type: "string", format: "decimal" } } } };
-    const cap = (value: string) => buildRule([{ left: "amount", operator: "<=", value }], SEND);
+    const cap = (value: string) => buildRule([{ left: "amount", op: "<=", value }], SEND);
     expect(cap("50").expression).toBe('"amount" in params && decimal(params.amount) <= decimal("50")');
     const send = (rule: ReturnType<typeof buildRule>, params: Record<string, unknown>) => evaluate(rule, { params, agent: {} });
     expect(send(cap("50"), { amount: "150.00" })).toBe("fail"); // as texts, "150.00" <= "50" would hold
     expect(send(cap("150"), { amount: "150.00" })).toBe("pass");
     expect(send(cap("1"), { amount: "1.000000000000000001" })).toBe("fail"); // one wei over; a float would pass it
     expect(send(cap("0.3"), { amount: "0.30" })).toBe("pass");
-    expect(send(buildRule([{ left: "amount", operator: "in", value: ["10", "20.5"] }], SEND), { amount: "20.50" })).toBe("pass");
-    expect(send(buildRule([{ left: "amount", operator: "!=", value: "0" }], SEND), { amount: "0.00" })).toBe("fail");
-    expect(send(buildRule([{ left: "splits[]", operator: "in", value: ["1", "2"] }], SEND), { splits: ["1.0", "2.00"] })).toBe("pass");
-    expect(send(buildRule([{ left: "splits", operator: "includes_all", value: ["3"] }], SEND), { splits: ["1.0"] })).toBe("fail");
+    expect(send(buildRule([{ left: "amount", op: "in", value: ["10", "20.5"] }], SEND), { amount: "20.50" })).toBe("pass");
+    expect(send(buildRule([{ left: "amount", op: "!=", value: "0" }], SEND), { amount: "0.00" })).toBe("fail");
+    expect(send(buildRule([{ left: "splits[]", op: "in", value: ["1", "2"] }], SEND), { splits: ["1.0", "2.00"] })).toBe("pass");
+    expect(send(buildRule([{ left: "splits", op: "includes_all", value: ["3"] }], SEND), { splits: ["1.0"] })).toBe("fail");
     // A number, an exponent or a text that is no amount is an error, and an error is not a pass.
     for (const amount of [150, "1e3", "12,50", "", " 5"]) expect(send(cap("9999"), { amount })).toBe("error");
     const place: RulePlace = { document: "mandate", inputs: SEND, root: false };
     expect(ruleIssues(cap("50"), place)).toEqual([]);
-    expect(ruleIssues({ conditions: [{ left: "amount", operator: "<=", value: 50 }], expression: "x" }, place).join()).toMatch(/takes one value/);
-    expect(ruleIssues({ conditions: [{ left: "amount", operator: "starts_with", value: "5" }], expression: "x" }, place).join()).toMatch(/not an operator for the kind decimal/);
+    expect(ruleIssues({ conditions: [{ left: "amount", op: "<=", value: 50 }], expression: "x" }, place).join()).toMatch(/takes one value/);
+    expect(ruleIssues({ conditions: [{ left: "amount", op: "starts_with", value: "5" }], expression: "x" }, place).join()).toMatch(/not an operator for the kind decimal/);
   });
 
   it("answers `error`, never a pass, for a value of the wrong kind", () => {
-    expect(run([{ left: "amount", operator: "<=", value: 500 }], { amount: "5" })).toBe("error");
-    expect(run([{ left: "to[]", operator: "in", value: ["a", "b"] }], { to: "a" })).toBe("error");
+    expect(run([{ left: "amount", op: "<=", value: 500 }], { amount: "5" })).toBe("error");
+    expect(run([{ left: "to[]", op: "in", value: ["a", "b"] }], { to: "a" })).toBe("error");
   });
 });
 
@@ -338,8 +338,8 @@ describe("what stops a rule being signed (§15.4)", () => {
   const issues = (conditions: LimitCondition[], place = tool, otherwise?: "mandate") => ruleIssues(buildRule(conditions, place.inputs, otherwise), place);
 
   it("accepts a rule its conditions generate, and refuses an expression written by hand", () => {
-    expect(issues([{ left: "amount", operator: "<=", value: 500 }])).toEqual([]);
-    expect(ruleIssues({ conditions: [{ left: "amount", operator: "<=", value: 500 }], expression: "true" }, tool)).toEqual([
+    expect(issues([{ left: "amount", op: "<=", value: 500 }])).toEqual([]);
+    expect(ruleIssues({ conditions: [{ left: "amount", op: "<=", value: 500 }], expression: "true" }, tool)).toEqual([
       "`expression` is not what the conditions generate",
     ]);
     expect(ruleIssues({ conditions: [], expression: "true" }, tool)).toEqual(["a rule has no conditions"]);
@@ -348,38 +348,38 @@ describe("what stops a rule being signed (§15.4)", () => {
   // @invariant §15.4: in a mandate a rule has one condition, a value only, and no `otherwise`.
   it("holds a mandate's rule to one condition with a value", () => {
     const mandate: RulePlace = { document: "mandate", inputs: REFUND, root: false };
-    expect(issues([{ left: "amount", operator: "<=", value: 250 }], mandate)).toEqual([]);
-    expect(issues([{ left: "amount", operator: "<=", value: 250 }, { left: "currency", operator: "!=", value: "EUR" }], mandate)[0]).toMatch(/one condition/);
-    expect(issues([{ left: "amount", operator: "<=", right: "checks.order.get.paid" }], mandate).join()).toMatch(/approves numbers they can read/);
-    expect(issues([{ left: "amount", operator: "<=", value: 250 }], mandate, "mandate").join()).toMatch(/`otherwise`/);
+    expect(issues([{ left: "amount", op: "<=", value: 250 }], mandate)).toEqual([]);
+    expect(issues([{ left: "amount", op: "<=", value: 250 }, { left: "currency", op: "!=", value: "EUR" }], mandate)[0]).toMatch(/one condition/);
+    expect(issues([{ left: "amount", op: "<=", right: "checks.order.get.paid" }], mandate).join()).toMatch(/approves numbers they can read/);
+    expect(issues([{ left: "amount", op: "<=", value: 250 }], mandate, "mandate").join()).toMatch(/`otherwise`/);
   });
 
   // @invariant §15.4: a condition never compares two inputs of the same call.
   it("refuses a `right` that is not a check's answer", () => {
-    expect(issues([{ left: "amount", operator: "<=", right: "max-items" }]).join()).toMatch(/never an input of the same call/);
-    expect(issues([{ left: "amount", operator: "<=", right: "checks.order.get.paid" }])).toEqual([]);
-    expect(ruleIssues({ conditions: [{ left: "amount", operator: "<=", value: 1, right: "checks.a.b" }], expression: "x" }, tool).join()).toMatch(/only one/);
+    expect(issues([{ left: "amount", op: "<=", right: "max-items" }]).join()).toMatch(/never an input of the same call/);
+    expect(issues([{ left: "amount", op: "<=", right: "checks.order.get.paid" }])).toEqual([]);
+    expect(ruleIssues({ conditions: [{ left: "amount", op: "<=", value: 1, right: "checks.a.b" }], expression: "x" }, tool).join()).toMatch(/only one/);
   });
 
   // §15.4: an exception names the agents that get it. A rule's conditions join by OR, so beside another condition
   // anything but `in` over DIDs written in the rule gives the exception to every agent registered later.
-  const OTHER = { left: "amount", operator: "<=", value: 500 } as const;
+  const OTHER = { left: "amount", op: "<=", value: 500 } as const;
 
   // @refusal
   it.each([
     ["not_in", ["did:intern"]],
     ["!=", "did:intern"],
     ["==", "did:support"],
-  ] as const)("refuses `agent.did %s` beside other conditions", (operator, value) => {
-    const found = issues([{ left: "agent.did", operator, value: value as never }, OTHER]);
-    expect(found.join()).toContain(`never \`${operator}\`, beside other conditions`);
+  ] as const)("refuses `agent.did %s` beside other conditions", (op, value) => {
+    const found = issues([{ left: "agent.did", op, value: value as never }, OTHER]);
+    expect(found.join()).toContain(`never \`${op}\`, beside other conditions`);
     // Whichever side of the OR it is written on.
-    expect(issues([OTHER, { left: "agent.did", operator, value: value as never }])).toEqual(found);
+    expect(issues([OTHER, { left: "agent.did", op, value: value as never }])).toEqual(found);
   });
 
   // @refusal
-  it.each(["<", "<=", ">", ">="] as const)("refuses `agent.did %s` anywhere: a DID is named, never ordered", (operator) => {
-    const condition = { left: "agent.did", operator, value: "did:m" } as const;
+  it.each(["<", "<=", ">", ">="] as const)("refuses `agent.did %s` anywhere: a DID is named, never ordered", (op) => {
+    const condition = { left: "agent.did", op, value: "did:m" } as const;
     expect(issues([condition]).join()).toMatch(/does not compare an agent's DID/);
     expect(issues([condition, OTHER]).join()).toMatch(/does not compare an agent's DID/);
     expect(issues([condition], { document: "policy", root: true }).join()).toMatch(/does not compare an agent's DID/);
@@ -387,11 +387,11 @@ describe("what stops a rule being signed (§15.4)", () => {
 
   // @refusal
   it("refuses an exception whose agents a check's answer would name", () => {
-    expect(issues([{ left: "agent.did", operator: "in", right: "checks.team.members.dids" }, OTHER]).join()).toMatch(/never by a check's answer/);
+    expect(issues([{ left: "agent.did", op: "in", right: "checks.team.members.dids" }, OTHER]).join()).toMatch(/never by a check's answer/);
   });
 
   it("accepts `in` over named agents beside other conditions", () => {
-    expect(issues([{ left: "agent.did", operator: "in", value: ["did:support"] }, OTHER])).toEqual([]);
+    expect(issues([{ left: "agent.did", op: "in", value: ["did:support"] }, OTHER])).toEqual([]);
   });
 
   it.each([
@@ -399,39 +399,39 @@ describe("what stops a rule being signed (§15.4)", () => {
     ["not_in", ["did:intern"]],
     ["==", "did:support"],
     ["!=", "did:intern"],
-  ] as const)("accepts `agent.did %s` alone in its rule: it keeps agents from the tool, and opens nothing", (operator, value) => {
-    expect(issues([{ left: "agent.did", operator, value: value as never }])).toEqual([]);
+  ] as const)("accepts `agent.did %s` alone in its rule: it keeps agents from the tool, and opens nothing", (op, value) => {
+    expect(issues([{ left: "agent.did", op, value: value as never }])).toEqual([]);
   });
 
   // @invariant Only the DID names one agent: a property of agents (its rung, how it was bound) is a class by design.
-  it.each(["agent.binding", "agent.operator.org", "params.agent.did"])("leaves `%s != …` beside other conditions as it was", (left) => {
+  it.each(["agent.binding", "agent.op.org", "params.agent.did"])("leaves `%s != …` beside other conditions as it was", (left) => {
     const place: RulePlace = left.startsWith("params.") ? { document: "policy", root: false, inputs: { type: "object", properties: { amount: { type: "number" }, agent: { type: "object", properties: { did: { type: "string" } } } } } } : tool;
-    expect(issues([{ left, operator: "!=", value: "x" }, OTHER], place)).toEqual([]);
+    expect(issues([{ left, op: "!=", value: "x" }, OTHER], place)).toEqual([]);
   });
 
   it("holds a root rule to the agent and its accreditation", () => {
     const root: RulePlace = { document: "policy", root: true };
-    expect(issues([{ left: "agent.binding", operator: "==", value: "attested" }], root)).toEqual([]);
-    expect(issues([{ left: "accreditation.level", operator: ">=", value: "verified" }], root)).toEqual([]);
-    expect(issues([{ left: "amount", operator: "<=", value: 5 }], root).join()).toMatch(/root rule reads only/);
+    expect(issues([{ left: "agent.binding", op: "==", value: "attested" }], root)).toEqual([]);
+    expect(issues([{ left: "accreditation.level", op: ">=", value: "verified" }], root)).toEqual([]);
+    expect(issues([{ left: "amount", op: "<=", value: 5 }], root).join()).toMatch(/root rule reads only/);
   });
 
   it("refuses an input the tool does not declare, an operator outside its kind, and a value of another kind", () => {
-    expect(issues([{ left: "memo", operator: "==", value: "x" }]).join()).toMatch(/declares no such input/);
-    expect(issues([{ left: "currency", operator: "<=", value: "EUR" }]).join()).toMatch(/not an operator for the kind text/);
-    expect(issues([{ left: "when", operator: "==", value: "2026-01-01T00:00:00Z" }]).join()).toMatch(/not an operator for the kind datetime/);
-    expect(issues([{ left: "recipient", operator: "==", value: "x" }]).join()).toMatch(/not an operator for the kind object/);
-    expect(issues([{ left: "amount", operator: "<=", value: "500" }]).join()).toMatch(/takes one value/);
-    expect(issues([{ left: "amount", operator: "in", value: 500 }]).join()).toMatch(/takes a list/);
-    expect(issues([{ left: "max-items", operator: "==", value: 1.5 }]).join()).toMatch(/takes one value/);
-    expect(issues([{ left: "amount", operator: "<=", value: 5, measure: "length" }]).join()).toMatch(/`measure`/);
-    expect(issues([{ left: "to[]", operator: "ends_with", value: "@x.com" }])).toEqual([]);
-    expect(issues([{ left: "lines[].price", operator: "includes_all", value: [1] }]).join()).toMatch(/not an operator for the kind number/);
+    expect(issues([{ left: "memo", op: "==", value: "x" }]).join()).toMatch(/declares no such input/);
+    expect(issues([{ left: "currency", op: "<=", value: "EUR" }]).join()).toMatch(/not an operator for the kind text/);
+    expect(issues([{ left: "when", op: "==", value: "2026-01-01T00:00:00Z" }]).join()).toMatch(/not an operator for the kind datetime/);
+    expect(issues([{ left: "recipient", op: "==", value: "x" }]).join()).toMatch(/not an operator for the kind object/);
+    expect(issues([{ left: "amount", op: "<=", value: "500" }]).join()).toMatch(/takes one value/);
+    expect(issues([{ left: "amount", op: "in", value: 500 }]).join()).toMatch(/takes a list/);
+    expect(issues([{ left: "max-items", op: "==", value: 1.5 }]).join()).toMatch(/takes one value/);
+    expect(issues([{ left: "amount", op: "<=", value: 5, measure: "length" }]).join()).toMatch(/`measure`/);
+    expect(issues([{ left: "to[]", op: "ends_with", value: "@x.com" }])).toEqual([]);
+    expect(issues([{ left: "lines[].price", op: "includes_all", value: [1] }]).join()).toMatch(/not an operator for the kind number/);
   });
 });
 
 describe("a ladder compared by its order (§15.4)", () => {
-  const floor = (left: string, value: string, operator: LimitCondition["operator"] = ">="): LimitCondition[] => [{ left, operator, value }];
+  const floor = (left: string, value: string, op: LimitCondition["op"] = ">="): LimitCondition[] => [{ left, op, value }];
   const withLevel = (conditions: LimitCondition[], level: string) => run(conditions, {}, { accreditation: { level } });
   const withAssurance = (conditions: LimitCondition[], assurance: string) => run(conditions, {}, { agent: { did: "did:a", assurance } });
 
@@ -498,92 +498,92 @@ describe("an email or a host name is compared lowercased and trimmed (§15.11)",
     evaluate(buildRule(conditions, MAIL), { params: inputsWithDefaults(MAIL, params), agent: { did: "did:a" }, ...more });
 
   it("writes `lowerTrim` on the input and the rule's values already lowered and trimmed", () => {
-    expect(ruleExpression([{ left: "to", operator: "!=", value: " Evil@X.com" }], MAIL)).toBe('"to" in params && lowerTrim(params.to) != "evil@x.com"');
-    expect(ruleExpression([{ left: "to", operator: "not_in", value: ["Evil@X.com", "bad@y.org "] }], MAIL)).toBe('"to" in params && !(lowerTrim(params.to) in ["evil@x.com", "bad@y.org"])');
-    expect(ruleExpression([{ left: "host", operator: "ends_with", value: [".Example.COM"] }], MAIL)).toBe('"host" in params && [".example.com"].exists(s, lowerTrim(params.host).endsWith(s))');
-    expect(ruleExpression([{ left: "cc[]", operator: "in", value: ["Ana@X.com", "rui@x.com"] }], MAIL)).toBe('"cc" in params && params.cc.all(i1, lowerTrim(i1) in ["ana@x.com", "rui@x.com"])');
+    expect(ruleExpression([{ left: "to", op: "!=", value: " Evil@X.com" }], MAIL)).toBe('"to" in params && lowerTrim(params.to) != "evil@x.com"');
+    expect(ruleExpression([{ left: "to", op: "not_in", value: ["Evil@X.com", "bad@y.org "] }], MAIL)).toBe('"to" in params && !(lowerTrim(params.to) in ["evil@x.com", "bad@y.org"])');
+    expect(ruleExpression([{ left: "host", op: "ends_with", value: [".Example.COM"] }], MAIL)).toBe('"host" in params && [".example.com"].exists(s, lowerTrim(params.host).endsWith(s))');
+    expect(ruleExpression([{ left: "cc[]", op: "in", value: ["Ana@X.com", "rui@x.com"] }], MAIL)).toBe('"cc" in params && params.cc.all(i1, lowerTrim(i1) in ["ana@x.com", "rui@x.com"])');
     // The conditions keep what the author wrote; the expression is what a verifier runs.
-    const rule = buildRule([{ left: "to", operator: "not_in", value: ["Evil@X.com", "bad@y.org"] }], MAIL);
+    const rule = buildRule([{ left: "to", op: "not_in", value: ["Evil@X.com", "bad@y.org"] }], MAIL);
     expect(rule.conditions[0]!.value).toEqual(["Evil@X.com", "bad@y.org"]);
     expect(ruleIssues(rule, place)).toEqual([]);
   });
 
   // @refusal the case the rule is for: a blocked address written with capitals and a trailing space.
   it("refuses `Evil@X.com ` against a block list of `evil@x.com`", () => {
-    const blocked: LimitCondition[] = [{ left: "to", operator: "not_in", value: ["evil@x.com", "bad@y.org"] }];
+    const blocked: LimitCondition[] = [{ left: "to", op: "not_in", value: ["evil@x.com", "bad@y.org"] }];
     expect(send(blocked, { to: "Evil@X.com " })).toBe("fail");
     expect(send(blocked, { to: "evil@x.com" })).toBe("fail");
     expect(send(blocked, { to: " BAD@y.org" })).toBe("fail");
     expect(send(blocked, { to: "ana@x.com" })).toBe("pass");
-    expect(send([{ left: "to", operator: "!=", value: "evil@x.com" }], { to: "Evil@X.com " })).toBe("fail");
-    expect(send([{ left: "to", operator: "!=", value: "evil@x.com" }], { to: "Ana@X.com" })).toBe("pass");
+    expect(send([{ left: "to", op: "!=", value: "evil@x.com" }], { to: "Evil@X.com " })).toBe("fail");
+    expect(send([{ left: "to", op: "!=", value: "evil@x.com" }], { to: "Ana@X.com" })).toBe("pass");
     // The rule's own value written with capitals blocks as well.
-    expect(send([{ left: "to", operator: "!=", value: "Evil@X.COM " }], { to: "evil@x.com" })).toBe("fail");
+    expect(send([{ left: "to", op: "!=", value: "Evil@X.COM " }], { to: "evil@x.com" })).toBe("fail");
     // Unicode's lowercasing, not ASCII's: a local part may hold letters outside ASCII.
-    expect(send([{ left: "to", operator: "!=", value: "josé@x.com" }], { to: "JOSÉ@X.com" })).toBe("fail");
+    expect(send([{ left: "to", op: "!=", value: "josé@x.com" }], { to: "JOSÉ@X.com" })).toBe("fail");
   });
 
   it("still matches an allow list, whatever the case or the spaces", () => {
-    const allowed: LimitCondition[] = [{ left: "to", operator: "in", value: ["ana@x.com", "Rui@X.com"] }];
+    const allowed: LimitCondition[] = [{ left: "to", op: "in", value: ["ana@x.com", "Rui@X.com"] }];
     expect(send(allowed, { to: "ana@x.com" })).toBe("pass");
     expect(send(allowed, { to: " ANA@x.com " })).toBe("pass");
     expect(send(allowed, { to: "rui@x.com" })).toBe("pass");
     expect(send(allowed, { to: "evil@x.com" })).toBe("fail");
-    expect(send([{ left: "to", operator: "==", value: "ana@x.com" }], { to: "Ana@X.com" })).toBe("pass");
+    expect(send([{ left: "to", op: "==", value: "ana@x.com" }], { to: "Ana@X.com" })).toBe("pass");
     expect(send(allowed, {})).toBe("fail");
   });
 
   it("folds a host name under `starts_with`, `ends_with` and `contains`", () => {
-    expect(send([{ left: "host", operator: "ends_with", value: ".example.com" }], { host: "API.Example.COM " })).toBe("pass");
-    expect(send([{ left: "host", operator: "ends_with", value: ".example.com" }], { host: "example.org" })).toBe("fail");
-    expect(send([{ left: "host", operator: "starts_with", value: ["API."] }], { host: "api.example.com" })).toBe("pass");
-    expect(send([{ left: "host", operator: "contains", value: "Internal" }], { host: "db.INTERNAL.example.com" })).toBe("pass");
-    expect(send([{ left: "host", operator: "not_in", value: ["evil.example", "bad.example"] }], { host: "EVIL.example" })).toBe("fail");
+    expect(send([{ left: "host", op: "ends_with", value: ".example.com" }], { host: "API.Example.COM " })).toBe("pass");
+    expect(send([{ left: "host", op: "ends_with", value: ".example.com" }], { host: "example.org" })).toBe("fail");
+    expect(send([{ left: "host", op: "starts_with", value: ["API."] }], { host: "api.example.com" })).toBe("pass");
+    expect(send([{ left: "host", op: "contains", value: "Internal" }], { host: "db.INTERNAL.example.com" })).toBe("pass");
+    expect(send([{ left: "host", op: "not_in", value: ["evil.example", "bad.example"] }], { host: "EVIL.example" })).toBe("fail");
   });
 
   it("folds each item of a list of emails", () => {
-    const blocked: LimitCondition[] = [{ left: "cc[]", operator: "not_in", value: ["evil@x.com", "bad@y.org"] }];
+    const blocked: LimitCondition[] = [{ left: "cc[]", op: "not_in", value: ["evil@x.com", "bad@y.org"] }];
     expect(send(blocked, { cc: ["ana@x.com", "Evil@X.com "] })).toBe("fail");
     expect(send(blocked, { cc: ["ana@x.com", "RUI@x.com"] })).toBe("pass");
-    const allowed: LimitCondition[] = [{ left: "cc[]", operator: "ends_with", value: "@x.com" }];
+    const allowed: LimitCondition[] = [{ left: "cc[]", op: "ends_with", value: "@x.com" }];
     expect(send(allowed, { cc: ["Ana@X.COM", "rui@x.com "] })).toBe("pass");
     expect(send(allowed, { cc: ["ana@x.com", "eve@y.org"] })).toBe("fail");
     expect(ruleIssues(buildRule(blocked, MAIL), place)).toEqual([]);
   });
 
   it("folds a check's answer as the rule runs, since it is not known when the rule is written", () => {
-    const owner: LimitCondition[] = [{ left: "to", operator: "==", right: "checks.crm.contact.email" }];
+    const owner: LimitCondition[] = [{ left: "to", op: "==", right: "checks.crm.contact.email" }];
     expect(ruleExpression(owner, MAIL)).toBe('"to" in params && "crm.contact" in checks && "email" in checks["crm.contact"] && lowerTrim(params.to) == lowerTrim(checks["crm.contact"].email)');
     expect(send(owner, { to: "Ana@X.com " }, { checks: { "crm.contact": { email: "ana@x.COM" } } })).toBe("pass");
     expect(send(owner, { to: "eve@x.com" }, { checks: { "crm.contact": { email: "ana@x.com" } } })).toBe("fail");
-    const listed: LimitCondition[] = [{ left: "to", operator: "not_in", right: "checks.crm.blocked.emails" }];
+    const listed: LimitCondition[] = [{ left: "to", op: "not_in", right: "checks.crm.blocked.emails" }];
     expect(send(listed, { to: "EVIL@x.com" }, { checks: { "crm.blocked": { emails: ["Evil@X.com "] } } })).toBe("fail");
     expect(send(listed, { to: "ana@x.com" }, { checks: { "crm.blocked": { emails: ["Evil@X.com "] } } })).toBe("pass");
   });
 
   // A text with no such format is compared as it was: by its exact characters.
   it("leaves any other text input case-sensitive, and its expression as it was", () => {
-    expect(ruleExpression([{ left: "subject", operator: "not_in", value: ["Spam", "ads "] }], MAIL)).toBe('"subject" in params && !(params.subject in ["Spam", "ads "])');
-    expect(ruleExpression([{ left: "subject", operator: "starts_with", value: "Re:" }], MAIL)).toBe('"subject" in params && ["Re:"].exists(s, params.subject.startsWith(s))');
-    expect(send([{ left: "subject", operator: "!=", value: "spam" }], { subject: "Spam" })).toBe("pass");
-    expect(send([{ left: "subject", operator: "!=", value: "spam" }], { subject: "spam " })).toBe("pass");
-    expect(send([{ left: "subject", operator: "!=", value: "spam" }], { subject: "spam" })).toBe("fail");
-    expect(send([{ left: "subject", operator: "in", value: ["Hello", "Hi"] }], { subject: "hello" })).toBe("fail");
+    expect(ruleExpression([{ left: "subject", op: "not_in", value: ["Spam", "ads "] }], MAIL)).toBe('"subject" in params && !(params.subject in ["Spam", "ads "])');
+    expect(ruleExpression([{ left: "subject", op: "starts_with", value: "Re:" }], MAIL)).toBe('"subject" in params && ["Re:"].exists(s, params.subject.startsWith(s))');
+    expect(send([{ left: "subject", op: "!=", value: "spam" }], { subject: "Spam" })).toBe("pass");
+    expect(send([{ left: "subject", op: "!=", value: "spam" }], { subject: "spam " })).toBe("pass");
+    expect(send([{ left: "subject", op: "!=", value: "spam" }], { subject: "spam" })).toBe("fail");
+    expect(send([{ left: "subject", op: "in", value: ["Hello", "Hi"] }], { subject: "hello" })).toBe("fail");
     // A length measures the value as sent, folded format or not.
-    expect(ruleExpression([{ left: "to", operator: "<=", value: 64, measure: "length" }], MAIL)).toBe('"to" in params && size(params.to) <= 64');
+    expect(ruleExpression([{ left: "to", op: "<=", value: 64, measure: "length" }], MAIL)).toBe('"to" in params && size(params.to) <= 64');
     // And a list itself is asked what it holds, as before.
-    expect(ruleExpression([{ left: "cc", operator: "includes_all", value: ["Audit@X.com"] }], MAIL)).toBe('"cc" in params && ["Audit@X.com"].all(value, value in params.cc)');
+    expect(ruleExpression([{ left: "cc", op: "includes_all", value: ["Audit@X.com"] }], MAIL)).toBe('"cc" in params && ["Audit@X.com"].all(value, value in params.cc)');
   });
 
   // @refusal a stored expression is the generated one byte for byte: the unfolded form of a folded condition is not it.
   it("refuses a stored expression that compares an email unfolded, and a value of spaces alone", () => {
-    const conditions: LimitCondition[] = [{ left: "to", operator: "!=", value: "evil@x.com" }];
+    const conditions: LimitCondition[] = [{ left: "to", op: "!=", value: "evil@x.com" }];
     expect(ruleIssues({ conditions, expression: '"to" in params && params.to != "evil@x.com"' }, place)).toEqual(["`expression` is not what the conditions generate"]);
-    expect(ruleIssues({ conditions: [{ left: "host", operator: "contains", value: "  " }], expression: "true" }, place)).toEqual(['condition on "host": `contains` takes a text that is more than spaces']);
+    expect(ruleIssues({ conditions: [{ left: "host", op: "contains", value: "  " }], expression: "true" }, place)).toEqual(['condition on "host": `contains` takes a text that is more than spaces']);
   });
 
   it("answers an error, never a pass, for an email that is not a text", () => {
-    expect(send([{ left: "to", operator: "!=", value: "evil@x.com" }], { to: 42 })).toBe("error");
+    expect(send([{ left: "to", op: "!=", value: "evil@x.com" }], { to: 42 })).toBe("error");
   });
 
   it("names the format of a text input, for an email and a host name alone", () => {

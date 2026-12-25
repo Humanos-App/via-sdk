@@ -43,23 +43,19 @@ export interface EventFields {
   review?: Record<string, unknown>;
   /** §9.9 — what the presenting client declared itself to be: `{ declared: true, name, version }`. */
   client?: Record<string, unknown>;
-  /** v0.3 §2.1 — on `ACTION_*`: the `id` of the `VERIFICATION_APPROVED` the outcome closes. A `"0.4"` outcome writes `decisionEvent`. */
-  decision?: string;
   /** v0.4 §15.8 — on a `"0.4"` `ACTION_*`: the URN of the event that recorded the decision the outcome closes. */
-  decisionEvent?: string;
+  viaEvent?: string;
   /** §18.2/§18.5 — with `accreditation_revoked`: why the registrar withdrew it. */
   revocationReason?: string;
-  /** §0.6.1 — on a `VERIFICATION_APPROVED`: the call's tool is one the version marks unrestricted. */
-  unrestricted?: boolean;
   /** §21.3 — the organization's policy version a decision was checked against. */
   policyDigest?: string;
   /** §21.3 — no entry of the policy applied to the call: its `default` decided it. */
   unset?: boolean;
   /**
-   * §2, §16.6 — on a `VERIFICATION_*`: the `action_hash` the call's PoP bound, the digest of its authority, tool and
+   * §2, §16.6 — on a `VERIFICATION_*`: the `call_digest` the call's PoP bound, the digest of its authority, tool and
    * params. Whoever holds the params can show they are the ones decided, with no copy of them on the chain.
    */
-  actionHash?: string;
+  callDigest?: string;
   /** §21.5 — on a policy-scoped event: the agent whose chain it is on (not `agent`, a legacy container). */
   agentDid?: string;
   // ── a decision under a v0.4 policy (v0.4 §15.8); it carries no `enforcement` ──
@@ -67,7 +63,7 @@ export interface EventFields {
   tool?: string;
   /** §15.3 — the digest of the definition the call was made from, which its proof covers. */
   toolDigest?: string;
-  /** §15.8 — the call's inputs (v0.3's `executionParams`). */
+  /** §7.5 — the call's inputs, whole; absent on a `params_too_large`, where `callDigest` stands for them. */
   params?: Record<string, unknown>;
   /**
    * §15.8 — `true` on a refusal made before the agent's proof held: no definition named, a proof that is wrong or
@@ -100,21 +96,11 @@ export interface EventFields {
   /** Accepted so a caller may state it: every event is written `"0.4"`, the only version (11.2). */
   specVersion?: "0.4";
   /** v0.4 §15.8 — on a `"0.4"` decision only: the key that made the call and how it was graded. */
-  agent?: { keyId?: string; assurance: string; binding: string; root?: string; verifiedAt: string };
+  agent?: { keyId?: string; assurance: string; binding: string; root?: string; verifiedAt?: string };
   /** §15.7.2 — `true` when the call named no definition of the tool, its agent being a host that proves none. `true` or absent. */
   toolUnproven?: true;
-  /** §9.9/§16.9 — the rung relied on at presentation. */
-  keyIdEvaluated?: string;
-  assuranceEvaluated?: string;
-  bindingEvaluated?: string;
-  rootUsed?: string;
-  attestationFreshnessAt?: string;
+  /** §7.5 — the challenge's nonce the proof answered. */
   popNonceRef?: string;
-  /** §18.7 — whose identity was relied on. */
-  levelEvaluated?: string;
-  methodEvaluated?: string;
-  registrarUsed?: string;
-  affiliationRef?: string;
   // ── about an actor ──
   actorType?: string;
   keyId?: string;
@@ -135,13 +121,7 @@ export interface EventFields {
   evidence?: Record<string, unknown>;
   alias?: string;
   /**
-   * `ALIAS_ADDED` — why it aliases: `channel` | `merge` (§3.6). Not `reason`, which any event may carry.
-   * @deprecated v0.4 §15.11 — read on an event since v0.3, no longer written: a merge is `ACTOR_MERGED`, so an alias is always a channel's.
-   */
-  aliasReason?: string;
-  /**
-   * `ACTOR_AFFILIATED` — `{ org, validUntil? }` (§18.4). `relation` is read on an event since v0.3 and no longer
-   * written (v0.4 §15.11): an agent acts only for the organization that operates it.
+   * `ACTOR_AFFILIATED` — `{ organization, validUntil? }` (§2.5): an agent acts only for the organization that operates it.
    */
   operator?: Record<string, unknown>;
   /** `ACTOR_ACCREDITED` — the registrar's claim (§18.2, §18.3bis). */
@@ -196,7 +176,7 @@ export interface BuildEventInput extends EventFields {
   issuer: string;
   validFrom?: string;
   /** SRI of the prior event in the chain; `null` at its first event, which a `"0.4"` event then leaves out (v0.4 §15.11). */
-  previousEvent?: string | null;
+  previousEventDigest?: string | null;
   /**
    * Content-bound: the credential to hash (e.g. a {@link ViaMandateCredential}), or a
    * precomputed digest. Any existing `proof` is stripped before hashing (spec §0.5.4).
@@ -207,6 +187,22 @@ export interface BuildEventInput extends EventFields {
 
 /** Fields no event carries: its signer is its `issuer` (4.1). A builder refuses them rather than write them. */
 const NOT_EVENT_FIELDS = ["actor", "role"] as const;
+
+/** §4.6 — why a mandate ended early: its signer chose it, the approver left, or was taken off the tool. */
+export const REVOKE_REASONS = ["withdrawn", "grantor_removed", "grantor_dropped"] as const;
+/** §4.6 — the one reason of a `CANCEL`: nobody decided the draft in time. The issuer signs it. */
+export const DRAFT_LAPSED = "credential_expired";
+
+/** §4.6 — what an event about a mandate must say: who approved and how, or why it ended. */
+function refuseUnexplained(event: EventType, fields: EventFields): void {
+  if (event === "ACCEPT" && !fields.grantorBinding) throw new Error("an ACCEPT carries its `grantorBinding`: who approved, and how (v0.4 §3.9)");
+  if (event === "REVOKE" && !(REVOKE_REASONS as readonly string[]).includes(fields.reason ?? "")) {
+    throw new Error(`a REVOKE says why: \`reason\` is one of ${REVOKE_REASONS.join(", ")} (v0.4 §4.6)`);
+  }
+  if (event === "CANCEL" && fields.reason !== undefined && fields.reason !== DRAFT_LAPSED) {
+    throw new Error(`a CANCEL's only \`reason\` is ${DRAFT_LAPSED}: nobody decided the draft in time (v0.4 §4.6)`);
+  }
+}
 
 /** A credential to content-bind against — a mandate, an event, or any VC-shaped object. */
 export type BindableCredential = Record<string, unknown> | object;
@@ -225,10 +221,11 @@ export function credentialDigestOf(credential: BindableCredential): string {
  * Otherwise it is reference-bound (commits only to `credentialSubject.id`).
  */
 export function buildEvent(input: BuildEventInput): ViaEvent {
-  const { eventId, subject, event, issuer, validFrom, previousEvent, credential, credentialDigest: given, specVersion: _stated, ...fields } = input;
+  const { eventId, subject, event, issuer, validFrom, previousEventDigest, credential, credentialDigest: given, specVersion: _stated, ...fields } = input;
   for (const name of NOT_EVENT_FIELDS) {
     if (name in fields) throw new Error(`an event carries no \`${name}\`: its signer is its issuer`);
   }
+  refuseUnexplained(event, fields);
   // Never defaulted: an event that says Humanos and is signed by someone else is refused by a verifier.
   if (!issuer) throw new Error("an event states its issuer — the DID that signs it");
   const credentialDigest = given ?? (credential ? credentialDigestOf(credential) : undefined);
@@ -249,8 +246,8 @@ export function buildEvent(input: BuildEventInput): ViaEvent {
       event,
       ...(credentialDigest ? { credentialDigest } : {}),
       // v0.4 §15.11 — a field with no value is absent, never `null`: the first event of a chain carries no
-      // `previousEvent`.
-      ...(previousEvent !== undefined && previousEvent !== null ? { previousEvent } : {}),
+      // `previousEventDigest`.
+      ...(previousEventDigest !== undefined && previousEventDigest !== null ? { previousEventDigest } : {}),
       ...detail,
     },
   };
@@ -289,7 +286,7 @@ export async function verifyEvent(
 ): Promise<{ valid: boolean; reason?: string }> {
   if (!event.proof) return { valid: false, reason: "event has no proof" };
   // 11.2 — an event of another version is refused before its signature is read.
-  if (!isSupportedSpecVersion(event.specVersion)) return { valid: false, reason: "unsupported_spec_version" };
+  if (!isSupportedSpecVersion(event.specVersion)) return { valid: false, reason: "spec_version_unsupported" };
   // What was signed, not only who signed it: a correctly signed artifact of another kind is not an event.
   if (!Array.isArray(event.type) || !event.type.includes(TYPE_VIA_EVENT)) return { valid: false, reason: "type_invalid" };
   let sigValid: boolean;
@@ -309,14 +306,14 @@ export async function verifyEvent(
 
 /**
  * Verify the ordering of a credential's event chain (spec §0.5.4): each event's
- * `previousEvent` must equal `SRI(canonicalizeRFC8785(prior-event))` (the full prior
- * event, including its proof). The first event's `previousEvent` may be absent (v0.4 §15.11), null or a
+ * `previousEventDigest` must equal `SRI(canonicalizeRFC8785(prior-event))` (the full prior
+ * event, including its proof). The first event's `previousEventDigest` may be absent (v0.4 §15.11), null or a
  * root; a later event's, absent or null, is a mismatch. Returns the first ordering failure.
  */
 export async function walkEventChain(events: ViaEvent[]): Promise<{ ok: boolean; reason?: string }> {
   for (let i = 1; i < events.length; i++) {
     const expected = eventChainLink(events[i - 1]!);
-    if (events[i]!.credentialSubject.previousEvent !== expected) {
+    if (events[i]!.credentialSubject.previousEventDigest !== expected) {
       return { ok: false, reason: `previousEvent_mismatch_at_${i}` };
     }
   }
@@ -328,7 +325,7 @@ export function signerOf(e: ViaEvent): string {
   return e.issuer ?? (e.proof ? didFromUrl(e.proof.verificationMethod) : "");
 }
 
-/** The next event's `previousEvent` — `SRI(JCS(the whole prior signed event))` (spec §0.5.4). */
+/** The next event's `previousEventDigest` — `SRI(JCS(the whole prior signed event))` (spec §0.5.4). */
 export function eventChainLink(prior: ViaEvent): string {
   return computeSRI(canonicalizeRFC8785(prior));
 }
@@ -344,7 +341,7 @@ export interface EventAudit {
   contentBound: boolean;
   /** The event's own signature verifies against the resolved signer key. */
   signatureValid: boolean;
-  /** previousEvent == SRI(JCS(prior event)) — null-at-root; the tamper-evidence link. */
+  /** previousEventDigest == SRI(JCS(prior event)) — null-at-root; the tamper-evidence link. */
   chainLinkValid: boolean;
 }
 
@@ -360,7 +357,7 @@ export interface ChainAudit {
 
 /**
  * Audit a credential's `VIAEvent` chain (spec §0.5.4) — the audit-side reader, kept OFF the verify
- * critical path. Given the events in chain order (root first), it (1) walks the `previousEvent`
+ * critical path. Given the events in chain order (root first), it (1) walks the `previousEventDigest`
  * links (`walkEventChain` — the tamper-evidence: altering any event's bytes changes its SRI and
  * breaks the next link) and (2) re-verifies each event's signature against its resolved signer key.
  * Pure — the caller loads the events and supplies `resolvePublicKey` (do the I/O outside). A resolver
@@ -377,7 +374,7 @@ export async function auditEventChain(
   for (let i = 0; i < events.length; i++) {
     const e = events[i]!;
     const cs = e.credentialSubject;
-    const prevLink = cs.previousEvent ?? null;
+    const prevLink = cs.previousEventDigest ?? null;
     const chainLinkValid = i === 0 ? prevLink === null : prevLink === eventChainLink(events[i - 1]!);
 
     let signatureValid = false;
@@ -406,7 +403,7 @@ export async function auditEventChain(
   return {
     credentialUrn,
     ok,
-    reason: ok ? undefined : !versionOk ? "unsupported_spec_version" : !walk.ok ? walk.reason : "signature_or_link_invalid",
+    reason: ok ? undefined : !versionOk ? "spec_version_unsupported" : !walk.ok ? walk.reason : "signature_or_link_invalid",
     eventCount: events.length,
     events: audited,
   };
@@ -437,12 +434,12 @@ export interface BuildChainedEventInput extends EventFields {
 }
 
 /**
- * Build + sign a `VIAEvent`, chained to `previous` (`previousEvent = SRI(prior)`; at root `null`, or absent on a
+ * Build + sign a `VIAEvent`, chained to `previous` (`previousEventDigest = SRI(prior)`; at root `null`, or absent on a
  * `"0.4"` event, v0.4 §15.11).
  * Content-bound when `credential`/`credentialDigest` is given, else reference-bound. Pure.
  */
 export function buildChainedEvent(input: BuildChainedEventInput): ViaEvent {
-  const previousEvent =
+  const previousEventDigest =
     input.previous === undefined
       ? undefined
       : input.previous === null
@@ -457,7 +454,7 @@ export function buildChainedEvent(input: BuildChainedEventInput): ViaEvent {
     ...(validFrom ? { validFrom } : {}),
     ...(credential ? { credential } : {}),
     ...(credentialDigest ? { credentialDigest } : {}),
-    ...(previousEvent !== undefined ? { previousEvent } : {}),
+    ...(previousEventDigest !== undefined ? { previousEventDigest } : {}),
   });
   return signEvent(unsigned, signer);
 }
@@ -477,7 +474,7 @@ export interface IssuanceInput {
   mandate: ViaMandateCredential;
   issuer: IssuanceParty;
   /** Each grantor's decision, in order. */
-  grantors: (IssuanceParty & { accepted: boolean })[];
+  grantors: (IssuanceParty & ({ accepted: true; grantorBinding: GrantorBinding } | { accepted: false }))[];
   stamp: { verificationMethod: string; privateKey: Uint8Array; at?: string };
 }
 
@@ -522,6 +519,7 @@ export function buildIssuanceEvents(input: IssuanceInput): IssuanceResult {
       subject: urn,
       event: g.accepted ? "ACCEPT" : "REJECT",
       issuer: g.actor,
+      ...(g.accepted ? { grantorBinding: g.grantorBinding } : {}),
       credential: input.mandate as unknown as Record<string, unknown>,
       previous: prev,
       validFrom: g.at,

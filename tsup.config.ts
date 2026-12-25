@@ -1,13 +1,9 @@
 import { defineConfig } from "tsup";
 
 export default defineConfig({
-  // `action/cel` ships as its own entry so browsers can import the CEL generator without
-  // evaluating the barrel, which pulls `node:crypto` in via `crypto/ed25519.ts`. The module
-  // is pure (one type-only import), so this entry stays crypto-free.
-  // `agent/sim` is the third entry for the same reason as `action/cel`: it must NOT be reachable
-  // from the barrel. It pulls in `@peculiar/x509`, and `noExternal` below bundles everything —
-  // from index.ts that X.509 stack would land in the dist every consumer ships, for a dev utility.
-  entry: ["src/index.ts", "src/action/cel.ts", "src/agent/sim.ts"],
+  // `agent/sim` is its own entry and must NOT be reachable from the barrel: it pulls in `@peculiar/x509`, which
+  // `noExternal` below would bundle into the dist every consumer ships, for a dev utility.
+  entry: ["src/index.ts", "src/agent/sim.ts"],
   format: ["esm", "cjs"],
   dts: true,
   clean: true,

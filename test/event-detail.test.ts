@@ -17,6 +17,9 @@ import {
   walkEventChain,
   eventChainLink,
   buildLimitsOutcomeEvent,
+  buildOtpGrantorBinding,
+  DRAFT_LAPSED,
+  REVOKE_REASONS,
   signEvent,
   verifyEvent,
   type BuildEventInput,
@@ -26,15 +29,18 @@ import {
 
 /**
  * Compile-time half: every `BuildEventInput` field must have a home on `BuildChainedEventInput`.
- * `previousEvent` is the one deliberate difference — the chained builder takes the prior SIGNED
+ * `previousEventDigest` is the one deliberate difference — the chained builder takes the prior SIGNED
  * event (`previous`) and computes the link itself.
  */
-type Dropped = Exclude<keyof BuildEventInput, keyof BuildChainedEventInput | "previousEvent">;
+type Dropped = Exclude<keyof BuildEventInput, keyof BuildChainedEventInput | "previousEventDigest">;
 const _everySlotHasAHome: Dropped extends never ? true : Dropped = true;
 
 const SIGNER_DID = "did:web:humanos.tech";
 const VM = "did:web:humanos.tech#key-1";
 const URN = "urn:via:credential:0199a0d0-0000-7000-8000-000000000001";
+
+/** Who approved, and how: an `ACCEPT` is not built without it. */
+const BOUND = buildOtpGrantorBinding("did:web:humanos.tech:user:ana", "email", "2026-12-01T00:00:00.000Z");
 
 let platform: Ed25519KeyPair;
 beforeAll(() => {
@@ -46,11 +52,10 @@ const DETAILS = {
   reason: "step_up_satisfied",
   evaluations: [{ rule: "amount_limit", result: "pass" as const }],
   targetVerifier: "did:web:verifier.example",
-  keyIdEvaluated: "did:web:humanos.tech:agent:a#key-1",
-  assuranceEvaluated: "hardware",
+  agent: { keyId: "did:web:humanos.tech:agent:a#key-1", assurance: "hardware" as const, binding: "attested" as const },
   client: { declared: true, name: "Claude", version: "1" },
   revocationReason: "struck_off",
-  operator: { org: "did:web:acme.com", relation: "employee" },
+  operator: { organization: "did:web:acme.com" },
   accreditation: { level: "verified" },
   review: { id: "reys", version: "2026-09-14", verdict: "entailed" },
 } satisfies Partial<BuildChainedEventInput>;
@@ -103,7 +108,7 @@ describe("buildChainedEvent detail pass-through", () => {
   // @refusal v0.3 §2: an event's `issuer` is its signer. `buildEvent` signs nothing, so it never
   // guesses one — it used to write Humanos, which a verifier refuses when another party signs.
   it("refuses to build an event with no issuer", () => {
-    const input = { subject: URN, event: "ACCEPT", previousEvent: null } as unknown as BuildEventInput;
+    const input = { subject: URN, event: "ISSUE", previousEventDigest: null } as unknown as BuildEventInput;
     expect(() => buildEvent(input)).toThrow(/issuer/);
     expect(buildEvent({ ...input, issuer: "did:web:humanos.tech:user:ana" }).issuer).toBe("did:web:humanos.tech:user:ana");
   });
@@ -139,7 +144,7 @@ describe("auditEventChain names each event's signer", () => {
   it("takes it from `issuer`", async () => {
     const signer = { privateKey: platform.privateKey, verificationMethod: VM };
     const issue = buildChainedEvent({ subject: URN, event: "ISSUE", previous: null, signer });
-    const accept = buildChainedEvent({ subject: URN, event: "ACCEPT", previous: issue, signer });
+    const accept = buildChainedEvent({ subject: URN, event: "ACCEPT", grantorBinding: BOUND, previous: issue, signer });
     const audit = await auditEventChain(URN, [issue, accept], () => platform.publicKey);
     expect(audit.events.map((e) => e.actor)).toEqual([SIGNER_DID, SIGNER_DID]);
   });
@@ -147,35 +152,35 @@ describe("auditEventChain names each event's signer", () => {
 
 
 // v0.4 §15.11 (2026-12-18) — a field with no value is absent, never `null`. `null` is read only on an event already
-// signed with it: a first event's `previousEvent`.
-describe("a first event's previousEvent (v0.4 §15.11)", () => {
+// signed with it: a first event's `previousEventDigest`.
+describe("a first event's previousEventDigest (v0.4 §15.11)", () => {
   const signer = () => ({ privateKey: platform.privateKey, verificationMethod: VM });
   const key = () => platform.publicKey;
 
   it("is absent on an event marked 0.4, whether the caller passed null or nothing", () => {
     const base = { subject: URN, event: "VERIFICATION_APPROVED", issuer: SIGNER_DID, specVersion: "0.4" } as unknown as BuildEventInput;
-    expect(buildEvent({ ...base, previousEvent: null }).credentialSubject).not.toHaveProperty("previousEvent");
-    expect(buildEvent(base).credentialSubject).not.toHaveProperty("previousEvent");
+    expect(buildEvent({ ...base, previousEventDigest: null }).credentialSubject).not.toHaveProperty("previousEventDigest");
+    expect(buildEvent(base).credentialSubject).not.toHaveProperty("previousEventDigest");
     const chained = buildChainedEvent({ subject: URN, event: "VERIFICATION_APPROVED", specVersion: "0.4", previous: null, signer: signer() } as unknown as BuildChainedEventInput);
     expect(chained.specVersion).toBe("0.4");
-    expect(chained.credentialSubject).not.toHaveProperty("previousEvent");
+    expect(chained.credentialSubject).not.toHaveProperty("previousEventDigest");
     // The outcome of a call decided under a v0.4 policy, first on its chain.
-    const outcome = buildLimitsOutcomeEvent({ mandate: URN, outcome: "completed", decisionEvent: "urn:via:event:d-1", issuer: SIGNER_DID }, signer());
+    const outcome = buildLimitsOutcomeEvent({ mandate: URN, outcome: "completed", viaEvent: "urn:via:event:d-1", issuer: SIGNER_DID }, signer());
     expect(outcome.specVersion).toBe("0.4");
-    expect(outcome.credentialSubject).not.toHaveProperty("previousEvent");
+    expect(outcome.credentialSubject).not.toHaveProperty("previousEventDigest");
   });
 
   it("is still written on a 0.4 event that has a predecessor", () => {
     const first = buildChainedEvent({ subject: URN, event: "VERIFICATION_APPROVED", specVersion: "0.4", previous: null, signer: signer() } as unknown as BuildChainedEventInput);
-    const second = buildChainedEvent({ subject: URN, event: "ACTION_COMPLETED", specVersion: "0.4", previous: first, signer: signer() } as unknown as BuildChainedEventInput);
-    expect(second.credentialSubject.previousEvent).toBe(eventChainLink(first));
+    const second = buildChainedEvent({ subject: URN, event: "CALL_COMPLETED", specVersion: "0.4", previous: first, signer: signer() } as unknown as BuildChainedEventInput);
+    expect(second.credentialSubject.previousEventDigest).toBe(eventChainLink(first));
   });
 
   it("reads absent and null alike on a first event, and the link is over what was signed", async () => {
     const absent = buildChainedEvent({ subject: URN, event: "VERIFICATION_APPROVED", specVersion: "0.4", previous: null, signer: signer() } as unknown as BuildChainedEventInput);
     const nulled = buildChainedEvent({ subject: URN, event: "ISSUE", previous: null, signer: signer() });
     for (const first of [absent, nulled]) {
-      const next = buildChainedEvent({ subject: URN, event: "ACCEPT", previous: first, signer: signer() });
+      const next = buildChainedEvent({ subject: URN, event: "ACCEPT", grantorBinding: BOUND, previous: first, signer: signer() });
       expect(await walkEventChain([first, next])).toEqual({ ok: true });
       const audit = await auditEventChain(URN, [first, next], key);
       expect(audit.ok).toBe(true);
@@ -184,17 +189,17 @@ describe("a first event's previousEvent (v0.4 §15.11)", () => {
     // Absent stays absent: the signature and the next event's link are over the event as signed, so a copy given
     // a `null` it never carried is another document.
     expect((await verifyEvent(absent, key)).valid).toBe(true);
-    const filled = { ...absent, credentialSubject: { ...absent.credentialSubject, previousEvent: null } };
+    const filled = { ...absent, credentialSubject: { ...absent.credentialSubject, previousEventDigest: null } };
     expect((await verifyEvent(filled, key)).valid).toBe(false);
     expect(eventChainLink(filled)).not.toBe(eventChainLink(absent));
   });
 
   // @refusal after the first, absent and `null` are a broken link, as they always were.
-  it("refuses a later event whose previousEvent is absent or null", async () => {
+  it("refuses a later event whose previousEventDigest is absent or null", async () => {
     const first = buildChainedEvent({ subject: URN, event: "ISSUE", previous: null, signer: signer() });
     for (const version of ["0.3", "0.4"] as const) {
-      const unlinked = buildChainedEvent({ subject: URN, event: "ACCEPT", specVersion: version, signer: signer() } as unknown as BuildChainedEventInput);
-      const nulled = buildChainedEvent({ subject: URN, event: "ACCEPT", specVersion: version, previous: null, signer: signer() } as unknown as BuildChainedEventInput);
+      const unlinked = buildChainedEvent({ subject: URN, event: "ACCEPT", grantorBinding: BOUND, specVersion: version, signer: signer() } as unknown as BuildChainedEventInput);
+      const nulled = buildChainedEvent({ subject: URN, event: "ACCEPT", grantorBinding: BOUND, specVersion: version, previous: null, signer: signer() } as unknown as BuildChainedEventInput);
       for (const later of [unlinked, nulled]) {
         expect(await walkEventChain([first, later])).toEqual({ ok: false, reason: "previousEvent_mismatch_at_1" });
         const audit = await auditEventChain(URN, [first, later], key);
@@ -202,5 +207,25 @@ describe("a first event's previousEvent (v0.4 §15.11)", () => {
         expect(audit.events[1]!.chainLinkValid).toBe(false);
       }
     }
+  });
+});
+
+describe("an event that ends or accepts a mandate says why, or who", () => {
+  const input = (event: string, over: object = {}) => ({ subject: URN, event, issuer: SIGNER_DID, ...over }) as unknown as BuildEventInput;
+
+  it("builds a REVOKE with each listed reason, and a lapsed draft's CANCEL", () => {
+    for (const reason of REVOKE_REASONS) expect(buildEvent(input("REVOKE", { reason })).credentialSubject.reason).toBe(reason);
+    expect(buildEvent(input("CANCEL", { reason: DRAFT_LAPSED })).credentialSubject.reason).toBe("credential_expired");
+    expect(buildEvent(input("CANCEL")).credentialSubject).not.toHaveProperty("reason");
+  });
+
+  // @refusal
+  it.each([
+    ["a REVOKE with no reason", "REVOKE", {}],
+    ["a REVOKE with a reason outside the list", "REVOKE", { reason: "changed my mind" }],
+    ["a CANCEL with another reason", "CANCEL", { reason: "withdrawn" }],
+    ["an ACCEPT with no grantorBinding", "ACCEPT", {}],
+  ])("does not build %s", (_case, event, over) => {
+    expect(() => buildEvent(input(event, over))).toThrow();
   });
 });

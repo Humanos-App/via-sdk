@@ -6,14 +6,14 @@
 // v0.3: the grantor is an ACTOR (§3.5). Nothing here mints a DID — v0.2 derived one per
 // passkey thumbprint, which §3.6 forbids; the grantor DID is the person's actor DID and
 // the passkey is one of that actor's keys (`KEY_ADDED`, §16.3bis). `cnf.jkt` selects it.
-import { actionHash } from "../agent/pop.js";
+import { callDigest } from "../agent/pop.js";
 import { jwkThumbprint, type Jwk } from "../crypto/p256.js";
 import { verifyWebauthnAssertion, type WebauthnAssertionInput } from "../crypto/webauthn.js";
 import { fromBase64Url } from "../crypto/encoding.js";
 import type { AgentReasonCode } from "../agent/types.js";
 
-/** §17.5 fail-closed reasons. `action_hash_mismatch` (§16.7) is shared: same check, same code. */
-export type GrantorReasonCode = "grantor_not_enrolled" | "grantor_challenge_invalid" | "grantor_assertion_invalid";
+/** §17.5 fail-closed reasons. `call_digest_mismatch` (§16.7) is shared: same check, same code. */
+export type GrantorReasonCode = "grantor_assertion_invalid";
 
 /**
  * The signed record of the human who authorized issuance (§17.2). `cnf` is the RFC 7800
@@ -28,8 +28,7 @@ export type GrantorChannel = "email" | "sms";
 export interface WebauthnGrantorBinding {
   grantor: string; // the person's actor DID, == mandate.grantor
   cnf: { jkt: string }; // RFC 7638 thumbprint of the grantor's passkey
-  /** `"passkey"` in a v0.4 `ACCEPT`; `"webauthn"`, the earlier name, on a mandate of v0.3's shape (§17.2, #633). */
-  method: "passkey" | "webauthn";
+  method: "passkey";
   verifiedAt: string; // ISO — when the ASSERTION was verified, never when the decision was taken
   /**
    * §17.3 — the digest the assertion actually signed, over the EXACT thing authorized
@@ -103,13 +102,9 @@ export interface OtpGrantorBinding {
 export type GrantorBinding = WebauthnGrantorBinding | OtpGrantorBinding;
 
 /** How the grantor authenticated; `null` if the object is not a binding. */
-export function grantorBindingMethod(gb: GrantorBinding | Record<string, unknown>): "webauthn" | "otp" | null {
-  const o = gb as Record<string, unknown>;
-  // §17.2 (2026-11-08): `"passkey"` is the method's name; readers learn it before any issuer writes it,
-  // so the label returned stays `"webauthn"` until the writers switch (OPEN #633).
-  if (o.method === "webauthn" || o.method === "passkey") return "webauthn";
-  if (o.method === "otp") return "otp";
-  return null;
+export function grantorBindingMethod(gb: GrantorBinding | Record<string, unknown>): "passkey" | "otp" | null {
+  const { method } = gb as Record<string, unknown>;
+  return method === "passkey" || method === "otp" ? method : null;
 }
 
 export type { WebauthnAssertionInput as WebauthnAssertion };
@@ -129,9 +124,7 @@ export function enrollGrantor(jwk: Jwk, grantorDid: string): { did: string; cnf:
 /**
  * The exact thing the passkey authorizes (§17.3/§17.4): a mandate scope, or one step-up.
  *
- * A step-up over a TOOL CALL binds `{ mandateId, action, params }` — the SAME digest the agent's
- * PoP carries as `action_hash` (§16.6), so the human co-signs the very transaction the agent
- * signed and a verifier compares one value against both proofs. The purchase-shaped variant is the
+ * A step-up over a TOOL CALL binds `{ mandate, tool, params }`, as {@link callDigest} has it. The purchase-shaped variant is the
  * v0.2-era example and stays for its callers.
  */
 export type GrantorTerms =
@@ -148,16 +141,16 @@ export type GrantorTerms =
       /** The grant's lifetime in seconds, when it has one (§17.3). */
       ttlSeconds?: number;
     }
-  | { purpose: "stepup"; mandateId: string; action: string; params: Record<string, unknown> }
-  | { purpose: "stepup"; mandateId: string; amount: number; currency?: string; item?: string };
+  | { purpose: "stepup"; mandate: string; tool: string; params: Record<string, unknown> }
+  | { purpose: "stepup"; mandate: string; amount: number; currency?: string; item?: string };
 
 /** Compute the `termsDigest` bound into the grantor challenge — a `digestSRI` over the authorized terms. */
 export function grantorTermsDigest(t: GrantorTerms): string {
   if (t.purpose === "stepup") {
-    if ("action" in t) return actionHash(t.mandateId, t.action, t.params);
-    return actionHash(`stepup:${t.mandateId}`, "purchase", { amount: t.amount, currency: t.currency ?? "USD", item: t.item ?? "" });
+    if ("tool" in t) return callDigest(t.mandate, t.tool, t.params);
+    return callDigest(`stepup:${t.mandate}`, "purchase", { amount: t.amount, currency: t.currency ?? "USD", item: t.item ?? "" });
   }
-  return actionHash(`grant:${t.agentDid}`, "grant", {
+  return callDigest(`grant:${t.agentDid}`, "grant", {
     constraints: t.constraints,
     // Both are OMITTED when absent rather than sent as null: JCS keeps an explicit null and drops
     // an undefined key, so writing them unconditionally would change the digest of every mandate
@@ -170,7 +163,7 @@ export function grantorTermsDigest(t: GrantorTerms): string {
 /**
  * §17.3 — the `termsDigest` a grantor's passkey signs when it APPROVES A MANDATE: over the mandate
  * as it will be issued — every bound agent, the action pinned and its digest, the values fixed,
- * the words shown, `enforcement`, `stepUp`, `maxExecutions`, the verifiers in `authorizedDIDs`, and
+ * the words shown, `enforcement`, `stepUp`, `maxCalls`, the verifiers in `authorizedDids`, and
  * the validity window — with only what the approval itself fills in left out (`grantor`,
  * `grantorBinding`). Over the WHOLE body rather than a list of fields, so a term added to the
  * mandate later is covered without anyone remembering to add it here; and naming the mandate's id,
@@ -187,7 +180,7 @@ export function mandateBodyTermsDigest(credential: {
   credentialSubject: { id: string; mandate: Record<string, unknown> };
 }): string {
   const { grantor: _g, grantorBinding: _b, ...terms } = credential.credentialSubject.mandate;
-  return actionHash(`grant:${credential.id}`, "grant", {
+  return callDigest(`grant:${credential.id}`, "grant", {
     subject: credential.credentialSubject.id,
     mandate: terms,
     ...(credential.validFrom ? { validFrom: credential.validFrom } : {}),
@@ -197,7 +190,7 @@ export function mandateBodyTermsDigest(credential: {
 
 /**
  * Verify a grantor's passkey assertion against the expected challenge, at the ISSUER's
- * own origin (§17.1). A tampered `termsDigest` is `action_hash_mismatch` — the same check
+ * own origin (§17.1). A tampered `termsDigest` is `call_digest_mismatch` — the same check
  * as §16.7's, so the same code. Anything else that fails the assertion (wrong key, wrong
  * origin, flags) is `grantor_assertion_invalid` (§17.5): the agent's `pop_invalid` is never
  * reported for a human's assertion.
@@ -209,12 +202,12 @@ export async function verifyGrantorAssertion(
 ): Promise<{ ok: boolean; reason?: AgentReasonCode | GrantorReasonCode }> {
   const v = await verifyWebauthnAssertion(assertion, grantorPublicJwk, {
     nonce: expected.nonce,
-    actionHash: expected.termsDigest,
+    callDigest: expected.termsDigest,
     rpId: expected.rpId,
     origin: expected.origin,
   });
   if (v.ok) return { ok: true };
-  return { ok: false, reason: v.reason === "action_hash_mismatch" ? "action_hash_mismatch" : "grantor_assertion_invalid" };
+  return { ok: false, reason: v.reason === "call_digest_mismatch" ? "call_digest_mismatch" : "grantor_assertion_invalid" };
 }
 
 /**
@@ -241,7 +234,7 @@ export async function verifyKeptAssertion(
   const want = expected.origin ?? kept.origin;
   if (typeof origin !== "string" || (want !== undefined && origin !== want)) return { ok: false, reason: "grantor_assertion_invalid" };
   const suffix = `.${kept.termsDigest}`;
-  if (!challenge.endsWith(suffix) || challenge.length === suffix.length) return { ok: false, reason: "action_hash_mismatch" };
+  if (!challenge.endsWith(suffix) || challenge.length === suffix.length) return { ok: false, reason: "call_digest_mismatch" };
   return verifyGrantorAssertion(
     { authenticatorDataB64: kept.assertion.authenticatorData, clientDataJSONB64: kept.assertion.clientDataJSON, signatureB64: kept.assertion.signature },
     publicJwk,
@@ -255,8 +248,8 @@ export function buildConfirmation(thumbprint: string, verifiedAt: string, termsD
 }
 
 /**
- * Build the `grantorBinding` after a successful passkey verify (§17.2). Under v0.4 it is written in the mandate's
- * `ACCEPT` entry, with the `assertion` kept (§15.2); a mandate of v0.3's shape carries it itself, without one.
+ * Build the `grantorBinding` after a successful passkey verify (§17.2). It is written in the mandate's
+ * `ACCEPT`, with the `assertion` kept (§3.9).
  *
  * `termsDigest` is what turns "the person was present" into "the person approved THESE terms".
  * It is optional because a deployment whose ceremony binds only a session nonce (§17.3's status
@@ -274,9 +267,7 @@ export function buildGrantorBinding(
   return {
     grantor: grantorDid,
     cnf: { jkt: thumbprint },
-    // v0.4 writes `passkey` and never `webauthn` (2026-12-17). A binding with its assertion kept is a v0.4 `ACCEPT`'s;
-    // one without is a v0.3 mandate's, which keeps the earlier name until its verifiers read the new one (#633).
-    method: assertion ? "passkey" : "webauthn",
+    method: "passkey",
     verifiedAt,
     ...(termsDigest ? { termsDigest } : {}),
     ...(page ? { origin: page.origin, ...(page.topOrigin ? { topOrigin: page.topOrigin } : {}) } : {}),

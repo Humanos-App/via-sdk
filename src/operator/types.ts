@@ -36,18 +36,10 @@ export function meetsAccreditation(actual: AccreditationLevel, floor: Accreditat
  * A **fixed enum**: extending it is a spec change, so a verifier's categorical matches
  * stay total and registrars cannot invent private levels.
  */
-export type AccreditationMethod = "dns-challenge" | "kyc-doc" | "kyb-registry" | "eidas-substantial" | "eidas-high";
-export const ACCREDITATION_METHODS: AccreditationMethod[] = ["dns-challenge", "kyc-doc", "kyb-registry", "eidas-substantial", "eidas-high"];
+export type AccreditationMethod = "dns_challenge" | "kyc_doc" | "kyb_registry" | "eidas_substantial" | "eidas_high";
+export const ACCREDITATION_METHODS: AccreditationMethod[] = ["dns_challenge", "kyc_doc", "kyb_registry", "eidas_substantial", "eidas_high"];
 
 export type SubjectType = "individual" | "organization";
-
-/**
- * §18.4: `operates` — the ∧ link that lets an agent inherit its organization's standing; `vouches` — an
- * endorsement, inherits nothing. Organizations carry no affiliation to each other by hierarchy or
- * graduation (§3.6f): `sandbox_of` was removed on 2026-10-15. An event written with it is still read
- * as written, so the fold carries whatever relation a signed event names.
- */
-export type AffiliationRelation = "operates" | "vouches";
 
 /** §18 deny reasons (the O1–O5 gate). */
 export type AccreditationReasonCode =
@@ -56,7 +48,7 @@ export type AccreditationReasonCode =
   | "accreditation_revoked"
   | "accreditation_expired"
   | "accreditation_insufficient"
-  | "accreditation_on_agent";
+  | "accreditation_misplaced";
 
 /** Why an operator's verification was pulled — underwriters need the *why*. */
 export type AccreditationRevocationReason = "struck_off" | "fraud" | "sanctions";
@@ -71,7 +63,7 @@ export const WITHDRAWAL_REASONS: ReadonlySet<string> = new Set<AccreditationRevo
  *
  * `at` on a runtime attestation and on `anchoredBy` is NOT this family and was not renamed: it is
  * when something was CHECKED (like `verifiedAt`), not when a statement starts to hold. The event
- * that carries it has its own `validFrom`, and the two differ — a `MERGED` signed in October carries
+ * that carries it has its own `validFrom`, and the two differ — a `ACTOR_MERGED` signed in October carries
  * a runtime attested in March.
  */
 export function claimValidUntil(claim: { validUntil?: unknown } | null | undefined): string | undefined {
@@ -111,7 +103,7 @@ export interface AccreditationClaims {
    * Withdrawn for cause (v0.3 §18.2): the party was struck off, committed fraud or was sanctioned.
    * Only on a bottom-rung claim (`level: "unverified"`); O3 denies with the reason.
    */
-  withdrawn?: { reason: AccreditationRevocationReason };
+  withdrawal?: { reason: AccreditationRevocationReason };
 }
 
 /** A registrar-signed operator verification credential (a W3C VC, one securing proof). */
@@ -122,7 +114,7 @@ export interface AccreditationEnv {
   method?: AccreditationMethod;
   subjectType?: SubjectType;
   registrar?: string;
-  /** The org the agent is affiliated to (present only when a valid `operates` link exists). */
-  org?: string;
+  /** The organization the agent is affiliated to: present only when its affiliation holds. */
+  organization?: string;
   verifiedAt?: string;
 }

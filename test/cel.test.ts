@@ -10,23 +10,23 @@ import { evaluateCel, validateCelExpression, CEL_EXPRESSION_MAX_LENGTH } from ".
 const ctx = {
   // deadline is an issuer constant (userParam); when is a runtime value (executionParam).
   userParams: { maxAmount: 500, categories: ["a", "b"], blocked: ["x"], deadline: 200, flag: true },
-  executionParams: { amount: 100, category: "a", when: 100, flag: true },
+  params: { amount: 100, category: "a", when: 100, flag: true },
 };
 describe("cel-js operator behavior", () => {
   const cases: [string, "pass" | "fail"][] = [
-    ["executionParams.amount <= userParams.maxAmount", "pass"],
-    ["executionParams.amount >= userParams.maxAmount", "fail"],
-    ["executionParams.amount < userParams.maxAmount", "pass"],
-    ["executionParams.amount > userParams.maxAmount", "fail"],
+    ["params.amount <= userParams.maxAmount", "pass"],
+    ["params.amount >= userParams.maxAmount", "fail"],
+    ["params.amount < userParams.maxAmount", "pass"],
+    ["params.amount > userParams.maxAmount", "fail"],
     // a real CEL impl distinguishes int (bigint) from double; the JS number 100
     // must still compare equal to the int literal 100 — guards that coercion.
-    ["executionParams.amount == 100", "pass"],
-    ["executionParams.amount != 100", "fail"],
-    ["executionParams.category in userParams.categories", "pass"],
-    ["executionParams.category in userParams.blocked", "fail"],
-    ["!(executionParams.category in userParams.blocked)", "pass"], // not_in form
-    ["!(executionParams.category in userParams.categories)", "fail"],
-    ["executionParams.flag == userParams.flag", "pass"],
+    ["params.amount == 100", "pass"],
+    ["params.amount != 100", "fail"],
+    ["params.category in userParams.categories", "pass"],
+    ["params.category in userParams.blocked", "fail"],
+    ["!(params.category in userParams.blocked)", "pass"], // not_in form
+    ["!(params.category in userParams.categories)", "fail"],
+    ["params.flag == userParams.flag", "pass"],
   ];
   for (const [expr, expected] of cases) {
     it(`${expr} → ${expected}`, () => {
@@ -42,7 +42,7 @@ describe("cel-js operator behavior", () => {
   });
   it("numeric datetime values compare as plain numbers (§0.6.3)", () => {
     // when/deadline are numbers here: `timestamp()` is routed to `viaTimestamp(double)`, which keeps the number.
-    expect(evaluateCel("timestamp(executionParams.when) <= timestamp(userParams.deadline)", ctx).result).toBe("pass");
+    expect(evaluateCel("timestamp(params.when) <= timestamp(userParams.deadline)", ctx).result).toBe("pass");
   });
 });
 
@@ -50,9 +50,9 @@ describe("datetime via native timestamp() — string values (N31)", () => {
   // ISO-8601 string datetimes: keep native timestamp(), which compares by INSTANT.
   const dctx = (when: string, deadline: string) => ({
     userParams: { deadline },
-    executionParams: { when },
+    params: { when },
   });
-  const tsRule = "timestamp(executionParams.when) <= timestamp(userParams.deadline)";
+  const tsRule = "timestamp(params.when) <= timestamp(userParams.deadline)";
 
   it("before-deadline → pass; after-deadline → fail", () => {
     expect(evaluateCel(tsRule, dctx("2026-01-01T00:00:00Z", "2026-06-01T00:00:00Z")).result).toBe("pass");
@@ -61,7 +61,7 @@ describe("datetime via native timestamp() — string values (N31)", () => {
 
   it("compares by instant, NOT lexicographically (the upgrade over the old strip)", () => {
     // same instant, different representation: lexicographic string compare would call these unequal.
-    const eq = "timestamp(executionParams.when) == timestamp(userParams.deadline)";
+    const eq = "timestamp(params.when) == timestamp(userParams.deadline)";
     expect(evaluateCel(eq, dctx("2026-01-01T00:00:00Z", "2026-01-01T00:00:00.000Z")).result).toBe("pass");
     // mixed UTC offset, same instant.
     expect(evaluateCel(eq, dctx("2026-01-01T10:00:00+01:00", "2026-01-01T09:00:00Z")).result).toBe("pass");
@@ -69,16 +69,16 @@ describe("datetime via native timestamp() — string values (N31)", () => {
 
   it("string literal inside timestamp() is kept native and evaluates", () => {
     expect(
-      evaluateCel('timestamp(executionParams.when) <= timestamp("2026-06-01T00:00:00Z")', dctx("2026-01-01T00:00:00Z", "ignored")).result,
+      evaluateCel('timestamp(params.when) <= timestamp("2026-06-01T00:00:00Z")', dctx("2026-01-01T00:00:00Z", "ignored")).result,
     ).toBe("pass");
   });
 });
 
 describe("validateCelExpression — the door a written rule comes through", () => {
   const cases: [string, string][] = [
-    ["a comparison over both param sides", "userParams.maxPageSize >= executionParams.pageSize"],
-    ["membership", "executionParams.category in userParams.categories"],
-    ["a negation", "!(executionParams.category in userParams.blocked)"],
+    ["a comparison over both param sides", "userParams.maxPageSize >= params.pageSize"],
+    ["membership", "params.category in userParams.categories"],
+    ["a negation", "!(params.category in userParams.blocked)"],
     ["the assurance ladder helper", 'assuranceRank(agent.assurance) >= assuranceRank("tee")'],
   ];
   it.each(cases)("accepts an expression that parses — %s", (_name, expression) => {

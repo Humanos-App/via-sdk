@@ -15,29 +15,6 @@ export function unsupportedCriticalExtension(
   return (mandate.criticalExtensions ?? []).find((name) => !implemented.has(name)) ?? null;
 }
 
-/** The registered name of the Bounded-Use extension (§19.5), as it appears in `mandate.extensions`. */
-export const EXT_MAX_EXECUTIONS = "maxExecutions";
-
-/**
- * Machine-readable exhaustion reason string (mirrors the platform's InactiveReason). The terminal
- * event *type* is `EXHAUST` (§19.5), which is self-describing; this may accompany it as optional
- * detail and is the string the platform records for a spent Bounded-Use grant.
- */
-export const MAX_EXECUTIONS_REACHED = "max_executions_reached";
-
-/**
- * Validate a `maxExecutions` bound at issuance (§19.5). Absent is valid (⇒ unbounded); otherwise it
- * MUST be a safe integer ≥ 1 — `0`/negative/fractional are rejected rather than reinterpreted, since
- * a grant exhausted before the grantor consents is a configuration error, not a runtime state.
- * Throws on an invalid value.
- */
-export function validateMaxExecutions(value: number | undefined): void {
-  if (value === undefined) return;
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
-    throw new Error(`maxExecutions must be a safe integer ≥ 1 (got ${value})`);
-  }
-}
-
 export interface BuildEvidenceInput {
   id?: string;
   type?: string[];

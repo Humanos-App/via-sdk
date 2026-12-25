@@ -9,10 +9,8 @@ import type { ViaMandateCredential } from "../types.js";
 /**
  * SD-JWT VC selective-disclosure presentation (spec §0.7.2, D-f — additive).
  *
- * Ed25519 / `typ: dc+sd-jwt`. `userParams` (per key) and `evidence` are
- * selectively disclosable; `action`, `scope`, `grantor`, `context` are always
- * present. A presentation MUST disclose the `userParams` its action rules
- * reference, else CEL fails at verify.
+ * Ed25519 / `typ: dc+sd-jwt`. Only `evidence` is selectively disclosable (v0.4 §7.6): everything else a
+ * verifier reads of a consent is always present.
  */
 export const VIA_VCT = "https://via.humanos.tech/vct/mandate";
 export const SD_JWT_TYP = "dc+sd-jwt";
@@ -46,8 +44,6 @@ export interface BuildSdJwtMandateInput {
 /** Issue the SD-JWT VC (Humanos-signed, all disclosures attached). */
 export async function buildSdJwtMandate(input: BuildSdJwtMandateInput): Promise<string> {
   const c = input.credential;
-  // Chapter 7.6: each parameter is disclosable. Read by name: no mandate this SDK builds carries `userParams`.
-  const userParams = (c.credentialSubject.mandate as { userParams?: Record<string, unknown> }).userParams;
   const payload: Record<string, unknown> = {
     iss: c.issuer,
     vct: input.vct ?? VIA_VCT,
@@ -64,9 +60,6 @@ export async function buildSdJwtMandate(input: BuildSdJwtMandateInput): Promise<
   };
 
   const frame: Record<string, unknown> = {};
-  if (userParams && Object.keys(userParams).length > 0) {
-    frame.credentialSubject = { mandate: { userParams: { _sd: Object.keys(userParams) } } };
-  }
   if (c.evidence) frame._sd = ["evidence"];
 
   const sd = new SDJwtInstance<Record<string, unknown>>({
@@ -85,7 +78,7 @@ export interface PresentSdJwtInput {
   sdJwt: string;
   /** Holder (agent) raw Ed25519 private key — signs the KB-JWT. */
   holderPrivateKey: Uint8Array;
-  disclose: { userParams?: string[]; evidence?: boolean };
+  disclose: { evidence?: boolean };
   audience: string;
   nonce: string;
   iat?: number;
@@ -94,11 +87,6 @@ export interface PresentSdJwtInput {
 /** Derive a selectively-disclosed presentation + key-binding JWT. */
 export async function presentSdJwt(input: PresentSdJwtInput): Promise<string> {
   const frame: Record<string, unknown> = {};
-  if (input.disclose.userParams?.length) {
-    frame.credentialSubject = {
-      mandate: { userParams: Object.fromEntries(input.disclose.userParams.map((k) => [k, true])) },
-    };
-  }
   if (input.disclose.evidence) frame.evidence = true;
 
   const holderSd = new SDJwtInstance<Record<string, unknown>>({

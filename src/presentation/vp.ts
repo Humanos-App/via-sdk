@@ -4,18 +4,18 @@ import { TYPE_VP, VIA_CONTEXTS, type VerifiablePresentation, type ViaMandateCred
 
 export interface GenerateChallengeContext {
   actionType: string;
-  mandateId: string;
+  mandate: string;
   nonce?: string;
   /** Epoch ms (caller supplies; SDK avoids hidden clock reads where possible). */
   timestamp?: number;
 }
 
-/** Challenge string. With context: `{actionType}_{mandateId}_{timestamp}_{nonce}` (platform format). */
+/** Challenge string. With context: `{actionType}_{mandate}_{timestamp}_{nonce}` (platform format). */
 export function generateChallenge(ctx?: GenerateChallengeContext): string {
   if (!ctx) return randomBytes(32).toString("hex");
   const ts = ctx.timestamp ?? Date.now();
   const nonce = ctx.nonce ?? randomBytes(16).toString("hex"); // 128-bit CSPRNG nonce
-  return `${ctx.actionType}_${ctx.mandateId}_${ts}_${nonce}`;
+  return `${ctx.actionType}_${ctx.mandate}_${ts}_${nonce}`;
 }
 
 export interface BuildPresentationInput {

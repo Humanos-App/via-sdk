@@ -23,7 +23,7 @@ export {
 } from "./crypto/encoding.js";
 export { canonicalizeRFC8785 } from "./crypto/canonicalize.js";
 export { sha256, sha256Hex, computeSRI, verifySRI } from "./crypto/digest.js";
-export { viaUrn, type ViaUrnType } from "./urn.js";
+export { isViaUrn, viaUrn, type ViaUrnType } from "./urn.js";
 export {
   generateEd25519Key,
   publicKeyFromPrivate,
@@ -68,6 +68,7 @@ export {
   parseDidWeb,
   verificationMethodId,
   getKeyId,
+  parseKeyId,
   verifierDomainOf,
   VIA_PLATFORM_DID,
   VIA_PLATFORM_DOMAIN,
@@ -99,15 +100,13 @@ export {
 export { rewriteCelTimestamps } from "./cel/timestamps.js";
 
 // Mandate
+export { MAX_CALLS_REACHED, callsLeft, isLastCall, isMaxCalls, readMaxCalls, validateMaxCalls, type CallsLeft, type CallsUsed } from "./mandate/max-calls.js";
 export {
   buildEvidence,
   MEDIA_TYPE_PATTERN,
   stampMandate,
   verifyStamp,
-  validateMaxExecutions,
-  EXT_MAX_EXECUTIONS,
   unsupportedCriticalExtension,
-  MAX_EXECUTIONS_REACHED,
   type BuildEvidenceInput,
   type StampSigner,
   type ResolvePublicKey,
@@ -143,6 +142,8 @@ export {
   buildIssuanceEvents,
   credentialDigestOf,
   signerOf,
+  DRAFT_LAPSED,
+  REVOKE_REASONS,
   type BuildEventInput,
   type EventFields,
   type BindableCredential,
@@ -204,6 +205,7 @@ export type { ViaSignalBody, BuildSdJwtSignalInput, VerifiedSdJwtSignal } from "
 // Verify
 export {
   verify,
+  type ChallengeReason,
   type VerifyDeps,
   type VerifyResult,
   type VerifyInput,
@@ -221,7 +223,7 @@ export {
   type AgentReasonCode,
   type CustodyRef,
   type BoundKey,
-  boundKeyVerifiedAtMs,
+  instantText,
   isAssurance,
   isBinding,
   BINDINGS,
@@ -233,11 +235,10 @@ export {
   meets,
 } from "./agent/types.js";
 export {
-  actionHash,
-  policyActionHash,
-  limitsActionHash,
-  limitsUnprovenActionHash,
-  limitsOutcomeActionHash,
+  callDigest,
+  limitsCallDigest,
+  limitsUnprovenCallDigest,
+  limitsOutcomeCallDigest,
   type LimitsAuthority,
   buildPoP,
   algForKey,
@@ -298,7 +299,7 @@ export {
   buildLimitsVerificationEvent,
   buildLimitsOutcomeEvent,
   limitsOutcomeParams,
-  ACTION_FAILED_REASONS,
+  CALL_FAILED_REASONS,
   type AgentOutcomeKind,
 } from "./agent/audit.js";
 
@@ -336,7 +337,6 @@ export {
   type AccreditationLevel,
   type AccreditationMethod,
   type SubjectType,
-  type AffiliationRelation,
   type AccreditationReasonCode,
   type AccreditationRevocationReason,
   type AccreditationClaims,
@@ -392,7 +392,7 @@ export {
   resolveSuccession,
   resolvePinnedKeysAcrossMerge,
   resolvePinnedKeys,
-  // v0.3 §3.6c — `MERGED`: build the claim from the absorbed actor, and check one against it.
+  // v0.3 §3.6c — `ACTOR_MERGED`: build the claim from the absorbed actor, and check one against it.
   buildMergeClaim,
   checkMergeClaim,
   type MergeClaim,
@@ -424,7 +424,7 @@ export {
 
 // v0.4 §15 — limits per tool: the policy and the mandate without VIAAction.
 export * from "./limits/index.js";
-export { verifyLimitsCall, effectiveRung, limitsAgentEnv, type LimitsCallRequest, type LimitsCallDeps, type LimitsCallResult } from "./agent/verify-limits.js";
+export { verifyLimitsCall, effectiveRung, type LimitsCallRequest, type LimitsCallDeps, type LimitsCallResult } from "./agent/verify-limits.js";
 
 // v0.4 §14 — the context layer's protocol parts: kinds, tokens, the policy's `context`, a tool's `fill`.
 export * from "./datalayer/index.js";

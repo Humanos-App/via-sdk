@@ -4,9 +4,13 @@ import type { RuleEvaluation } from "../cel/evaluate.js";
 import { domainMatches } from "../presentation/vp.js";
 import { isSupportedSpecVersion, type DetectedSpecVersion } from "../version.js";
 import { consentIssues } from "../limits/consent.js";
-import { agentRefsOf, authorizedDIDsOf } from "../limits/mandate.js";
-import { MAX_EXECUTIONS_REACHED, unsupportedCriticalExtension } from "../mandate/build.js";
+import { agentRefsOf, authorizedDidsOf } from "../limits/mandate.js";
+import { MAX_CALLS_REACHED } from "../mandate/max-calls.js";
+import { unsupportedCriticalExtension } from "../mandate/build.js";
 import type { CredentialStatus, VerifiablePresentation } from "../types.js";
+
+/** §7.6 — why a bound presentation's challenge is refused. */
+export type ChallengeReason = "vp_challenge_missing" | "vp_challenge_malformed" | "challenge_expired" | "vp_challenge_replayed";
 
 export interface VerifyDeps {
   /** The calling verifier's identity (from its API key). */
@@ -14,8 +18,8 @@ export interface VerifyDeps {
   resolvePublicKey: (vmId: string) => Uint8Array | Promise<Uint8Array>;
   /** Trusted record (DB/status list) — status + validity come from here, not the presented VC. */
   loadCredentialRecord: (urn: string) => CredentialRecord | Promise<CredentialRecord>;
-  /** Challenge freshness/replay check (platform state). Return 'ok' or a deny reason. */
-  validateChallenge?: (challenge: string | undefined, mandateId: string) => string | Promise<string>;
+  /** Challenge freshness/replay check (platform state). Return 'ok' or one of {@link ChallengeReason}. */
+  validateChallenge?: (challenge: string | undefined, mandate: string) => string | Promise<string>;
   now?: Date;
   platformDid?: string;
 }
@@ -23,22 +27,22 @@ export interface VerifyDeps {
 export interface CredentialRecord {
   status: CredentialStatus;
   /**
-   * §19.5 — the issuer's record says the grant is SPENT: its `maxExecutions` bound was used up. An
-   * inactive record with this set denies `max_executions_reached`, not `credential_revoked` — used
+   * §19.5 — the issuer's record says the grant is SPENT: its `maxCalls` bound was used up. An
+   * inactive record with this set denies `max_calls_reached`, not `credential_revoked` — used
    * exactly as agreed is not withdrawn. Only the issuer knows; a status bit alone cannot say why.
    */
   exhausted?: boolean;
   validFrom?: string;
   validUntil?: string;
   /**
-   * The credential's authoritative `authorizedDIDs` as currently stored (e.g. in the
+   * The credential's authoritative `authorizedDids` as currently stored (e.g. in the
    * issuer's DB), used for the access check. The VP embeds a snapshot taken at VP-creation
-   * time, but `authorizedDIDs` is mutable — a credential can be re-scoped after a VP is
+   * time, but `authorizedDids` is mutable — a credential can be re-scoped after a VP is
    * minted (de-authorizing a verifier). When provided, this DB-current list is authoritative
    * and overrides the VP's embedded copy (matching the platform, which always re-loads it).
    * Omit it when there's no backing store and the embedded snapshot is the only source.
    */
-  authorizedDIDs?: string[];
+  authorizedDids?: string[];
 }
 
 export interface VerifyResult {
@@ -87,9 +91,9 @@ async function consentChecks(vp: VerifiablePresentation, deps: VerifyDeps): Prom
   const urn = credential.id;
   const mandate = credential.credentialSubject?.mandate;
   if (agentRefsOf(credential).length) return denied("pop_invalid", urn);
-  // v0.4 §15.8 — `consent_invalid` is the code for a consent that carries `tools`; the others keep theirs.
-  if (mandate?.tools !== undefined) return denied("consent_invalid", urn);
-  if (consentIssues(credential).length) return denied("unsupported_spec_version", urn);
+  // v0.4 §15.8 — `consent_invalid` is the code for a consent that carries `tools`, a `scope` or a `context` box; the others keep theirs.
+  if (mandate?.tools !== undefined || "scope" in (mandate ?? {}) || "context" in (mandate ?? {})) return denied("consent_invalid", urn);
+  if (consentIssues(credential).length) return denied("spec_version_unsupported", urn);
   const refused = await standingChecks(vp, deps);
   if (refused) return denied(refused, urn);
   if (unsupportedCriticalExtension(mandate, new Set())) return denied("extension_unsupported", urn);
@@ -102,16 +106,18 @@ async function standingChecks(vp: VerifiablePresentation, deps: VerifyDeps): Pro
   const urn = credential.id;
   const mandate = credential.credentialSubject.mandate;
   const record = await deps.loadCredentialRecord(urn);
-  if (record.status !== "ACTIVE") return record.exhausted ? MAX_EXECUTIONS_REACHED : `credential_${record.status.toLowerCase()}`;
+  if (record.status !== "ACTIVE") return record.exhausted ? MAX_CALLS_REACHED : `credential_${record.status.toLowerCase()}`;
   const now = deps.now ?? new Date();
-  if (record.validFrom && new Date(record.validFrom) > now) return "not_yet_valid";
+  if (record.validFrom && new Date(record.validFrom) > now) return "credential_not_yet_valid";
   // v0.4 §15.11 — a mandate past `validUntil` is `credential_expired`.
   if (record.validUntil && new Date(record.validUntil) < now) return "credential_expired";
-  const authorizedDIDs = record.authorizedDIDs ?? authorizedDIDsOf(credential);
-  if (!authorizedDIDs.includes(deps.verifier.did)) return "verifier_not_authorized";
+  const authorizedDids = record.authorizedDids ?? authorizedDidsOf(credential);
+  if (!authorizedDids.includes(deps.verifier.did)) return "verifier_not_authorized";
   if (vp.proof?.domain) {
     const verifierDomain = deps.verifier.domain ?? verifierDomainOf(deps.verifier.did);
     if (!verifierDomain || !domainMatches(vp.proof.domain, verifierDomain)) return "vp_domain_mismatch";
+    // §7.6 — a presentation bound to a verifier answers its challenge.
+    if (!vp.proof.challenge) return "vp_challenge_missing";
     if (deps.validateChallenge) {
       const res = await deps.validateChallenge(vp.proof.challenge, urn);
       if (res !== "ok") return res;
@@ -131,7 +137,7 @@ export interface VerifyInput {
 async function finish(vp: VerifiablePresentation, deps: VerifyDeps): Promise<VerifyResult> {
   const marker = vp.verifiableCredential?.specVersion;
   if (!isSupportedSpecVersion(marker)) {
-    return { ...denied("unsupported_spec_version", vp.verifiableCredential?.id), specVersion: "unknown" };
+    return { ...denied("spec_version_unsupported", vp.verifiableCredential?.id), specVersion: "unknown" };
   }
   return { ...(await consentChecks(vp, deps)), specVersion: marker };
 }

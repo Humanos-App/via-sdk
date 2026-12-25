@@ -31,7 +31,7 @@ describe("did:web", () => {
     const k = generateEd25519Key();
     const did = generateViaDID("org", { uuid: "u1" });
     const doc = buildDidDocument({ did, publicKey: k.publicKey });
-    const vm = doc.verificationMethod[0]!;
+    const vm = doc.verificationMethod![0]!;
     expect(vm.type).toBe("Multikey");
     expect(vm.type === "Multikey" && vm.publicKeyMultibase.startsWith("z6Mk")).toBe(true);
     expect(doc["@context"]).toContain("https://w3id.org/security/multikey/v1");
@@ -46,7 +46,7 @@ describe("did:web", () => {
     const jwk = { kty: "EC", crv: "P-256", x: "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU", y: "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0" };
     const did = generateViaDID("agent", { uuid: "a1" });
     const doc = buildDidDocument({ did, publicKeyJwk: { ...jwk, d: "secret-must-not-leak" } });
-    const vm = doc.verificationMethod[0]!;
+    const vm = doc.verificationMethod![0]!;
     expect(vm.type).toBe("JsonWebKey");
     expect(vm.type !== "Multikey" && vm.publicKeyJwk).toEqual(jwk);
     // v0.3 §0.3.3: the context that defines JsonWebKey, or a JSON-LD processor drops the key.
@@ -63,7 +63,7 @@ describe("did:web", () => {
     const k = generateEd25519Key();
     const did = generateViaDID("org", { uuid: "u3" });
     const doc = buildDidDocument({ did, publicKey: k.publicKey, controller: "did:web:humanos.tech" });
-    expect(doc.verificationMethod[0]!.controller).toBe(did);
+    expect(doc.verificationMethod![0]!.controller).toBe(did);
     expect(doc.controller).toBe("did:web:humanos.tech");
   });
 

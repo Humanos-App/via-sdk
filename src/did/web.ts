@@ -56,6 +56,13 @@ export function getKeyId(did: string, index: number): string {
   return verificationMethodId(did, `key-${index}`);
 }
 
+/** The inverse of {@link getKeyId}: a key's DID and index; null for any other id, a passkey's `#passkey-…` among them. */
+export function parseKeyId(keyId: string): { did: string; index: number } | null {
+  const match = /^([^#]+)#key-(\d+)$/.exec(keyId);
+  const index = Number(match?.[2]);
+  return match && Number.isSafeInteger(index) && index >= 1 ? { did: match[1]!, index } : null;
+}
+
 /** Resolve a `did:web` to its document URL (did:web method). */
 export function didWebToUrl(did: string): string {
   if (!did.startsWith("did:web:")) throw new Error(`not a did:web identifier: ${did}`);

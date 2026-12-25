@@ -17,3 +17,11 @@ export type ViaUrnType = "credential" | "event" | "action" | "evidence" | "actor
 export function viaUrn(type: ViaUrnType): string {
   return `urn:via:${type}:${randomUUID()}`;
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Is this a VIA identifier of this type: `urn:via:<type>:<uuid>`? */
+export function isViaUrn(value: unknown, type: ViaUrnType): value is string {
+  const prefix = `urn:via:${type}:`;
+  return typeof value === "string" && value.startsWith(prefix) && UUID.test(value.slice(prefix.length));
+}

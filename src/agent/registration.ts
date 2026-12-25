@@ -82,8 +82,6 @@ export interface RegisterChallenge {
   regNonce: string;
   /** Absolute expiry, epoch ms. */
   exp: number;
-  /** Freshness window in seconds (echo of the configured/default ttl). */
-  ttl: number;
 }
 
 /**
@@ -99,13 +97,13 @@ export async function registerChallenge(deps: RegisterChallengeDeps = {}): Promi
   const regNonce = deps.randomNonce ? deps.randomNonce() : randomBytes(18).toString("base64url");
   const exp = now + ttl * 1000;
   await deps.store?.put(regNonce, exp);
-  return { regNonce, exp, ttl };
+  return { regNonce, exp };
 }
 
 // ── registerAgentKey ───────────────────────────────────────────────────────────
 
 /** The evidence kinds registration grades (§16.5). `none` is not one: it is refused (2026-10-14). */
-const EVIDENCE_KINDS: ReadonlySet<string> = new Set(["device-self", "custody", "attestation-eat", "webauthn"]);
+const EVIDENCE_KINDS: ReadonlySet<string> = new Set(["device_self", "custody", "attestation_eat", "webauthn"]);
 
 export interface RegisterAgentKeyInput {
   /** The key being bound. For key-carrying evidence (webauthn / attestation-eat) the
@@ -119,10 +117,10 @@ export interface RegisterAgentKeyInput {
 export interface RegisterAgentKeyDeps {
   /** Epoch-ms clock. Default `Date.now`. */
   now?: () => number;
-  /** Pinned Nitro CA roots (PEM) for the `attestation-eat` path. */
+  /** Pinned Nitro CA roots (PEM) for the `attestation_eat` path. */
   nitroRoots?: PinnedRoots;
   /**
-   * Pinned PCR values (index -> lowercase hex) for the `attestation-eat` path — WHICH WORKLOAD.
+   * Pinned PCR values (index -> lowercase hex) for the `attestation_eat` path — WHICH WORKLOAD.
    * Roots prove the key is in an enclave from a vendor you trust; PCRs prove it is running the
    * image you built. Omitted means unchecked, and the granted rung then means the weaker thing.
    */
@@ -193,7 +191,7 @@ export async function registerAgentKey(
   const regNonce = input.regNonce;
 
   switch (ev.type) {
-    case "device-self":
+    case "device_self":
       // Platform ASSERTS non-exportable and the RP cannot verify it — so `pop`, per §16.5's table.
       // A claim is not evidence: what this kind proves is possession, through its `proof` below.
       // `device` is not "asserted a device"; it is "chained to a platform-authenticator root", which
@@ -206,7 +204,7 @@ export async function registerAgentKey(
       if (!deps.describeKey) return { ok: false, reason: "custody_reference_invalid" };
       result = await validateCustody(ev.ref, input.cnf.jwk, deps.describeKey);
       break;
-    case "attestation-eat": {
+    case "attestation_eat": {
       // The quote must echo THIS registration's nonce. The nonce is covered by the COSE signature,
       // so validateCoseAttestation makes the echoed value trustworthy — and gating on liveness above
       // means a captured, still-valid quote cannot be replayed to bind a key the attacker never
@@ -252,7 +250,7 @@ export async function registerAgentKey(
 
   // §16.5 (2026-10-14) — every key the agent holds proves possession when it enters the chain.
   // Attested evidence that reached a pinned root proves it itself: the root vouches for a quote bound
-  // to this nonce. Everything else — `device-self`, `custody`, and attested evidence that degraded,
+  // to this nonce. Everything else — `device_self`, `custody`, and attested evidence that degraded,
   // which anyone can mint naming any key — carries `proof`, signed by the bound key.
   if (result.binding !== "attested") {
     const proof = (ev as { proof?: unknown }).proof;
@@ -277,7 +275,7 @@ export async function registerAgentKey(
   };
   // Model C: pin the raw attestation quote's digest into the (to-be-signed) key so a
   // relying party can re-validate confinement to public roots itself (§16.12).
-  if (ev.type === "attestation-eat") {
+  if (ev.type === "attestation_eat") {
     bound.attestationDigestSRI = computeSRI(fromBase64Url(ev.docB64));
   }
   return { ok: true, ...bound };

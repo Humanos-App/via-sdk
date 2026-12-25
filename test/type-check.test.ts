@@ -49,7 +49,7 @@ describe("verifyAffiliation reads the org where the spec puts it", () => {
 
   it("accepts an affiliation whose org is in `operator`", async () => {
     await expect(
-      verifyAffiliation(affiliation({ operator: { org: "did:web:acme.example", relation: "operates" } }), resolve, { subject: "did:web:humanos.tech:agent:a1", org: "did:web:acme.example" }),
+      verifyAffiliation(affiliation({ operator: { organization: "did:web:acme.example" } }), resolve, { subject: "did:web:humanos.tech:agent:a1", organization: "did:web:acme.example" }),
     ).resolves.toMatchObject({ valid: true });
   });
 });

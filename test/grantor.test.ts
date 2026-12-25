@@ -87,7 +87,7 @@ describe("§17 grantor binding (M5)", () => {
   it("records the signed digest in the binding, and leaves it out when nothing signed one", () => {
     const at = "2026-09-22T10:00:00.000Z";
     expect(buildGrantorBinding("did:web:humanos.tech:user:jo", "jkt-1", at, "sha256-terms")).toMatchObject({
-      method: "webauthn",
+      method: "passkey",
       termsDigest: "sha256-terms",
     });
     expect(buildGrantorBinding("did:web:humanos.tech:user:jo", "jkt-1", at)).not.toHaveProperty("termsDigest");
@@ -95,17 +95,17 @@ describe("§17 grantor binding (M5)", () => {
 
   it("termsDigest is a digestSRI, deterministic and purpose/scope-sensitive", () => {
     const m = grantorTermsDigest({ purpose: "mandate", agentDid: "did:web:x:agent:1", constraints: [{ type: "amount_max", value: 100 }] });
-    const s = grantorTermsDigest({ purpose: "stepup", mandateId: "m1", amount: 250, currency: "USD", item: "gpu" });
+    const s = grantorTermsDigest({ purpose: "stepup", mandate: "m1", amount: 250, currency: "USD", item: "gpu" });
     expect(m).toMatch(/^sha256-/);
     expect(s).toMatch(/^sha256-/);
     expect(m).not.toBe(s);
-    expect(grantorTermsDigest({ purpose: "stepup", mandateId: "m1", amount: 250, item: "gpu" })).toBe(s); // USD default
-    expect(grantorTermsDigest({ purpose: "stepup", mandateId: "m1", amount: 999, item: "gpu" })).not.toBe(s);
+    expect(grantorTermsDigest({ purpose: "stepup", mandate: "m1", amount: 250, item: "gpu" })).toBe(s); // USD default
+    expect(grantorTermsDigest({ purpose: "stepup", mandate: "m1", amount: 999, item: "gpu" })).not.toBe(s);
   });
 
   it("verifies a valid grantor assertion and builds the binding with `method`, not a rung", async () => {
     const nonce = "n-abc";
-    const termsDigest = grantorTermsDigest({ purpose: "stepup", mandateId: "m1", amount: 250, item: "gpu" });
+    const termsDigest = grantorTermsDigest({ purpose: "stepup", mandate: "m1", amount: 250, item: "gpu" });
     const assertion = await mintAssertion(key, { nonce, termsDigest });
     const v = await verifyGrantorAssertion(assertion, key.publicJwk, { nonce, termsDigest, rpId: RP_ID, origin: ORIGIN });
     expect(v.ok).toBe(true);
@@ -114,11 +114,11 @@ describe("§17 grantor binding (M5)", () => {
     expect(gb).toEqual({
       grantor: GRANTOR,
       cnf: { jkt: cnf }, // D2: RFC 7800 object form
-      method: "webauthn",
+      method: "passkey",
       verifiedAt: "2026-07-20T00:00:00.000Z",
     });
     expect(gb).not.toHaveProperty("assurance");
-    expect(grantorBindingMethod(gb)).toBe("webauthn");
+    expect(grantorBindingMethod(gb)).toBe("passkey");
   });
 
   it("records where the ceremony ran: its origin, and the page around it only when framed (§17.1–§17.2)", () => {
@@ -133,8 +133,9 @@ describe("§17 grantor binding (M5)", () => {
     expect(buildGrantorBinding(jo, "jkt-1", at)).not.toHaveProperty("origin");
   });
 
-  it("reads `method: \"passkey\"` as the passkey arm before any issuer writes it (§17.2, readers first)", () => {
-    expect(grantorBindingMethod({ grantor: GRANTOR, cnf: { jkt: cnf }, method: "passkey", verifiedAt: "x" })).toBe("webauthn");
+  // @refusal
+  it("reads the earlier `webauthn` as no method", () => {
+    expect(grantorBindingMethod({ grantor: GRANTOR, cnf: { jkt: cnf }, method: "webauthn", verifiedAt: "x" } as never)).toBeNull();
   });
 
   it("reads no `assurance: \"passkey\"` (the v0.2 encoding) as a method, and nothing else as one", () => {
@@ -165,14 +166,14 @@ describe("§17 grantor binding (M5)", () => {
     expect(grantorBindingMethod({ grantor: GRANTOR, method: "sms-code", verifiedAt: "x" })).toBeNull();
   });
 
-  it("tampered terms → action_hash_mismatch (signed a different payment) — the one code shared with §16.7", async () => {
+  it("tampered terms → call_digest_mismatch (signed a different payment) — the one code shared with §16.7", async () => {
     const nonce = "n-abc";
-    const realTerms = grantorTermsDigest({ purpose: "stepup", mandateId: "m1", amount: 250, item: "gpu" });
-    const signedTerms = grantorTermsDigest({ purpose: "stepup", mandateId: "m1", amount: 5000, item: "gpu" });
+    const realTerms = grantorTermsDigest({ purpose: "stepup", mandate: "m1", amount: 250, item: "gpu" });
+    const signedTerms = grantorTermsDigest({ purpose: "stepup", mandate: "m1", amount: 5000, item: "gpu" });
     const assertion = await mintAssertion(key, { nonce, termsDigest: signedTerms }); // human signed 5000...
     const v = await verifyGrantorAssertion(assertion, key.publicJwk, { nonce, termsDigest: realTerms, rpId: RP_ID, origin: ORIGIN }); // ...verifier expects 250
     expect(v.ok).toBe(false);
-    expect(v.reason).toBe("action_hash_mismatch");
+    expect(v.reason).toBe("call_digest_mismatch");
   });
 
   it("wrong origin (agent's page, not Humanos's) → grantor_assertion_invalid, never the agent's pop_invalid (§17.5)", async () => {
@@ -198,25 +199,25 @@ describe("§17 grantor binding (M5)", () => {
     const nonce = "n";
     const termsDigest = grantorTermsDigest({ purpose: "mandate", agentDid: "a", constraints: [] });
     const assertion = await mintAssertion(key, { nonce, termsDigest, up: false });
-    const v = await verifyWebauthnAssertion(assertion, key.publicJwk, { nonce, actionHash: termsDigest, rpId: RP_ID, origin: ORIGIN });
+    const v = await verifyWebauthnAssertion(assertion, key.publicJwk, { nonce, callDigest: termsDigest, rpId: RP_ID, origin: ORIGIN });
     expect(v.ok).toBe(false);
     expect(v.reason).toBe("pop_invalid");
   });
 });
 
-describe("§17.4 — a step-up over a tool call co-signs the agent's own action_hash", () => {
-  it("the terms digest of { mandateId, action, params } IS the PoP action_hash for the same call", async () => {
-    const { actionHash } = await import("../src/agent/pop.js");
+describe("§17.4 — a step-up over a tool call co-signs the agent's own call_digest", () => {
+  it("the terms digest of { mandate, action, params } IS the PoP call_digest for the same call", async () => {
+    const { callDigest } = await import("../src/agent/pop.js");
     const params = { tool: "slack_send_message", channel_id: "C0BVB1KBPG8", message: "ship it" };
-    const digest = grantorTermsDigest({ purpose: "stepup", mandateId: "urn:via:credential:m", action: "slack_send_message", params });
-    expect(digest).toBe(actionHash("urn:via:credential:m", "slack_send_message", params));
+    const digest = grantorTermsDigest({ purpose: "stepup", mandate: "urn:via:credential:m", tool: "slack_send_message", params });
+    expect(digest).toBe(callDigest("urn:via:credential:m", "slack_send_message", params));
     // Any change to the call is a different digest — the human's yes does not travel to another call.
-    expect(grantorTermsDigest({ purpose: "stepup", mandateId: "urn:via:credential:m", action: "slack_send_message", params: { ...params, channel_id: "C0OTHER" } })).not.toBe(digest);
+    expect(grantorTermsDigest({ purpose: "stepup", mandate: "urn:via:credential:m", tool: "slack_send_message", params: { ...params, channel_id: "C0OTHER" } })).not.toBe(digest);
   });
 
   it("the purchase-shaped variant still digests as before", () => {
-    const a = grantorTermsDigest({ purpose: "stepup", mandateId: "urn:via:credential:m", amount: 120, currency: "EUR", item: "hotel" });
-    const b = grantorTermsDigest({ purpose: "stepup", mandateId: "urn:via:credential:m", amount: 120, currency: "EUR", item: "hotel" });
+    const a = grantorTermsDigest({ purpose: "stepup", mandate: "urn:via:credential:m", amount: 120, currency: "EUR", item: "hotel" });
+    const b = grantorTermsDigest({ purpose: "stepup", mandate: "urn:via:credential:m", amount: 120, currency: "EUR", item: "hotel" });
     expect(a).toBe(b);
     expect(a).toMatch(/^sha256-/);
   });
@@ -235,10 +236,10 @@ describe("mandateBodyTermsDigest (§17.3)", () => {
       mandate: {
         grantor: "",
         scope: "agent.tool-call",
-        context: { authorizedDIDs: ["did:web:rp"], authorizedAgents: [{ did: "did:web:humanos.tech:agent:a" }] },
+        context: { authorizedDids: ["did:web:rp"], authorizedAgents: [{ did: "did:web:humanos.tech:agent:a" }] },
         description: { text: "Book loads.", lang: "en", author: "issuer" },
         enforcement: "rules",
-        maxExecutions: 3,
+        maxCalls: 3,
       } as Record<string, unknown>,
     },
   });
@@ -248,16 +249,16 @@ describe("mandateBodyTermsDigest (§17.3)", () => {
     (more.credentialSubject.mandate.context as { authorizedAgents: unknown[] }).authorizedAgents.push({ did: "did:web:humanos.tech:agent:b" });
     expect(mandateBodyTermsDigest(more)).not.toBe(base);
     const rp = body();
-    (rp.credentialSubject.mandate.context as { authorizedDIDs: string[] }).authorizedDIDs.push("did:web:other");
+    (rp.credentialSubject.mandate.context as { authorizedDids: string[] }).authorizedDids.push("did:web:other");
     expect(mandateBodyTermsDigest(rp)).not.toBe(base);
     const bound = body();
-    bound.credentialSubject.mandate.maxExecutions = 30;
+    bound.credentialSubject.mandate.maxCalls = 30;
     expect(mandateBodyTermsDigest(bound)).not.toBe(base);
     expect(mandateBodyTermsDigest({ ...body(), id: "urn:via:credential:m2" })).not.toBe(base);
     expect(mandateBodyTermsDigest({ ...body(), validFrom: "2026-10-02T00:00:00.000Z" })).not.toBe(base);
     const approved = body();
     approved.credentialSubject.mandate.grantor = "did:web:humanos.tech:person:p";
-    approved.credentialSubject.mandate.grantorBinding = { method: "webauthn" };
+    approved.credentialSubject.mandate.grantorBinding = { method: "passkey" };
     expect(mandateBodyTermsDigest(approved)).toBe(base);
   });
 });

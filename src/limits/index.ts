@@ -9,10 +9,11 @@ export type { LimitsPublishContext, MandateLimitsContext, RequestRefusal, Reques
 export { decideLimits } from "./decide.js";
 export { exactCallConditions, unpinnedInput } from "./exact.js";
 export type { LimitsCall, PresentedLimits, LimitsDeps, LimitsDecision } from "./decide.js";
-export { adoptLimitsDescription, agentRefsOf, authorizedDIDsOf, buildLimitsMandate, isLimitsMandate, limitsOf, v04DescriptionIssues } from "./mandate.js";
+export { adoptLimitsDescription, agentRefsOf, authorizedDidsOf, buildLimitsMandate, isLimitsMandate, limitsOf, v04DescriptionIssues } from "./mandate.js";
 export { parsePeriod, viaTime, isViaTime, nullFields, flagIssues } from "./format.js";
 export type { BuildLimitsMandateInput } from "./mandate.js";
 export { buildConsentMandate, consentGrantors, consentIssues, isConsentMandate, acceptedBinding } from "./consent.js";
 export type { BuildConsentMandateInput } from "./consent.js";
 export { settleReview, reviewMandateRequest, reviewerRequiredFor } from "./review.js";
 export type { ReviewAnswer, LimitsReviewInput, ReviewOutcome, IssueReviewDeps } from "./review.js";
+export { PARAMS_MAX_BYTES, PARAMS_TOO_LARGE, paramsBytes, paramsTooLarge } from "./size.js";

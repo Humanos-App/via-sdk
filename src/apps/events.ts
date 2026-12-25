@@ -24,7 +24,7 @@ export const VETTED = "vetted";
 
 interface AppEventBase {
   /** The organization: the signer, so the event's `issuer` (v0.3 §2). */
-  org: string;
+  organization: string;
   /** The app's URN, `urn:via:app:…`. */
   app: string;
   /**
@@ -40,7 +40,7 @@ interface AppEventBase {
   confirmation?: Confirmation;
   eventId?: string;
   validFrom?: string;
-  previousEvent?: string | null;
+  previousEventDigest?: string | null;
 }
 
 export type BuildAppEventInput =
@@ -93,12 +93,12 @@ export function buildAppEvent(input: BuildAppEventInput, signer: EventSigner): V
   if (onAgent && !input.agent) throw new TypeError("VIA: an assignment names the agent (v0.4 §13.2)");
   const verb = VERB[input.event];
   const ev = buildEvent({
-    subject: onAgent ? input.agent : input.org,
+    subject: onAgent ? input.agent : input.organization,
     event: input.event,
-    issuer: input.org,
+    issuer: input.organization,
     eventId: input.eventId,
     validFrom: input.validFrom,
-    previousEvent: input.previousEvent ?? null,
+    previousEventDigest: input.previousEventDigest ?? null,
     installation: input.installation,
     app: input.app,
     ...(input.event === "APP_INSTALLED" ? { publisher: input.publisher } : {}),

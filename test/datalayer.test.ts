@@ -149,7 +149,7 @@ describe("`token_unfilled`, and a call's context (§14.5, §14.8)", () => {
   // @invariant §14.8: a rule reads the call's context, which is always present: with no layer, `mode: none`.
   it("gives a rule the call's context to read, a call with no layer included", async () => {
     const p = policy();
-    p.tools["crm/send_receipt"]!.rules = [buildRule([{ left: "context.mode", operator: "==", value: "hosted" }], SEND.inputSchema), buildRule([{ left: "context.proposed", operator: "==", value: true }], SEND.inputSchema)];
+    p.tools["crm/send_receipt"]!.rules = [buildRule([{ left: "context.mode", op: "==", value: "hosted" }], SEND.inputSchema), buildRule([{ left: "context.proposed", op: "==", value: true }], SEND.inputSchema)];
     expect(limitsPolicyPublishIssues(p, ctx)).toEqual([]);
     const send = (context?: { context: { mode: "hosted" | "router" | "agent" | "none"; proposed: boolean; filled: Record<string, string[]> } }) =>
       decideLimits(p, { tool: "crm/send_receipt", params: { to: "maria@x.pt" }, definition: SEND, agent, madeFrom: toolDefinitionDigest(SEND) }, undefined, context);
