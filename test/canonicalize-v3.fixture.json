@@ -1,0 +1,35 @@
+{
+  "generatedWith": "@humanos/via-sdk at b33d7ccc1 / canonicalize 3.0.0; public synthetic fixture",
+  "document": {
+    "@context": ["https://www.w3.org/ns/credentials/v2"],
+    "type": ["VerifiableCredential"],
+    "id": "urn:uuid:00000000-0000-4000-8000-000000000001",
+    "issuer": "did:web:issuer.example",
+    "credentialSubject": {
+      "id": "did:web:subject.example",
+      "name": "José 😀",
+      "unicode": ["\u0000", "\r\n", "é", "é", "日本語"],
+      "numbers": [0, 1e-7, 1e21, 333333333.3333333],
+      "nested": {
+        "z": false,
+        "a": null,
+        "😀": "astral",
+        "€": "euro"
+      }
+    }
+  },
+  "proof": {
+    "type": "DataIntegrityProof",
+    "cryptosuite": "eddsa-jcs-2022",
+    "created": "2026-09-08T00:00:00.000Z",
+    "verificationMethod": "did:web:issuer.example#key-1",
+    "proofPurpose": "assertionMethod",
+    "event": "STAMP",
+    "proofValue": "z21i8pYUxi2GEGTTG2PdriEoRHc2zTGmX7kgDDZVAmEGVEEZfzLwD7dCurQThivHG2E49x2ZNDg9scWP1YFKYjxxF"
+  },
+  "publicKey": [
+    3, 161, 7, 191, 243, 206, 16, 190, 29, 112, 221, 24, 231, 75, 192, 153, 103, 228, 214, 48, 155,
+    165, 13, 95, 29, 220, 134, 100, 18, 85, 49, 184
+  ],
+  "canonical": "{\"@context\":[\"https://www.w3.org/ns/credentials/v2\"],\"credentialSubject\":{\"id\":\"did:web:subject.example\",\"name\":\"José 😀\",\"nested\":{\"a\":null,\"z\":false,\"€\":\"euro\",\"😀\":\"astral\"},\"numbers\":[0,1e-7,1e+21,333333333.3333333],\"unicode\":[\"\\u0000\",\"\\r\\n\",\"é\",\"é\",\"日本語\"]},\"id\":\"urn:uuid:00000000-0000-4000-8000-000000000001\",\"issuer\":\"did:web:issuer.example\",\"type\":[\"VerifiableCredential\"]}"
+}
