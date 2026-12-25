@@ -582,7 +582,7 @@ describe("registerChallenge / registerAgentKey (§16.5)", () => {
     [
       "a call's PoP instead of a registration proof",
       async (n: string, k: Awaited<ReturnType<typeof generateP256Key>>) =>
-        buildPoP({ cnf: { jkt: jwkThumbprint(k.publicJwk) }, aud: AUD, nonce: n, iat: 1, call_digest: "sha256-x" }, k.privateJwk),
+        buildPoP({ cnf: { jkt: jwkThumbprint(k.publicJwk) }, aud: AUD, nonce: n, iat: 1, callDigest: "sha256-x" }, k.privateJwk),
     ],
   ])("refuses a registration whose key is not shown to be held — %s", async (_label, makeProof) => {
     const key = await generateP256Key();

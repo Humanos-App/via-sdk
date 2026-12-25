@@ -45,7 +45,7 @@ Nitro attestation, for development and tests only).
 - **`verifyAgentDirect`** — a relying party checking an agent's mandate itself (§16.11). It can answer `rechallenge`
   when the mandate, its pinned action (`stepUp.tools`) or the caller asks a person to confirm (§17.4).
 
-Both check the PoP once against the agent's keys and answer the `call_digest` it bound.
+Both check the PoP once against the agent's keys and answer the `callDigest` it bound.
 
 ## Crypto and libraries
 

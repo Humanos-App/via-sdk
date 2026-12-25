@@ -84,7 +84,7 @@ beforeAll(async () => {
   mandate = issue();
 });
 
-const popFor = (hash: string) => buildPoP({ cnf: { jkt: jwkThumbprint(supportKey.publicJwk) }, aud: VERIFIER, nonce: "n-1", iat: 1, call_digest: hash }, supportKey.privateJwk);
+const popFor = (hash: string) => buildPoP({ cnf: { jkt: jwkThumbprint(supportKey.publicJwk) }, aud: VERIFIER, nonce: "n-1", iat: 1, callDigest: hash }, supportKey.privateJwk);
 let loads: string[];
 const deps = (over: Partial<LimitsCallDeps> = {}, presented: ViaMandateCredential = mandate): LimitsCallDeps => ({
   verifier: { did: VERIFIER },

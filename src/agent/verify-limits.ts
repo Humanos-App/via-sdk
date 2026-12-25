@@ -136,7 +136,7 @@ export interface LimitsCallResult {
   policy?: string;
   agentDid?: string;
   policyDigest: string;
-  /** The `call_digest` the call's PoP bound, once checked. */
+  /** The `callDigest` the call's PoP bound, once checked. */
   callDigest?: string;
   /** No entry named the tool: the policy's `default` decided it. */
   unset?: true;

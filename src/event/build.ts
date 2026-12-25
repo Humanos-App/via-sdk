@@ -52,7 +52,7 @@ export interface EventFields {
   /** §21.3 — no entry of the policy applied to the call: its `default` decided it. */
   unset?: boolean;
   /**
-   * §2, §16.6 — on a `VERIFICATION_*`: the `call_digest` the call's PoP bound, the digest of its authority, tool and
+   * §2, §16.6 — on a `VERIFICATION_*`: the `callDigest` the call's PoP bound, the digest of its authority, tool and
    * params. Whoever holds the params can show they are the ones decided, with no copy of them on the chain.
    */
   callDigest?: string;

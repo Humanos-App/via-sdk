@@ -73,7 +73,7 @@ const params = { amount: 100 };
 const toolDigest = toolDefinitionDigest(REFUND);
 const pop = await buildPoP(
   { cnf: { jkt: jwkThumbprint(agentKey.publicJwk) }, aud: ORG, nonce: "n-1", iat: Math.floor(Date.now() / 1000),
-    call_digest: limitsCallDigest({ mandate: mandate.id }, TOOL, params, toolDigest) },
+    callDigest: limitsCallDigest({ mandate: mandate.id }, TOOL, params, toolDigest) },
   agentKey.privateJwk,
 );
 

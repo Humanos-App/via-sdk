@@ -32,7 +32,7 @@ const mkPayload = (): PopPayload => ({
   aud: "fidelidade.pt",
   nonce: "n-123",
   iat: 1751792400,
-  call_digest: callDigest("urn:via:credential:1", "transfer_funds", { amount: 40000 }),
+  callDigest: callDigest("urn:via:credential:1", "transfer_funds", { amount: 40000 }),
 });
 
 describe("callDigest (§16.6 / §0.5.3)", () => {
@@ -191,7 +191,7 @@ describe("the v0.4 action hash of an outcome report (v0.4 §15.8)", () => {
   const params = limitsOutcomeParams("urn:via:event:d-1", "failed", "tool_error");
   const VERIFIER = "did:web:humanos.tech";
   const bound = (): BoundKey[] => [{ did: "did:web:humanos.tech:agent:a1", cnf: { jwk: key.publicJwk }, assurance: "pop", binding: "self", verifiedAt: "2026-12-18T09:00:00.000Z" } as unknown as BoundKey];
-  const popOver = (call_digest: string) => buildPoP({ cnf: { jkt }, aud: VERIFIER, nonce: "n-1", iat: 1, call_digest }, key.privateJwk);
+  const popOver = (callDigest: string) => buildPoP({ cnf: { jkt }, aud: VERIFIER, nonce: "n-1", iat: 1, callDigest }, key.privateJwk);
   const check = async (hash: string, as: Partial<PopCheckInput>) =>
     verifyAgentBinding({ authorizedAgents: bound(), pop: await popOver(hash), verifier: VERIFIER, tool: ACTION, params, ...as }, { validateNonce: () => "ok" });
 

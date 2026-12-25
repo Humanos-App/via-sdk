@@ -38,13 +38,13 @@ export async function verifyJws(alg: string, data: Uint8Array, sig: Uint8Array, 
   }
 }
 
-/** The PoP payload (§16.6). `cnf.jkt` selects the bound key; `call_digest` binds the transaction. */
+/** The PoP payload (§16.6). `cnf.jkt` selects the bound key; `callDigest` binds the transaction. */
 export interface PopPayload {
   cnf: { jkt: string }; // RFC 7800 confirmation — thumbprint selector (D2)
   aud: string; // the verifier
   nonce: string; // server-issued, single-use
   iat: number;
-  call_digest: string; // the digest of the call's input: see the four below
+  callDigest: string; // the digest of the call's input: see the four below
 }
 
 /**
@@ -60,7 +60,7 @@ export function callDigest(mandate: string, tool: string, params: Record<string,
 export type LimitsAuthority = { mandate: string } | { policy: string };
 
 /**
- * v0.4 §15.3 — `call_digest` for a call under a v0.4 policy: `JCS({ mandate | policy, tool, params, toolDigest })`.
+ * v0.4 §15.3 — `callDigest` for a call under a v0.4 policy: `JCS({ mandate | policy, tool, params, toolDigest })`.
  * `mandate` is the mandate's URN; `tool` is the tool's key as the call names it,
  * `stripe/create_refund`, or a capability's name, `wallet.send`, so two servers' tools of one name never sign the
  * same input; `toolDigest` is the digest of the definition the call was made from. The agent's key then signs which
@@ -71,7 +71,7 @@ export function limitsCallDigest(authority: LimitsAuthority, tool: string, param
 }
 
 /**
- * v0.4 §15.7.2 — `call_digest` for a call under a v0.4 policy by an agent that proves no definition (a host that only
+ * v0.4 §15.7.2 — `callDigest` for a call under a v0.4 policy by an agent that proves no definition (a host that only
  * speaks MCP, its key Humanos's to hold): v0.4's, with `toolUnproven: true` where the definition's digest would be.
  * It is not a digest that names a definition, so a proof made for one kind of call is never read as another's.
  */
@@ -80,7 +80,7 @@ export function limitsUnprovenCallDigest(authority: LimitsAuthority, tool: strin
 }
 
 /**
- * v0.4 §15.8 — `call_digest` for a signed call that names no tool definition by design: an outcome report
+ * v0.4 §15.8 — `callDigest` for a signed call that names no tool definition by design: an outcome report
  * (`report_outcome`, its params {@link limitsOutcomeParams}'s). Its input is
  * `JCS({ mandate | policy, tool, params, noTool: true })`: the mandate the reported call was made under, by its
  * URN, or with none the policy.

@@ -62,7 +62,7 @@ beforeAll(async () => {
   key = await generateP256Key();
 });
 const bound = (): BoundKey => ({ did: AGENT, cnf: { jwk: key.publicJwk }, assurance: "device", binding: "custodial", verifiedAt: now.getTime() - 1000 });
-const popFor = (hash: string) => buildPoP({ cnf: { jkt: jwkThumbprint(key.publicJwk) }, aud: ORG, nonce: "n-1", iat: 1, call_digest: hash }, key.privateJwk);
+const popFor = (hash: string) => buildPoP({ cnf: { jkt: jwkThumbprint(key.publicJwk) }, aud: ORG, nonce: "n-1", iat: 1, callDigest: hash }, key.privateJwk);
 
 /** What the verifier holds: the policy, and the one definition on record for the agent. */
 const deps = (over: Partial<LimitsCallDeps> = {}, held: ToolDefinition | null = SEARCH): LimitsCallDeps => ({

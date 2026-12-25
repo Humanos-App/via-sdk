@@ -1,6 +1,6 @@
 // The call proof (§16.16) — the verifier's `allow`, shown to the party the agent calls, with the platform's word on
 // the agent beside it. Two compact JWS signed when the decision is made, for the same call and receiver:
-// - the decision token (`typ: via-call-proof+jwt`): its receiver (`aud`), the one call it covers (`call_digest`), a
+// - the decision token (`typ: via-call-proof+jwt`): its receiver (`aud`), the one call it covers (`callDigest`), a
 //   life of at most five minutes and a single-use `jti`. The platform signs it with its own key when it verifies for
 //   an organization, and names the organization in `verifier` (2026-11-01);
 // - the record token (`typ: via-agent-record+jwt`): the agent's record as the verification resolved it, signed by
@@ -47,7 +47,7 @@ export interface CallProofClaims {
   policyDigest?: string;
   /** v0.4 §15.8 — the URN of the event that recorded the decision. */
   viaEvent?: string;
-  call_digest: string;
+  callDigest: string;
   iat: number;
   exp: number;
   jti: string;
@@ -59,12 +59,12 @@ export interface CallProofCall {
   params: Record<string, unknown>;
   /**
    * v0.4 §15.3 — for a call decided under a v0.4 policy: the digest of the tool's definition the call was made from.
-   * `call_digest` then covers it, as the agent's own proof does ({@link limitsCallDigest}); the receiver, whose
+   * `callDigest` then covers it, as the agent's own proof does ({@link limitsCallDigest}); the receiver, whose
    * tool it is, passes the digest of the definition it serves.
    */
   toolDigest?: string;
   /**
-   * v0.4 §15.7.2 — `true` for a call decided under a v0.4 policy for an agent that proves no definition: `call_digest`
+   * v0.4 §15.7.2 — `true` for a call decided under a v0.4 policy for an agent that proves no definition: `callDigest`
    * is then {@link limitsUnprovenCallDigest}'s, which names none, and the receiver checks it the same way.
    */
   toolUnproven?: true;
@@ -126,7 +126,7 @@ const METHODS: readonly string[] = ["dns_challenge", "kyc_doc", "kyb_registry", 
 /**
  * Sign a call proof for an `allow` (§16.16), with the key that signs for `iss` — the platform's when it verifies for
  * an organization, which `verifier` then names. `alg` is `EdDSA` and `kid` the key's verification method, which must
- * be under `iss`. `call_digest` is computed from `call`, bound to `mandate` or, with no mandate, `policy`, which comes
+ * be under `iss`. `callDigest` is computed from `call`, bound to `mandate` or, with no mandate, `policy`, which comes
  * with the digest of the version that decided.
  */
 export function buildCallProof(
@@ -165,7 +165,7 @@ export function buildCallProof(
     aud: input.aud,
     ...(input.mandate !== undefined ? { mandate: input.mandate } : { policy: input.policy, policyDigest: input.policyDigest }),
     viaEvent: input.viaEvent,
-    call_digest: _callDigest(input, input.call),
+    callDigest: _callDigest(input, input.call),
     iat,
     exp: iat + ttl,
     jti: input.jti ?? randomUUID(),
@@ -201,7 +201,7 @@ export function buildAgentRecord(decisionToken: string, agent: AgentRecordSummar
 /**
  * The receiver's check (§16.16), in order; the first failure refuses the call: `typ`, an `iss` the receiver trusts —
  * checked before its key is fetched, so an unknown signer costs no lookup — and the signature under the key `kid`
- * names, resolved from `iss`'s DID document; `aud` is the receiver; `iat ≤ now ≤ exp` within `skewSeconds`; `call_digest` is the call received; `jti` not seen before. Then,
+ * names, resolved from `iss`'s DID document; `aud` is the receiver; `iat ≤ now ≤ exp` within `skewSeconds`; `callDigest` is the call received; `jti` not seen before. Then,
  * with a record token: its `typ`, a trusted platform `iss` and its signature; its `sub`, `aud` and `jti` the decision
  * token's, and its life within `now` and the decision token's.
  *
@@ -245,7 +245,7 @@ export async function verifyCallProof(
 
   // §7.7 — a proof covers a call that names its tool's digest, or is unproven; no other is read.
   if ((!opts.call.toolDigest && opts.call.toolUnproven !== true) || claims.viaEvent === undefined) return { ok: false, reason: "call_proof_invalid" };
-  if (claims.call_digest !== _callDigest(claims, opts.call)) return { ok: false, reason: "call_digest_mismatch" };
+  if (claims.callDigest !== _callDigest(claims, opts.call)) return { ok: false, reason: "call_digest_mismatch" };
 
   if (!(await opts.consumeJti(claims.jti, claims.exp))) return { ok: false, reason: "call_proof_replayed" };
 
@@ -281,7 +281,7 @@ export async function readCallProof(
 }
 
 /**
- * `call_digest` as the agent's proof under a v0.4 policy is made over (v0.4 §15.3): the mandate as `mandate`, or the
+ * `callDigest` as the agent's proof under a v0.4 policy is made over (v0.4 §15.3): the mandate as `mandate`, or the
  * policy; with the tool's `toolDigest`, or none for an unproven call.
  */
 function _callDigest(authority: { mandate?: string; policy?: string }, call: CallProofCall): string {
@@ -350,7 +350,7 @@ function _decode(token: unknown): { kid: string; claims: CallProofClaims; signin
   const p = _parts(token, CALL_PROOF_TYP);
   if (!p) return null;
   const c = p.claims;
-  if (!_strings(c, ["iss", "sub", "aud", "call_digest", "jti"])) return null;
+  if (!_strings(c, ["iss", "sub", "aud", "callDigest", "jti"])) return null;
   // §7.7 — the event that recorded the decision is `viaEvent`; `decision` is `allow` or `deny`, and no claim of it.
   if (!_strings(c, ["viaEvent"]) || "decision" in c) return null;
   if (c.verifier !== undefined && !_strings(c, ["verifier"])) return null;

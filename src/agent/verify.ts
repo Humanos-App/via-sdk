@@ -77,11 +77,11 @@ export interface PopCheckResult {
   reason?: AgentReasonCode;
   agent?: AgentEnv;
   boundKey?: BoundKey;
-  /** §16.6 — the `call_digest` the PoP bound, checked: the call's fingerprint a decision event records (§2). */
+  /** §16.6 — the `callDigest` the PoP bound, checked: the call's fingerprint a decision event records (§2). */
   callDigest?: string;
 }
 
-/** v0.4 §7.4, checks 6 to 8 — decode, select the bound key, verify the signature, `aud`, the nonce, `call_digest`. */
+/** v0.4 §7.4, checks 6 to 8 — decode, select the bound key, verify the signature, `aud`, the nonce, `callDigest`. */
 export async function verifyAgentBinding(input: PopCheckInput, deps: PopCheckDeps): Promise<PopCheckResult> {
   requireNonceCheck(deps ?? {});
   // A call under a policy says what it was made from: only an agent's change to its own keys names neither.
@@ -112,7 +112,7 @@ export async function verifyAgentBinding(input: PopCheckInput, deps: PopCheckDep
     : input.toolUnproven === true ? limitsUnprovenCallDigest(named, input.tool, input.params)
     : input.toolDigest !== undefined ? limitsCallDigest(named, input.tool, input.params, input.toolDigest)
     : callDigest(authority, input.tool, input.params);
-  if (d.payload.call_digest !== expected) {
+  if (d.payload.callDigest !== expected) {
     return { ok: false, reason: "call_digest_mismatch" }; // A6
   }
 

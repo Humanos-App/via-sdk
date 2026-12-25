@@ -68,7 +68,7 @@ describe("§16.16 the call proof", () => {
         aud: AUD,
         mandate: MANDATE,
         viaEvent: "urn:via:event:d1",
-        call_digest: limitsCallDigest({ mandate: MANDATE }, CALL.tool, CALL.params, "sha256-def"),
+        callDigest: limitsCallDigest({ mandate: MANDATE }, CALL.tool, CALL.params, "sha256-def"),
         iat: IAT,
         exp: IAT + CALL_PROOF_MAX_LIFETIME,
         jti: "j-1",
@@ -78,7 +78,7 @@ describe("§16.16 the call proof", () => {
 
   it("binds the policy in place of the mandate, with the digest of the version that decided (§21.4)", async () => {
     const r = await check(proof({ mandate: undefined, policy: POLICY, policyDigest: "sha256-v3" } as never));
-    expect(r.ok && r.claims.call_digest).toBe(limitsCallDigest({ policy: POLICY }, CALL.tool, CALL.params, "sha256-def"));
+    expect(r.ok && r.claims.callDigest).toBe(limitsCallDigest({ policy: POLICY }, CALL.tool, CALL.params, "sha256-def"));
     expect(r.ok && "mandate" in r.claims).toBe(false);
     expect(r.ok && r.claims.policyDigest).toBe("sha256-v3");
   });
@@ -162,11 +162,11 @@ describe("§16.16 the call proof", () => {
   it("covers the tool's definition under a v0.4 policy: the receiver checks the call with the digest of the definition it serves", async () => {
     const call = { ...CALL, toolDigest: "sha256-def" };
     const token = v04({ call });
-    const claims = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")) as { call_digest: string };
-    expect(claims.call_digest).toBe(limitsCallDigest({ mandate: MANDATE }, CALL.tool, CALL.params, "sha256-def"));
+    const claims = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")) as { callDigest: string };
+    expect(claims.callDigest).toBe(limitsCallDigest({ mandate: MANDATE }, CALL.tool, CALL.params, "sha256-def"));
     expect((await check(token, { call })).ok).toBe(true);
     const underPolicy = v04({ call, mandate: undefined, policy: "urn:via:policy:p1", policyDigest: "sha256-p" } as never);
-    expect(JSON.parse(Buffer.from(underPolicy.split(".")[1]!, "base64url").toString("utf8")).call_digest).toBe(
+    expect(JSON.parse(Buffer.from(underPolicy.split(".")[1]!, "base64url").toString("utf8")).callDigest).toBe(
       limitsCallDigest({ policy: "urn:via:policy:p1" }, CALL.tool, CALL.params, "sha256-def"),
     );
   });
@@ -175,7 +175,7 @@ describe("§16.16 the call proof", () => {
   it("covers a call that names no definition under a v0.4 policy with the hash that says so", async () => {
     const call = { ...BARE, toolUnproven: true as const };
     const token = v04({ call });
-    expect(JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")).call_digest).toBe(limitsUnprovenCallDigest({ mandate: MANDATE }, CALL.tool, CALL.params));
+    expect(JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")).callDigest).toBe(limitsUnprovenCallDigest({ mandate: MANDATE }, CALL.tool, CALL.params));
     expect((await check(token, { call })).ok).toBe(true);
     expect(await check(token, { call: CALL })).toEqual({ ok: false, reason: "call_digest_mismatch" });
   });

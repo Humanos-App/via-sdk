@@ -205,8 +205,8 @@ describe("§17 grantor binding (M5)", () => {
   });
 });
 
-describe("§17.4 — a step-up over a tool call co-signs the agent's own call_digest", () => {
-  it("the terms digest of { mandate, action, params } IS the PoP call_digest for the same call", async () => {
+describe("§17.4 — a step-up over a tool call co-signs the agent's own callDigest", () => {
+  it("the terms digest of { mandate, action, params } IS the PoP callDigest for the same call", async () => {
     const { callDigest } = await import("../src/agent/pop.js");
     const params = { tool: "slack_send_message", channel_id: "C0BVB1KBPG8", message: "ship it" };
     const digest = grantorTermsDigest({ purpose: "stepup", mandate: "urn:via:credential:m", tool: "slack_send_message", params });
