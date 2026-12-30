@@ -44,6 +44,7 @@
     "degradedFrom": { "@id": "via:degradedFrom" },
     "anchoredBy": { "@id": "via:anchoredBy", "@type": "@json" },
     "authorizedBy": { "@id": "via:authorizedBy", "@type": "@id" },
+    "recoveredBy": { "@id": "via:recoveredBy", "@type": "@id" },
     "predecessorId": { "@id": "via:predecessorId", "@type": "@id" },
     "runtime": { "@id": "via:runtime", "@type": "@json" },
     "evidence": { "@id": "via:evidence", "@type": "@json", "@protected": false },

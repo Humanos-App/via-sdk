@@ -112,7 +112,10 @@ export interface EventFields {
   attestationKind?: string;
   degradedFrom?: string;
   anchoredBy?: Record<string, unknown>;
+  /** v0.3 §16.5 — on a recovery's `KEY_ROTATED`: the organization that authorized it. */
   authorizedBy?: string;
+  /** v0.4 §15.8 (decided 2026-12-30) — on a recovery's `KEY_ROTATED`: the admin who acted for the organization, by their person DID. */
+  recoveredBy?: string;
   predecessorId?: string;
   runtime?: Record<string, unknown>;
   evidence?: Record<string, unknown>;
@@ -132,7 +135,10 @@ export interface EventFields {
   // ── v0.4 (2026-12-10) ──
   /** §15.2 — on `ACCEPT`: who approved and how, with a passkey's own assertion kept. Moved here from the mandate. */
   grantorBinding?: GrantorBinding;
-  /** §13.2 — on `POLICY_PUBLISHED` and the `APP_` kinds: the member's passkey result. Only with a passkey. */
+  /**
+   * §13.2 — on `POLICY_PUBLISHED` and the `APP_` kinds: the member's passkey result. Only with a passkey. v0.4 §15.8
+   * (decided 2026-12-30): on a recovery's `KEY_ROTATED` too, the admin's (`recoveredBy`).
+   */
   confirmation?: Confirmation;
   /** §15.8 — on a decision: the agent's `via-pop+jwt` as the call carried it, whenever one was received. */
   pop?: string;
@@ -222,6 +228,10 @@ function refuseUnlisted(event: EventType, fields: EventFields, issuer: string, c
     if (typeof credentialIssuer === "string" && (fields.reason === DRAFT_LAPSED) !== (issuer === credentialIssuer)) {
       throw new Error(`a CANCEL by the mandate's issuer says \`${DRAFT_LAPSED}\`, and only the issuer's does (v0.4 §15.8.1)`);
     }
+  }
+  // v0.4 §15.8 (decided 2026-12-30, #588) — a recovery names who made it: the organization, the admin, the admin's passkey.
+  if (event === "KEY_ROTATED" && fields.authorizedBy !== undefined && (typeof fields.recoveredBy !== "string" || !fields.recoveredBy.startsWith("did:") || !fields.confirmation)) {
+    throw new Error("a recovery's KEY_ROTATED names the admin who made it, `recoveredBy`, and their passkey's `confirmation` beside `authorizedBy` (v0.4 §15.8)");
   }
   if (event === "ACTOR_SUSPENDED" && !(ACTOR_SUSPENDED_REASONS as readonly string[]).includes(fields.reason ?? "")) {
     throw new Error(`an ACTOR_SUSPENDED says why: \`reason\` is one of ${ACTOR_SUSPENDED_REASONS.join(", ")} (v0.4 §15.8.1)`);

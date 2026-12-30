@@ -1355,13 +1355,15 @@ describe("§3.6 resolveSuccession — follow the pointer, or fail closed", () =>
 // §2.3 — a lost key is revoked first, then the organization moves the agent onto a new one.
 describe("recovery: a new key after the old one was revoked", () => {
   const ACME = "did:web:acme.example";
-  const recovered = (authorizedBy?: string, affiliated = true) => {
+  /** v0.4 §15.8 (decided 2026-12-30): the admin who made it, and their passkey's result. */
+  const MADE_BY = { recoveredBy: "did:web:humanos.tech:user:ana", confirmation: { cnf: { jkt: "pk" }, verifiedAt: "2026-12-30T09:00:00.000Z", termsDigest: "sha256-t", assertion: { authenticatorData: "a", clientDataJSON: "c", signature: "s" } } };
+  const recovered = (authorizedBy?: string, affiliated = true, madeBy: Record<string, unknown> = MADE_BY) => {
     const g = genesis();
     const events = [g];
     const last = () => events[events.length - 1]!;
     if (affiliated) events.push(evNamed("ACTOR_AFFILIATED", { operator: { organization: ACME } }, g, ACME));
     events.push(ev("KEY_REVOKED", { keyId: "k1" }, { prev: last() }));
-    events.push(ev("KEY_ROTATED", { predecessorId: "k1", keyId: "k2", publicKeyJwk: JWK, ...(authorizedBy ? { authorizedBy } : {}) }, { prev: last() }));
+    events.push(ev("KEY_ROTATED", { predecessorId: "k1", keyId: "k2", publicKeyJwk: JWK, ...(authorizedBy ? { authorizedBy, ...madeBy } : {}) }, { prev: last() }));
     return foldActorChain(events);
   };
 
@@ -1380,6 +1382,15 @@ describe("recovery: a new key after the old one was revoked", () => {
     ["the agent has no operator", ACME, false],
   ])("is refused when %s", (_case, by, affiliated) => {
     expect(recovered(by, affiliated)).toMatchObject({ ok: false, reason: "key_already_revoked" });
+  });
+
+  // @refusal v0.4 §15.8 (decided 2026-12-30, #588): a recovery names the admin who made it and their passkey's result.
+  it.each([
+    ["no admin", { confirmation: MADE_BY.confirmation }],
+    ["no passkey confirmation", { recoveredBy: MADE_BY.recoveredBy }],
+    ["an admin that is not a DID", { ...MADE_BY, recoveredBy: "Ana" }],
+  ])("is refused when it names %s", (_case, madeBy) => {
+    expect(recovered(ACME, true, madeBy)).toMatchObject({ ok: false, reason: "key_already_revoked" });
   });
 });
 

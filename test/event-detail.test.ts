@@ -260,6 +260,19 @@ describe("an event that ends or accepts a mandate says why, or who", () => {
     expect(() => buildEvent(input(event, over))).toThrow();
   });
 
+  // @refusal v0.4 §15.8 (decided 2026-12-30, #588): a recovery's KEY_ROTATED names who made it.
+  it("writes a recovery only with the admin who made it and their passkey's confirmation", () => {
+    const confirmation = { cnf: { jkt: "pk" }, verifiedAt: "2026-12-30T09:00:00.000Z", termsDigest: "sha256-t", assertion: { authenticatorData: "a", clientDataJSON: "c", signature: "s" } };
+    const rotation = { predecessorId: "did:web:humanos.tech:agent:a#key-1", keyId: "did:web:humanos.tech:agent:a#key-2", authorizedBy: "did:web:acme.example" };
+    const ana = "did:web:humanos.tech:user:ana";
+    expect(buildEvent(input("KEY_ROTATED", { ...rotation, recoveredBy: ana, confirmation })).credentialSubject).toMatchObject({ authorizedBy: "did:web:acme.example", recoveredBy: ana, confirmation });
+    expect(() => buildEvent(input("KEY_ROTATED", { ...rotation, confirmation }))).toThrow(/recoveredBy/);
+    expect(() => buildEvent(input("KEY_ROTATED", { ...rotation, recoveredBy: ana }))).toThrow(/confirmation/);
+    // An agent's own rotation is no recovery, and names none of them.
+    const { authorizedBy: _by, ...own } = rotation;
+    expect(buildEvent(input("KEY_ROTATED", own)).credentialSubject).not.toHaveProperty("recoveredBy");
+  });
+
   // v0.4 §15.8.1 (decided 2026-12-30): each `ACTOR_SUSPENDED` carries one of its kind's codes.
   it("builds an ACTOR_SUSPENDED with each listed reason", () => {
     expect([...ACTOR_SUSPENDED_REASONS]).toEqual(["fraud_suspected", "legal_hold", "key_compromised", "requested", "absorbed_suspended"]);

@@ -523,14 +523,16 @@ export function actorSummaryFloor(
  * `ACTOR_AFFILIATED` signed by another organization than its operator is accepted with `reason: "domain_changed"` and
  * `operator.previousOrganization` naming that operator, where it was refused; `previousOrganization` without that
  * reason, or the reason without it, is refused, `affiliation_invalid`; an `ACTOR_MERGED` or `ACTOR_RETIRED` saying
- * `domain_changed` off an organization's chain, carrying keys, or retiring into nobody, is refused, `merge_invalid`.
+ * `domain_changed` off an organization's chain, carrying keys, or retiring into nobody, is refused, `merge_invalid`;
+ * 29 = a recovery's `KEY_ROTATED` onto a revoked key names `recoveredBy` and `confirmation` beside `authorizedBy`
+ * (v0.4 §15.8, 2026-12-30): one without them is refused, `key_already_revoked`, where it was accepted.
  *
  * A stored record (a checkpoint) is only as current as the fold that wrote it. Seeding a fold from
  * one written by an older version would silently omit whatever the newer fold adds, so a
  * checkpointed read MUST seed only from a record written by this version and replay the whole
  * chain otherwise.
  */
-export const ACTOR_FOLD_VERSION = 28;
+export const ACTOR_FOLD_VERSION = 29;
 
 /** v0.4 §13.2 — an app as an organization's record holds it: the manifest version installed, and who took it. */
 export interface InstalledApp {
@@ -719,7 +721,10 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         if (!pred) return fail("key_unknown", i);
         // §2.3 — a recovery: the organization moves the agent onto a new key when the old one is lost, so the old
         // one may already be revoked. It stays revoked; only its succession is written. The one event on a revoked key.
-        const recovery = typeof detail.authorizedBy === "string" && detail.authorizedBy === subject.operator?.organization;
+        // v0.4 §15.8 (decided 2026-12-30, #588): it names who made it — `authorizedBy`, the organization, `recoveredBy`,
+        // the admin who acted for it, and `confirmation`, the admin's passkey result. Without the three it is no recovery.
+        const confirmed = detail.confirmation !== null && typeof detail.confirmation === "object" && !Array.isArray(detail.confirmation);
+        const recovery = typeof detail.authorizedBy === "string" && detail.authorizedBy === subject.operator?.organization && typeof detail.recoveredBy === "string" && detail.recoveredBy.startsWith("did:") && confirmed;
         if (pred.status === "revoked" && !recovery) return fail("key_already_revoked", i);
         // §2.3: a key is rotated once — overwriting `rotatedTo` would strand the first successor.
         if (pred.rotatedTo) return fail("key_already_rotated", i);
