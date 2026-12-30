@@ -186,8 +186,8 @@ export interface LimitsCallResult {
   madeFor?: { session?: string; person?: string };
   /** §15.8 — on a decision under a mandate: what the reviewer did, `{ id, version, verdict }`. */
   review?: Review;
-  /** v0.3 §18.5 — with `accreditation_revoked`: why. */
-  revocationReason?: AccreditationRevocationReason;
+  /** §15.8 — with `accreditation_revoked`: the operator's `accreditation.withdrawal` as its record holds it (v0.3's `revocationReason`). */
+  withdrawal?: { reason: AccreditationRevocationReason };
   /** §15.7.2 — `true` when the agent proved no definition of the tool: decided against the one on record. */
   toolUnproven?: true;
   /** §15.8 — the affiliation the agent's standing came through, on every result whose proof held. */
@@ -316,7 +316,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
     ...(d.detail ? { detail: d.detail } : {}),
     context: deps.context ?? NO_LAYER_CONTEXT,
     ...(madeFor ? { madeFor } : {}),
-    ...(revocationReason ? { revocationReason } : {}),
+    ...(revocationReason ? { withdrawal: { reason: revocationReason } } : {}),
     ...notProven,
     ...standing,
   });
@@ -383,6 +383,8 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   // §15.2 — the reviewer reads the call against the words. Where it gives no answer, the call is decided without it.
   const answer = deps.review ? await deps.review({ description: limits.description, tool: req.tool, params: req.params, mandate: urn }) : undefined;
   const settled = settleReview(answer, { enforces: deps.reviewEnforces !== false, required: decided.reviewerRequired === true });
-  const part = { ...told(decided), agent, review: settled.review };
+  // §15.8 (decided 2026-12-30) — `review` is written whenever the reviewer was asked, and left out when it was not:
+  // with no reviewer wired nobody was asked; one asked that gave no answer is `unavailable`.
+  const part = { ...told(decided), agent, ...(deps.review ? { review: settled.review } : {}) };
   return settled.ok ? onMandate("allow", part) : refuse(settled.reason, part);
 }

@@ -170,7 +170,7 @@ describe("an agent that proves no definition (§15.7.2)", () => {
 
   it("records `toolUnproven: true` on the decision's event, and no digest of a definition", async () => {
     const result = await callUnproven(unproven());
-    const ev = buildLimitsVerificationEvent({ result, tool: TOOL, toolDigest: "", issuer: ORG, popNonceRef: "n-1" }, { privateKey: HUMANOS.privateKey, verificationMethod: "did:web:humanos.tech#key-1" });
+    const ev = buildLimitsVerificationEvent({ result, tool: TOOL, toolDigest: "", issuer: ORG, pop: "eyJ.pop" }, { privateKey: HUMANOS.privateKey, verificationMethod: "did:web:humanos.tech#key-1" });
     expect(ev.specVersion).toBe("0.4");
     expect(ev.credentialSubject).toMatchObject({ event: "VERIFICATION_APPROVED", toolUnproven: true, agent: { assurance: "device", binding: "custodial" } });
     // §15.11 — a flag is `true` or absent: none of the draft's `false` flags, and no digest where none was proven.

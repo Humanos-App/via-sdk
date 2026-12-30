@@ -18,11 +18,16 @@ import { viaTime } from "../limits/format.js";
  * made the call (`agent { keyId, assurance, binding, root, verifiedAt }`) and the operator's standing
  * (`accreditation { level, method, registrar, verifiedAt }`). It carries no `enforcement`: a §15.2 mandate has one kind.
  *
- * A refusal before the agent's proof held (`agent_not_bound`, `pop_invalid`, `pop_replayed`, a call that named no
- * definition, an agent that may not act) is recorded too: its result names no rung, so the event says
- * `callerUnproven: true` and claims none — no `agent`, no `accreditation`, no proof's hash. Only what the call
- * presented is on it: the tool, the digest it named when it named one, its inputs, its nonce when the proof carried
- * one. An approval always names its rung: one without is refused here. Both flags are `true` or absent (§15.11).
+ * A refusal before the agent's proof held (`agent_not_bound`, `pop_invalid`, `pop_replayed`, an agent that may not
+ * act) is recorded too: its result names no rung, so the event says `callerUnproven: true` and claims none — no
+ * `agent`, no `accreditation`, no `operator`, no proof's hash. Only what the call presented is on it: the tool, the
+ * digest it named when it named one, its inputs, its `pop` when one was received. An approval always names its rung:
+ * one without is refused here. Both flags are `true` or absent (§15.11).
+ *
+ * v0.4 §15.8, §15.9 (decided 2026-12-30): no `popNonceRef` — the `pop`, kept whole, carries its nonce, and a decision
+ * whose proof held keeps it; `policyDigest` is required; `review` is written only where the reviewer was asked;
+ * `context` holds what the rules read and the entry the call came from (`conversation`, `seq`, `entry`); and on
+ * `accreditation_revoked`, the operator's `accreditation.withdrawal`.
  */
 export function buildLimitsVerificationEvent(
   input: {
@@ -35,15 +40,16 @@ export function buildLimitsVerificationEvent(
     params?: Record<string, unknown>;
     /** The verifier's DID — the signer, so the event's `issuer` (v0.3 §2). */
     issuer: string;
-    /** v0.4 §14.8 — the entry of the model call that proposed this one, where Humanos matched it. */
-    contextEntry?: { conversation: string; seq: number };
-    /** The nonce the call's proof carried; absent only where the proof did not hold and carried none that reads. */
-    popNonceRef?: string;
+    /**
+     * v0.4 §14.8, §15.8 — the entry of the model call that proposed this one, where Humanos matched it or the guard
+     * sent it: written inside the record's `context`, beside what the rules read. `entry` names the entry.
+     */
+    contextEntry?: { conversation: string; seq: number; entry?: string };
     targetVerifier?: string;
     previousEventDigest?: string | null;
     eventId?: string;
     validFrom?: string;
-    /** §15.8 — the agent's `via-pop+jwt` as the call carried it, kept whenever one was received. */
+    /** §15.8, §15.9 — the agent's `via-pop+jwt` as the call carried it, kept whole whenever one was received. Required where the proof held. */
     pop?: string;
     /** §13.2 — on a call Humanos served: the app that served it, and its version's digest. */
     app?: string;
@@ -58,12 +64,14 @@ export function buildLimitsVerificationEvent(
   } & Pick<EventFields, "client">,
   signer: EventSigner,
 ): ViaEvent {
-  const { result, tool, toolDigest, params, popNonceRef, previousEventDigest, keyId, accreditation, ...rest } = input;
+  const { result, tool, toolDigest, params, previousEventDigest, keyId, accreditation, contextEntry, pop, ...rest } = input;
   const agent = result.agent;
   if (!agent && result.decision !== "deny") {
     throw new TypeError("VIA: an approval's event records the rung that acted; this result names none (v0.3 §16.9)");
   }
-  if (agent && !popNonceRef) throw new TypeError("VIA: a decision whose proof held records the proof's nonce (v0.3 §16.9)");
+  if (agent && !pop) throw new TypeError("VIA: a decision whose proof held keeps the proof whole, `pop` (v0.4 §15.9)");
+  if (typeof result.policyDigest !== "string" || !result.policyDigest) throw new TypeError("VIA: every decision names the policy version that decided it, `policyDigest` (v0.4 §15.8)");
+  if (contextEntry && !result.context) throw new TypeError("VIA: a call's entry is recorded inside its `context`, which this result does not carry (v0.4 §15.8)");
   const policy = result.credentialId ? undefined : { id: result.policy!, agentDid: result.agentDid! };
   const key = keyId ?? agent?.keyId;
   // What was verified, and so only where the proof held: the key and its rung, the operator's standing, the proof's hash.
@@ -76,13 +84,16 @@ export function buildLimitsVerificationEvent(
           ...(agent.root ? { root: agent.root } : {}),
           ...(agent.verifiedAt ? { verifiedAt: agent.verifiedAt } : {}),
         },
-        ...(accreditation
+        ...(accreditation || result.withdrawal
           ? {
               accreditation: {
-                level: accreditation.level,
-                ...(accreditation.method ? { method: accreditation.method } : {}),
-                ...(accreditation.registrar ? { registrar: accreditation.registrar } : {}),
-                ...(accreditation.verifiedAt !== undefined ? { verifiedAt: viaTime(accreditation.verifiedAt) } : {}),
+                // A withdrawal is recorded at `unverified`, the level its claim must carry (§18.2).
+                level: result.withdrawal ? "unverified" : accreditation!.level,
+                ...(accreditation?.method && !result.withdrawal ? { method: accreditation.method } : {}),
+                ...(accreditation?.registrar ? { registrar: accreditation.registrar } : {}),
+                ...(accreditation?.verifiedAt !== undefined && !result.withdrawal ? { verifiedAt: viaTime(accreditation.verifiedAt) } : {}),
+                // §15.8 (decided 2026-12-30) — on `accreditation_revoked`, the operator's withdrawal as its record holds it.
+                ...(result.withdrawal ? { withdrawal: { reason: result.withdrawal.reason } } : {}),
               },
             }
           : {}),
@@ -112,12 +123,11 @@ export function buildLimitsVerificationEvent(
     // §15.8 (decided 2026-12-30, R1-3) — an input's name can itself be personal data: left out with `params`.
     ...(result.input && params ? { input: result.input } : {}),
     ...(result.detail ? { detail: result.detail } : {}),
-    ...(result.context ? { context: { ...result.context } } : {}),
+    ...(result.context ? { context: { ...result.context, ...(contextEntry ? { conversation: contextEntry.conversation, seq: contextEntry.seq, ...(contextEntry.entry ? { entry: contextEntry.entry } : {}) } : {}) } } : {}),
     ...(result.madeFor ? { madeFor: { ...result.madeFor } } : {}),
-    ...(result.revocationReason ? { revocationReason: result.revocationReason } : {}),
     ...(result.toolUnproven === true ? { toolUnproven: true as const } : {}),
+    ...(pop ? { pop } : {}),
     ...proven,
-    ...(popNonceRef ? { popNonceRef } : {}),
   });
   return signEvent(ev, signer);
 }

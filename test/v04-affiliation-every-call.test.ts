@@ -63,7 +63,7 @@ describe("an affiliation on every call (v0.4 §15.11)", () => {
   it("allows a call by an affiliated agent, and names the affiliation relied on", async () => {
     const result = await call(deps());
     expect(result).toMatchObject({ decision: "allow", operator: AFFILIATION });
-    const ev = buildLimitsVerificationEvent({ result, tool: TOOL, toolDigest: toolDefinitionDigest(LIST), issuer: ORG, popNonceRef: "n-1" }, signer());
+    const ev = buildLimitsVerificationEvent({ result, tool: TOOL, toolDigest: toolDefinitionDigest(LIST), issuer: ORG, pop: "eyJ.pop" }, signer());
     expect(ev.credentialSubject.operator).toEqual(AFFILIATION);
     expect(ev.credentialSubject).not.toHaveProperty("affiliationRef");
   });

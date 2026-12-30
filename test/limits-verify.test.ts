@@ -197,9 +197,10 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     expect(r).toMatchObject({ decision: "deny", reason: "mandate_not_found", policy: POLICY_URN });
   });
 
-  it("allows a call within both limits on the mandate's chain, and says the reviewer gave no answer", async () => {
+  it("allows a call within both limits on the mandate's chain, and writes no `review` where no reviewer was asked", async () => {
     const r = await underMandate({ amount: 100 });
-    expect(r).toMatchObject({ decision: "allow", credentialId: mandate.id, review: { verdict: "unavailable" }, callDigest: limitsCallDigest({ mandate: mandate.id }, TOOL, { amount: 100 }, held(TOOL)) });
+    expect(r).not.toHaveProperty("review");
+    expect(r).toMatchObject({ decision: "allow", credentialId: mandate.id, callDigest: limitsCallDigest({ mandate: mandate.id }, TOOL, { amount: 100 }, held(TOOL)) });
     expect(r.evaluations).toEqual([
       { in: "policy", tool: TOOL, expression: '"amount" in params && params.amount <= 5000.0', passed: true },
       { in: "mandate", tool: TOOL, expression: '"amount" in params && params.amount <= 120.0', passed: true },
@@ -276,7 +277,7 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     const past = { loadMandate: () => ({ mandate, record: { status: "ACTIVE" as const, validUntil: "2026-06-01T00:00:00.000Z" }, candidates: [keyOf(supportKey)] }) };
     const result = await underMandate({ amount: 100 }, past);
     expect(result).toMatchObject({ decision: "deny", reason: "credential_expired", agent: { assurance: "device" }, operator: AFFILIATION });
-    const ev = buildLimitsVerificationEvent({ result, tool: TOOL, toolDigest: held(TOOL), issuer: VERIFIER, popNonceRef: "n-1" }, { privateKey: HUMANOS.privateKey, verificationMethod: HUMANOS_VM });
+    const ev = buildLimitsVerificationEvent({ result, tool: TOOL, toolDigest: held(TOOL), issuer: VERIFIER, pop: "eyJ.pop" }, { privateKey: HUMANOS.privateKey, verificationMethod: HUMANOS_VM });
     expect(ev.credentialSubject).not.toHaveProperty("callerUnproven");
     expect(ev.credentialSubject).toMatchObject({ agent: { assurance: "device" }, operator: AFFILIATION });
   });
@@ -344,7 +345,7 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     // §15.8 (decided 2026-12-30): refused after its proof, over the call's form without `toolDigest`, and recorded
     // `toolUnproven: true`; the caller was proven, so the record claims its rung and is never `callerUnproven`.
     expect(none).toMatchObject({ toolUnproven: true, agent: { assurance: "device" }, callDigest: callDigest(mandate.id, TOOL, params) });
-    const ev = buildLimitsVerificationEvent({ result: none, tool: TOOL, toolDigest: "", params, issuer: VERIFIER, popNonceRef: "n-1" }, { privateKey: HUMANOS.privateKey, verificationMethod: HUMANOS_VM });
+    const ev = buildLimitsVerificationEvent({ result: none, tool: TOOL, toolDigest: "", params, issuer: VERIFIER, pop: "eyJ.pop" }, { privateKey: HUMANOS.privateKey, verificationMethod: HUMANOS_VM });
     expect(ev.credentialSubject).toMatchObject({ reason: "tool_changed", toolUnproven: true, agent: { assurance: "device" } });
     expect(ev.credentialSubject).not.toHaveProperty("callerUnproven");
     // The proof signs the digest: one signed over the old definition does not carry a call that claims the new one.
@@ -436,8 +437,12 @@ describe("the reviewer over a call (§15.2)", () => {
   it("decides without it when it gives no answer or does not enforce yet", async () => {
     expect(await underMandate({ amount: 100 }, { review: reviewer("unavailable") })).toMatchObject({ decision: "allow", review: { verdict: "unavailable" } });
     const none = await underMandate({ amount: 100 });
-    // No reviewer answered: the record names none, and writes no `null` for it.
-    expect(none.review).toEqual({ verdict: "unavailable" });
+    // §15.8 (decided 2026-12-30): `review` is written whenever the reviewer was asked, and only then. With none wired
+    // nobody was asked, so the result and its record carry no `review` (it used to say `unavailable`).
+    expect(none).toMatchObject({ decision: "allow" });
+    expect(none).not.toHaveProperty("review");
+    const ev = buildLimitsVerificationEvent({ result: none, tool: TOOL, toolDigest: held(TOOL), issuer: VERIFIER, pop: "eyJ.pop" }, { privateKey: HUMANOS.privateKey, verificationMethod: HUMANOS_VM });
+    expect(ev.credentialSubject).not.toHaveProperty("review");
     expect(await underMandate({ amount: 100 }, { review: reviewer("not_entailed"), reviewEnforces: false })).toMatchObject({ decision: "allow", review: { id: "reys", verdict: "not_enforcing" } });
     expect(await underMandate({ amount: 100 }, { review: reviewer("entailed"), reviewEnforces: false })).toMatchObject({ decision: "allow", review: { verdict: "agreed" } });
   });
@@ -453,7 +458,9 @@ describe("the reviewer over a call (§15.2)", () => {
   it("holds a tool marked `reviewer: required` to the reviewer's agreement", async () => {
     const required = { policy: versionOf(policyOf({ reviewerRequired: true })) };
     expect(await underMandate({ amount: 100 }, { ...required, review: reviewer("entailed") })).toMatchObject({ decision: "allow", review: { verdict: "agreed" } });
-    expect(await underMandate({ amount: 100 }, required)).toMatchObject({ decision: "deny", reason: "reviewer_unavailable", review: { verdict: "unavailable" } });
+    const unasked = await underMandate({ amount: 100 }, required);
+    expect(unasked).toMatchObject({ decision: "deny", reason: "reviewer_unavailable" });
+    expect(unasked).not.toHaveProperty("review");
     expect(await underMandate({ amount: 100 }, { ...required, review: reviewer("unavailable") })).toMatchObject({ decision: "deny", reason: "reviewer_unavailable" });
     // Not enforcing elsewhere, it still enforces here.
     expect(await underMandate({ amount: 100 }, { ...required, review: reviewer("not_entailed"), reviewEnforces: false })).toMatchObject({ decision: "deny", reason: "semantic_denied" });
@@ -471,7 +478,7 @@ describe("the reviewer over a call (§15.2)", () => {
 describe("the decision's signed event (§15.8)", () => {
   const signer = () => ({ privateKey: HUMANOS.privateKey, verificationMethod: HUMANOS_VM });
   const record = (result: Awaited<ReturnType<typeof underMandate>>, params: Record<string, unknown>) =>
-    buildLimitsVerificationEvent({ result, tool: TOOL, toolDigest: held(TOOL), params, issuer: VERIFIER, popNonceRef: "n-1" }, signer());
+    buildLimitsVerificationEvent({ result, tool: TOOL, toolDigest: held(TOOL), params, issuer: VERIFIER, pop: "eyJ.pop" }, signer());
 
   // @invariant §15.8: the event is marked 0.4 and written in the names a rule reads: each rule that ran with its own
   // CEL, what the reviewer did, the tool and its definition's digest, the call's inputs, the key that made the call.
@@ -505,7 +512,7 @@ describe("the decision's signed event (§15.8)", () => {
   it("names the key that made the call and the operator's accreditation, as objects", async () => {
     const result = await underPolicy("stripe/list_refunds", { limit: 5 });
     const ev = buildLimitsVerificationEvent(
-      { result, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), params: { limit: 5 }, issuer: VERIFIER, popNonceRef: "n-1", keyId: `${SUPPORT}#key-1`, accreditation: { level: "verified", method: "kyb_registry", registrar: "did:web:registrar.example" } },
+      { result, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), params: { limit: 5 }, issuer: VERIFIER, pop: "eyJ.pop", keyId: `${SUPPORT}#key-1`, accreditation: { level: "verified", method: "kyb_registry", registrar: "did:web:registrar.example" } },
       signer(),
     );
     expect((await verifyEvent(ev, async () => HUMANOS.publicKey)).valid).toBe(true);
@@ -513,13 +520,13 @@ describe("the decision's signed event (§15.8)", () => {
     expect(ev.credentialSubject.accreditation).toEqual({ level: "verified", method: "kyb_registry", registrar: "did:web:registrar.example" });
     // 7.5 (decided 2026-12-21, Q15): `verifiedAt` is recorded too, as text, so a rule on it can be run again from the record.
     const dated = buildLimitsVerificationEvent(
-      { result, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), params: { limit: 5 }, issuer: VERIFIER, popNonceRef: "n-1", accreditation: { level: "verified", method: "kyb_registry", verifiedAt: Date.parse("2026-07-08T11:00:00.000Z") } },
+      { result, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), params: { limit: 5 }, issuer: VERIFIER, pop: "eyJ.pop", accreditation: { level: "verified", method: "kyb_registry", verifiedAt: Date.parse("2026-07-08T11:00:00.000Z") } },
       signer(),
     );
     expect(dated.credentialSubject.accreditation).toEqual({ level: "verified", method: "kyb_registry", verifiedAt: "2026-07-08T11:00:00.000Z" });
     // A key with a root names it; nothing is written `null` for one without.
     const rooted = buildLimitsVerificationEvent(
-      { result: { ...result, agent: { ...result.agent!, assurance: "hardware", binding: "attested", root: "aws_nitro" } }, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), issuer: VERIFIER, popNonceRef: "n-1" },
+      { result: { ...result, agent: { ...result.agent!, assurance: "hardware", binding: "attested", root: "aws_nitro" } }, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), issuer: VERIFIER, pop: "eyJ.pop" },
       signer(),
     );
     expect(rooted.credentialSubject.agent).toMatchObject({ assurance: "hardware", binding: "attested", root: "aws_nitro" });
@@ -533,7 +540,7 @@ describe("the decision's signed event (§15.8)", () => {
       { agentDid: SUPPORT, policy: POLICY_URN, pop: await popFor(limitsCallDigest({ policy: POLICY_URN }, "crm/update", {}, digest)), tool: "crm/update", params: {}, toolDigest: digest },
       deps({ policy: versionOf({ ...policyOf(), default: "allow" }) }),
     );
-    const ev = buildLimitsVerificationEvent({ result, tool: "crm/update", toolDigest: digest, params: {}, issuer: VERIFIER, popNonceRef: "n-1" }, signer());
+    const ev = buildLimitsVerificationEvent({ result, tool: "crm/update", toolDigest: digest, params: {}, issuer: VERIFIER, pop: "eyJ.pop" }, signer());
     expect(ev.credentialSubject).toMatchObject({ event: "VERIFICATION_APPROVED", tool: "crm/update", unset: true, evaluations: [] });
   });
 
@@ -577,10 +584,12 @@ describe("the decision's signed event (§15.8)", () => {
     if (call.toolDigest !== "h") expect(ev.credentialSubject).not.toHaveProperty("toolDigest");
   });
 
-  it("keeps the nonce a failed proof carried, as what the call presented", async () => {
+  // §15.8, §15.9 (decided 2026-12-30): no `popNonceRef`; the `pop`, kept whole, carries its nonce, whenever one was received.
+  it("keeps the proof a failed call presented, whole, and never its nonce alone", async () => {
     const none = await verifyLimitsCall({ agentDid: SUPPORT, policy: POLICY_URN, pop: "x", tool: TOOL, params: {} } as never, deps());
-    const ev = buildLimitsVerificationEvent({ result: none, tool: TOOL, toolDigest: "", issuer: VERIFIER, popNonceRef: "n-9" }, signer());
-    expect(ev.credentialSubject).toMatchObject({ callerUnproven: true, popNonceRef: "n-9" });
+    const ev = buildLimitsVerificationEvent({ result: none, tool: TOOL, toolDigest: "", issuer: VERIFIER, pop: "x" }, signer());
+    expect(ev.credentialSubject).toMatchObject({ callerUnproven: true, pop: "x" });
+    expect(ev.credentialSubject).not.toHaveProperty("popNonceRef");
   });
 
   it("says nothing of the proof on a decision whose proof held", async () => {
@@ -590,11 +599,15 @@ describe("the decision's signed event (§15.8)", () => {
   });
 
   // @refusal
-  it("refuses to record an approval that names no rung, or a held proof with no nonce", async () => {
+  it("refuses to record an approval that names no rung, a held proof not kept, or a decision with no policy version", async () => {
     const decided = await underPolicy(TOOL, { amount: 100 });
     const approval = { ...decided, decision: "allow" as const, agent: undefined };
     expect(() => buildLimitsVerificationEvent({ result: approval, tool: TOOL, toolDigest: held(TOOL), issuer: VERIFIER }, signer())).toThrow(/names none/);
-    expect(() => buildLimitsVerificationEvent({ result: decided, tool: TOOL, toolDigest: held(TOOL), issuer: VERIFIER }, signer())).toThrow(/proof's nonce/);
+    expect(() => buildLimitsVerificationEvent({ result: decided, tool: TOOL, toolDigest: held(TOOL), issuer: VERIFIER }, signer())).toThrow(/keeps the proof whole/);
+    // §15.8 (decided 2026-12-30): `policyDigest` is required on every decision.
+    for (const policyDigest of ["", undefined]) {
+      expect(() => buildLimitsVerificationEvent({ result: { ...decided, policyDigest: policyDigest as never }, tool: TOOL, toolDigest: held(TOOL), issuer: VERIFIER, pop: "eyJ.pop" }, signer())).toThrow(/policyDigest/);
+    }
   });
 });
 
@@ -714,10 +727,41 @@ describe("what a decision and an outcome keep (§15.8, §13.3)", () => {
     const params = { limit: 5 };
     const result = await underPolicy("stripe/list_refunds", params);
     const ev = buildLimitsVerificationEvent(
-      { result, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), params, issuer: VERIFIER, popNonceRef: "n-1", pop: "eyJ.agent.token", app: "urn:via:app:stripe", digestSRI: "sha256-app-3" },
+      { result, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), params, issuer: VERIFIER, pop: "eyJ.agent.token", app: "urn:via:app:stripe", digestSRI: "sha256-app-3" },
       { privateKey: HUMANOS.privateKey, verificationMethod: HUMANOS_VM },
     );
     expect(ev.credentialSubject).toMatchObject({ event: "VERIFICATION_APPROVED", pop: "eyJ.agent.token", app: "urn:via:app:stripe", digestSRI: "sha256-app-3", params });
+  });
+
+  // §15.8 (decided 2026-12-30): `context { route, conversation, seq, entry }` — the entry the call came from is
+  // written inside `context`, beside what the rules read, never as a field of its own.
+  it("writes the call's entry inside its `context`", async () => {
+    const params = { limit: 5 };
+    const layer = { mode: "hosted" as const, modelProposed: true, filled: {}, route: "gateway" as const };
+    const result = await underPolicy("stripe/list_refunds", params, { context: layer });
+    const ev = buildLimitsVerificationEvent(
+      { result, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), params, issuer: VERIFIER, pop: "eyJ.pop", contextEntry: { conversation: "conv-1", seq: 2, entry: "sha256-entry-2" } },
+      { privateKey: HUMANOS.privateKey, verificationMethod: HUMANOS_VM },
+    );
+    expect(ev.credentialSubject.context).toEqual({ ...layer, conversation: "conv-1", seq: 2, entry: "sha256-entry-2" });
+    expect(ev.credentialSubject).not.toHaveProperty("contextEntry");
+  });
+
+  // §15.8 (decided 2026-12-30): a refusal `accreditation_revoked` carries the operator's `accreditation.withdrawal`
+  // as its record holds it, in place of v0.3's `revocationReason`.
+  it("records an operator's withdrawal inside `accreditation`, never as `revocationReason`", async () => {
+    const params = { limit: 5 };
+    const loadAccreditation = () => ({ denied: true as const, reason: "accreditation_revoked", revocationReason: "struck_off" as const });
+    const reading = { ...policyOf(), rules: [buildRule([{ left: "accreditation.level", op: ">=", value: "verified" }])] };
+    const result = await underPolicy("stripe/list_refunds", params, { loadAccreditation, policy: versionOf(reading) });
+    expect(result).toMatchObject({ decision: "deny", reason: "accreditation_revoked", withdrawal: { reason: "struck_off" } });
+    expect(result).not.toHaveProperty("revocationReason");
+    const ev = buildLimitsVerificationEvent(
+      { result, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), params, issuer: VERIFIER, pop: "eyJ.pop" },
+      { privateKey: HUMANOS.privateKey, verificationMethod: HUMANOS_VM },
+    );
+    expect(ev.credentialSubject.accreditation).toEqual({ level: "unverified", withdrawal: { reason: "struck_off" } });
+    expect(ev.credentialSubject).not.toHaveProperty("revocationReason");
   });
 
   // §15.8 (2026-12-18): the outcome of a call decided under a v0.4 policy names its decision's event in `viaEvent`.
@@ -755,7 +799,7 @@ describe("a key whose evidence is older than the issuer's window (§15.11)", () 
   it("is read as `pop` / `self` once stale: in the rules, in the answer and on the record", async () => {
     const stale = await list({ candidates: [hardware(now.getTime() - 31 * DAY)], attestationWindowMs: 30 * DAY });
     expect(stale).toMatchObject({ decision: "deny", reason: "agent_assurance_insufficient", agent: { assurance: "pop", binding: "self" } });
-    const ev = buildLimitsVerificationEvent({ result: stale, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), issuer: VERIFIER, popNonceRef: "n-1" }, { privateKey: HUMANOS.privateKey, verificationMethod: HUMANOS_VM });
+    const ev = buildLimitsVerificationEvent({ result: stale, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), issuer: VERIFIER, pop: "eyJ.pop" }, { privateKey: HUMANOS.privateKey, verificationMethod: HUMANOS_VM });
     expect(ev.credentialSubject.agent).toMatchObject({ assurance: "pop", binding: "self", verifiedAt: new Date(now.getTime() - 31 * DAY).toISOString() });
     // The helper is the same reading, on its own.
     expect(effectiveRung(hardware(now.getTime() - 31 * DAY), now, 30 * DAY)).toEqual({ assurance: "pop", binding: "self" });

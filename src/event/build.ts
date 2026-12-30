@@ -78,14 +78,13 @@ export interface EventFields {
   /** In words, where a code alone would mislead: a `tool_changed` for a call that named no definition. */
   detail?: string;
   /**
-   * v0.4 §14.8 — the call's context, as Humanos established it: `{ mode, proposed, filled }`, the kinds filled into
-   * the call by parameter, never the values.
+   * v0.4 §14.8, §15.8 — the call's context, as Humanos established it: what the rules read (`mode`, `modelProposed`,
+   * `filled` — the kinds filled into the call by parameter, never the values — and `route`), and the entry the call
+   * came from (`conversation`, `seq`, `entry`). v0.4's earlier `contextEntry` is inside it (decided 2026-12-30).
    */
   context?: Record<string, unknown>;
   /** v0.4 §15.5.1 — whom the call was made for: the session's id, and the person by their DID or their address's digest. */
   madeFor?: { session?: string; person?: string };
-  /** v0.4 §14.8 — the entry of the model call that proposed this one: its conversation and its `seq`. */
-  contextEntry?: { conversation: string; seq: number };
   // ── about an organization's policy (`POLICY_PUBLISHED`, §21.2) ──
   policy?: string;
   version?: number;
@@ -97,10 +96,8 @@ export interface EventFields {
   specVersion?: "0.4";
   /** v0.4 §15.8 — on a `"0.4"` decision only: the key that made the call and how it was graded. */
   agent?: { keyId?: string; assurance: string; binding: string; root?: string; verifiedAt?: string };
-  /** §15.7.2 — `true` when the call named no definition of the tool, its agent being a host that proves none. `true` or absent. */
+  /** §15.3, §15.7.2 — `true` when the call named no definition of the tool. `true` or absent. */
   toolUnproven?: true;
-  /** §7.5 — the challenge's nonce the proof answered. */
-  popNonceRef?: string;
   // ── about an actor ──
   actorType?: string;
   keyId?: string;
