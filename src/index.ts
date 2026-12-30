@@ -106,13 +106,12 @@ export {
   MEDIA_TYPE_PATTERN,
   stampMandate,
   verifyStamp,
-  unsupportedCriticalExtension,
   type BuildEvidenceInput,
   type StampSigner,
   type ResolvePublicKey,
 } from "./mandate/build.js";
 // §20 — the mandate description
-export type { DescriptionAuthor, MandateDescription, MandateInitiator } from "./types.js";
+export type { DescriptionAuthor, MandateDescription } from "./types.js";
 export {
   DESCRIPTION_MAX_LENGTH,
   validateDescription,

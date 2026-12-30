@@ -319,6 +319,17 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     expect(await underMandate({ amount: 100 }, held, signed)).toMatchObject({ decision: "deny", reason: "consent_invalid" });
   });
 
+  // @refusal §15.9, §15.7.3 (decided 2026-12-30): `extensions` and `criticalExtensions` are gone, and an unknown field
+  // that limits is refused; v0.3's `extension_unsupported` is not answered.
+  it.each([["criticalExtensions", ["x-geo"]], ["extensions", { "x-geo": { region: "eu" } }]])("refuses a mandate signed with `%s` as `consent_invalid`", async (field, value) => {
+    const extended = structuredClone(mandate);
+    delete (extended as { proof?: unknown }).proof;
+    (extended.credentialSubject.mandate as unknown as Record<string, unknown>)[field] = value;
+    const signed = sign(extended);
+    const held = { loadMandate: () => ({ mandate: signed, record: { status: "ACTIVE" as const }, candidates: [keyOf(supportKey)] }) };
+    expect(await underMandate({ amount: 100 }, held, signed)).toMatchObject({ decision: "deny", reason: "consent_invalid" });
+  });
+
   it("refuses a mandate marked 0.4 that does not carry its limits as `consent_invalid`", async () => {
     const hollow = structuredClone(mandate);
     delete hollow.credentialSubject.mandate.tools;

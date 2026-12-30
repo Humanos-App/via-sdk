@@ -3,18 +3,6 @@ import { computeSRI } from "../crypto/digest.js";
 import { createDataIntegrityProof, verifyDataIntegrityProof } from "../crypto/proof.js";
 import { type EvidenceEntry, type ViaMandateCredential } from "../types.js";
 
-/**
- * §19.2 — the first critical extension a verifier does not implement, or null. A verifier that meets
- * one denies (`extension_unsupported`) before any rule or reviewer runs: ignoring it is exactly the
- * failure a critical extension exists to prevent.
- */
-export function unsupportedCriticalExtension(
-  mandate: { criticalExtensions?: string[] },
-  implemented: ReadonlySet<string>,
-): string | null {
-  return (mandate.criticalExtensions ?? []).find((name) => !implemented.has(name)) ?? null;
-}
-
 export interface BuildEvidenceInput {
   id?: string;
   type?: string[];

@@ -99,9 +99,10 @@ describe("a consent's description (§20)", () => {
     expect(() => buildConsentMandate(consentInput({ description: words({ text: " " }) }))).toThrow(/description_empty/);
   });
 
-  it("carries the initiator into the signed body", () => {
-    const m = buildConsentMandate(consentInput({ initiator: { actor: AGENT, role: "execution", at: "2026-09-22T10:01:37.220Z" } }));
-    expect(m.credentialSubject.mandate.initiator).toMatchObject({ actor: AGENT, role: "execution" });
+  // v0.4 §15.9 (decided 2026-12-30): `initiator` is gone; `description.proposedBy` names who drafted the words.
+  it("writes no initiator into the signed body", () => {
+    const m = buildConsentMandate(consentInput({ initiator: { actor: AGENT, role: "execution", at: "2026-09-22T10:01:37.220Z" } } as never));
+    expect(m.credentialSubject.mandate).not.toHaveProperty("initiator");
   });
 
   it("content-binds the words: editing one character invalidates the STAMP", async () => {

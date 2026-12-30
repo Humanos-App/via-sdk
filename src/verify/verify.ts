@@ -6,7 +6,6 @@ import { isSupportedSpecVersion, type DetectedSpecVersion } from "../version.js"
 import { carriesRemovedBox, consentIssues } from "../limits/consent.js";
 import { agentRefsOf, authorizedDidsOf } from "../limits/mandate.js";
 import { MAX_CALLS_REACHED } from "../mandate/max-calls.js";
-import { unsupportedCriticalExtension } from "../mandate/build.js";
 import type { CredentialStatus, VerifiablePresentation } from "../types.js";
 
 /** §7.6 — why a bound presentation's challenge is refused. */
@@ -98,7 +97,6 @@ async function consentChecks(vp: VerifiablePresentation, deps: VerifyDeps): Prom
   if (consentIssues(credential).length) return denied("spec_version_unsupported", urn);
   const refused = await standingChecks(vp, deps);
   if (refused) return denied(refused, urn);
-  if (unsupportedCriticalExtension(mandate, new Set())) return denied("extension_unsupported", urn);
   return { decision: "allow", credentialId: urn, evaluations: [] };
 }
 

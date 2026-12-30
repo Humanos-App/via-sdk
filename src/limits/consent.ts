@@ -12,7 +12,7 @@ import { validateDescription } from "../mandate/description.js";
 import { mandateBodyTermsDigest, type GrantorBinding } from "../grantor/binding.js";
 import { eventFieldsIssue } from "../event/build.js";
 import { VIA_PLATFORM_DID } from "../did/web.js";
-import { TYPE_VC, TYPE_VIA_MANDATE, VIA_CONTEXTS, type BitstringStatusListEntry, type EvidenceEntry, type Mandate, type MandateDescription, type MandateInitiator, type ViaEvent, type ViaMandateCredential } from "../types.js";
+import { TYPE_VC, TYPE_VIA_MANDATE, VIA_CONTEXTS, type BitstringStatusListEntry, type EvidenceEntry, type Mandate, type MandateDescription, type ViaEvent, type ViaMandateCredential } from "../types.js";
 import { authorizedDidsOf, v04DescriptionIssues } from "./mandate.js";
 import { viaTime } from "./format.js";
 import { LIMITS_SPEC_VERSION } from "./types.js";
@@ -33,7 +33,6 @@ export interface BuildConsentMandateInput {
    */
   description?: MandateDescription;
   maxCalls?: number;
-  initiator?: MandateInitiator;
   /** What the person signed: the documents. The only place a consent says what it covers. */
   evidence?: EvidenceEntry[];
   /** A consent keeps v0.3's optional entry (§15.2). */
@@ -63,7 +62,6 @@ export function buildConsentMandate(input: BuildConsentMandateInput): ViaMandate
     grantor: input.grantor,
     authorizedDids,
     ...(input.description ? { description: input.description } : {}),
-    ...(input.initiator ? { initiator: input.initiator } : {}),
     ...(input.maxCalls !== undefined ? { maxCalls: input.maxCalls } : {}),
   };
   return {
@@ -101,7 +99,7 @@ export function carriesRemovedBox(mandate: unknown): boolean {
 }
 
 /** What a v0.4 consent never carries: each is another kind of document, or a field v0.4 removed. */
-const NEVER = ["scope", "context", "action", "userParams", "enforcement", "stepUp", "grantorBinding", "rules", "tools", "review", "reviewed", "criticalExtensions"] as const;
+const NEVER = ["scope", "context", "action", "userParams", "enforcement", "stepUp", "grantorBinding", "rules", "tools", "review", "reviewed", "extensions", "criticalExtensions"] as const;
 
 /**
  * §15 — why a credential marked `0.4` is not a consent a verifier may accept as one; empty when it is. A mandate

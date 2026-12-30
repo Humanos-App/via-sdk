@@ -4,7 +4,7 @@
  */
 import { jwkThumbprint } from "../crypto/p256.js";
 import { MAX_CALLS_REACHED } from "../mandate/max-calls.js";
-import { unsupportedCriticalExtension, verifyStamp } from "../mandate/build.js";
+import { verifyStamp } from "../mandate/build.js";
 import { decideLimits, type LimitsDecision } from "../limits/decide.js";
 import { limitsPolicyAgentRuleIssues, limitsPolicyUnknownFields } from "../limits/policy.js";
 import { agentEntriesIssue, agentRefsOf, authorizedDidsOf, isLimitsMandate, limitsOf } from "../limits/mandate.js";
@@ -367,7 +367,6 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   // §15.2 (decided 2026-12-30) — an agent is named by `did` and `keyId`: an entry by `cnf`, or with no `keyId`, is refused.
   const entries = agentEntriesIssue(mandate);
   if (entries) return refuse("consent_invalid", { detail: entries });
-  if (unsupportedCriticalExtension(m, new Set())) return refuse("extension_unsupported");
   const record = held.record;
   if (record.status !== "ACTIVE") return refuse(record.exhausted ? MAX_CALLS_REACHED : `credential_${record.status.toLowerCase()}`);
   if (record.validFrom && new Date(record.validFrom) > now) return refuse("credential_not_yet_valid");

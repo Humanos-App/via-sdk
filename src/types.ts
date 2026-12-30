@@ -65,13 +65,6 @@ export interface MandateDescription {
  */
 export type DescriptionAuthor = "issuer" | "requester" | "grantor";
 
-/** §20.4 — who asked for the mandate, when that was not the grantor (§16.14). */
-export interface MandateInitiator {
-  actor: string;
-  role?: "execution" | "grantor";
-  at?: string;
-}
-
 /**
  * v0.4 §15.2 — an agent as a mandate of limits names it: the actor, and the key of it the mandate pins. No copy of
  * the key's facts (`cnf`, `assurance`, `binding`, `root`, `verifiedAt`): every call reads them from the agent's
@@ -92,10 +85,8 @@ export interface Mandate {
   authorizedDids?: string[];
   /** v0.4 §15.2 — the agents it binds, each by `did` and `keyId`, directly in it. */
   authorizedAgents?: AgentRef[];
-  /** §20.1 — the words the person was shown. */
+  /** §20.1 — the words the person was shown. v0.4 §15.9 (decided 2026-12-30): no `initiator`; `description.proposedBy` names who drafted them. */
   description?: MandateDescription;
-  /** §20.4 — who asked for this mandate (§16.14's agent-initiated request is the case that matters). */
-  initiator?: MandateInitiator;
   /**
    * Bounded-Use extension (§19.5) — the grant is usable at most N times; absent ⇒ unbounded.
    * Positive safe integer ≥ 1. The count (`executionsUsed`) is issuer state, never in the
@@ -111,12 +102,8 @@ export interface Mandate {
   rules?: LimitRule[];
   /** v0.4 §15.8 — what the reviewer did when the mandate was issued: `{ id, version, verdict }`. */
   review?: Review;
-  /**
-   * §19.2 — the extensions in use that a verifier MUST implement or deny (`extension_unsupported`).
-   * Signed: a verifier that does not know an extension cannot tell it is
-   * critical from its name, so the mandate says so.
-   */
-  criticalExtensions?: string[];
+  // v0.4 §15.9 (decided 2026-12-30): no `extensions` and no `criticalExtensions`; an unknown field that limits is
+  // refused (§15.7.3), so a 0.4 mandate carrying either is `consent_invalid`.
 }
 
 export interface BitstringStatusListCredential {

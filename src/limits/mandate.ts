@@ -5,7 +5,7 @@
  * copy of a key's facts and no `credentialStatus`. One a pre-release build signed is read as it was written.
  */
 import { randomUUID } from "node:crypto";
-import { TYPE_VC, TYPE_VIA_MANDATE, VIA_CONTEXTS, type AgentRef, type EvidenceEntry, type Mandate, type MandateDescription, type MandateInitiator, type ViaMandateCredential } from "../types.js";
+import { TYPE_VC, TYPE_VIA_MANDATE, VIA_CONTEXTS, type AgentRef, type EvidenceEntry, type Mandate, type MandateDescription, type ViaMandateCredential } from "../types.js";
 import type { BoundKey } from "../agent/types.js";
 import { VIA_PLATFORM_DID } from "../did/web.js";
 import { mandateLimitsIssues, type MandateLimitsContext } from "./policy.js";
@@ -34,8 +34,6 @@ export interface BuildLimitsMandateInput {
    * issuer runs first. A request it refused is never built.
    */
   review: Review;
-  /** v0.3 §20.4 — who asked for it, when that was not the grantor. */
-  initiator?: MandateInitiator;
   evidence?: EvidenceEntry[];
   /** Written as RFC 3339 in UTC with milliseconds, whatever form it is given in (§15.11). */
   validFrom: string;
@@ -66,7 +64,6 @@ export function buildLimitsMandate(input: BuildLimitsMandateInput, ctx: MandateL
     ...(input.limits.rules?.length ? { rules: input.limits.rules } : {}),
     tools: input.limits.tools,
     review: { ...(id ? { id } : {}), ...(version ? { version } : {}), verdict },
-    ...(input.initiator ? { initiator: input.initiator } : {}),
   };
   return {
     "@context": [...VIA_CONTEXTS],
@@ -178,6 +175,8 @@ export function limitsOf(credential: ViaMandateCredential): MandateLimits | null
   if (v04DescriptionIssues(m.description).length) return null;
   const removed = m as unknown as Record<string, unknown>;
   if (removed.action !== undefined || removed.enforcement !== undefined || removed.userParams !== undefined || removed.stepUp !== undefined || removed.scope !== undefined || removed.context !== undefined) return null;
+  // §15.9, §15.7.3 (decided 2026-12-30) — `extensions` and `criticalExtensions` are gone: a field that limits, unknown.
+  if (removed.extensions !== undefined || removed.criticalExtensions !== undefined) return null;
   // 3.6 (decided 2026-12-21, Q14): the reviewer's verdict at issue is in the signed body, required on a mandate for
   // an agent (`unavailable` when no reviewer answered). One without it lacks what it must carry.
   const review = removed.review as { verdict?: unknown } | undefined;
