@@ -47,13 +47,25 @@ export interface CallProofClaims {
   policyDigest?: string;
   /** v0.4 §15.8 — the URN of the event that recorded the decision. */
   viaEvent?: string;
+  /**
+   * v0.4 §15.8 (decided 2026-12-30) — the tool the call was decided for, and the digest of the definition it was made
+   * from (absent for a call that named none, §15.3). The receiver rebuilds `callDigest` from them, the token's
+   * `mandate` or `policy`, and the `params` it received, by §15.3's formula: one formula for the agent and the receiver.
+   */
+  tool: string;
+  toolDigest?: string;
   callDigest: string;
   iat: number;
   exp: number;
   jti: string;
 }
 
-/** The call a proof covers: its tool or operation, and its arguments. */
+/**
+ * The call a proof covers: its tool, its arguments, and the definition it was made from. A receiver passes what it
+ * received: `params` always; `tool`, the tool it is asked to run, which must be the token's; and, where it serves
+ * a definition of its own, `toolDigest`, which must be the token's too. The digest is rebuilt from the token's `tool`
+ * and `toolDigest` (v0.4 §15.8).
+ */
 export interface CallProofCall {
   /** The tool's key as the call names it, or a capability's name (v0.4 §15.3; v0.3's `action`). */
   tool: string;
@@ -101,6 +113,17 @@ export interface AgentRecordClaims {
   exp: number;
   agent: AgentRecordSummary;
   /** v0.4 §15.8 — on a call decided under a v0.4 policy: the operator's accreditation, as the decision's record writes it. */
+  accreditation?: RecordAccreditation;
+  /**
+   * v0.4 §15.8 (decided 2026-12-30) — whose agent it is: the organization of the affiliation the decision relied on.
+   * Of v0.3's token, nothing else is kept: the rest equals the record.
+   */
+  operator: { organization: string };
+}
+
+/** What the record token states beside the agent's key (v0.4 §15.8): its operator, and the operator's accreditation. */
+export interface AgentRecordStanding {
+  operator: { organization: string };
   accreditation?: RecordAccreditation;
 }
 
@@ -169,6 +192,8 @@ export function buildCallProof(
     aud: input.aud,
     ...(input.mandate !== undefined ? { mandate: input.mandate } : { policy: input.policy, policyDigest: input.policyDigest }),
     viaEvent: recorded,
+    tool: input.call.tool,
+    ...(input.call.toolDigest ? { toolDigest: input.call.toolDigest } : {}),
     callDigest: _callDigest(input, input.call),
     iat,
     exp: iat + ttl,
@@ -181,11 +206,14 @@ export function buildCallProof(
  * Sign the record token for a decision token just built (§16.16), with the platform's key: `iss` is the signer's
  * DID, and `sub`, `aud`, `jti`, `iat` and `exp` are the decision token's, so the record covers its call and lapses
  * with it. `agent` is the record the verification resolved; only its summary fields are signed, whatever else the
- * object carries.
+ * object carries. v0.4 §15.8 (decided 2026-12-30): it names the agent's operator, `operator.organization`, beside
+ * the operator's accreditation.
  */
-export function buildAgentRecord(decisionToken: string, agent: AgentRecordSummary, signer: EventSigner, accreditation?: RecordAccreditation): string {
+export function buildAgentRecord(decisionToken: string, agent: AgentRecordSummary, signer: EventSigner, standing: AgentRecordStanding): string {
   const decision = _decode(decisionToken);
   if (!decision) throw new Error("an agent record is built for a well-formed decision token");
+  if (typeof standing?.operator?.organization !== "string" || !standing.operator.organization) throw new Error("an agent record names the agent's operator, `operator.organization` (v0.4 §15.8)");
+  const accreditation = standing.accreditation;
   const { sub, aud, jti, iat, exp } = decision.claims;
   const claims: AgentRecordClaims = {
     iss: didFromUrl(signer.verificationMethod),
@@ -205,6 +233,7 @@ export function buildAgentRecord(decisionToken: string, agent: AgentRecordSummar
           },
         }
       : {}),
+    operator: { organization: standing.operator.organization },
   };
   return _sign(AGENT_RECORD_TYP, claims, signer);
 }
@@ -239,7 +268,7 @@ export async function verifyCallProof(
     /** Defaults to 30. */
     skewSeconds?: number;
   },
-): Promise<{ ok: true; claims: CallProofClaims; agent?: AgentRecordSummary; accreditation?: RecordAccreditation } | { ok: false; reason: CallProofReason }> {
+): Promise<{ ok: true; claims: CallProofClaims; agent?: AgentRecordSummary; accreditation?: RecordAccreditation; operator?: { organization: string } } | { ok: false; reason: CallProofReason }> {
   const decoded = _decode(token);
   if (!decoded) return { ok: false, reason: "call_proof_invalid" };
   const { claims } = decoded;
@@ -254,10 +283,16 @@ export async function verifyCallProof(
   const skew = opts.skewSeconds ?? 30;
   if (!_live(claims, now, skew)) return { ok: false, reason: "call_proof_expired" };
 
-  // v0.4 §15.8 — a proof names `viaEvent` for a call that names its tool's digest or is unproven; any other
-  // proof, one that names `decision` among them, is not read.
-  if ((!opts.call.toolDigest && opts.call.toolUnproven !== true) || claims.viaEvent === undefined || "decision" in claims) return { ok: false, reason: "call_proof_invalid" };
-  if (claims.callDigest !== _callDigest(claims, opts.call)) return { ok: false, reason: "call_digest_mismatch" };
+  // v0.4 §15.8 — a proof names `viaEvent`; any other proof, one that names `decision` among them, is not read.
+  if (claims.viaEvent === undefined || "decision" in claims) return { ok: false, reason: "call_proof_invalid" };
+  // v0.4 §15.8 (decided 2026-12-30) — the receiver rebuilds `callDigest` from the token's `tool` and `toolDigest`, its
+  // `mandate` or `policy`, and the params it received. The tool it was asked to run, and the definition it serves
+  // where it names one, must be the token's.
+  if (opts.call.tool !== claims.tool) return { ok: false, reason: "call_digest_mismatch" };
+  if (opts.call.toolDigest !== undefined && opts.call.toolDigest !== claims.toolDigest) return { ok: false, reason: "call_digest_mismatch" };
+  if (opts.call.toolUnproven === true && claims.toolDigest !== undefined) return { ok: false, reason: "call_digest_mismatch" };
+  const rebuilt = { tool: claims.tool, params: opts.call.params, ...(claims.toolDigest ? { toolDigest: claims.toolDigest } : { toolUnproven: true as const }) };
+  if (claims.callDigest !== _callDigest(claims, rebuilt)) return { ok: false, reason: "call_digest_mismatch" };
 
   if (!(await opts.consumeJti(claims.jti, claims.exp))) return { ok: false, reason: "call_proof_replayed" };
 
@@ -273,7 +308,7 @@ export async function verifyCallProof(
     return { ok: false, reason: "agent_record_mismatch" };
   }
   if (!_live(r, now, skew)) return { ok: false, reason: "agent_record_expired" };
-  return { ok: true, claims, agent: r.agent, ...(r.accreditation ? { accreditation: r.accreditation } : {}) };
+  return { ok: true, claims, agent: r.agent, ...(r.accreditation ? { accreditation: r.accreditation } : {}), operator: { organization: r.operator.organization } };
 }
 
 /**
@@ -362,7 +397,8 @@ function _decode(token: unknown): { kid: string; claims: CallProofClaims; signin
   const p = _parts(token, CALL_PROOF_TYP);
   if (!p) return null;
   const c = p.claims;
-  if (!_strings(c, ["iss", "sub", "aud", "callDigest", "jti"])) return null;
+  if (!_strings(c, ["iss", "sub", "aud", "tool", "callDigest", "jti"])) return null;
+  if (c.toolDigest !== undefined && !_strings(c, ["toolDigest"])) return null;
   // §7.7 — the event that recorded the decision is `viaEvent`; `decision` is `allow` or `deny`, and no claim of it.
   if (!_strings(c, ["viaEvent"]) || "decision" in c) return null;
   if (c.verifier !== undefined && !_strings(c, ["verifier"])) return null;
@@ -378,6 +414,8 @@ function _decodeRecord(token: unknown): { kid: string; claims: AgentRecordClaims
   const c = p.claims;
   if (!_strings(c, ["iss", "sub", "aud", "jti"]) || !_isSummary(c.agent)) return null;
   if (c.accreditation !== undefined && !_isAccreditation(c.accreditation)) return null;
+  const operator = c.operator as Record<string, unknown> | undefined;
+  if (!operator || typeof operator !== "object" || !_strings(operator, ["organization"])) return null;
   return { ...p, claims: c as unknown as AgentRecordClaims };
 }
 

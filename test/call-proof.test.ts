@@ -68,6 +68,8 @@ describe("§16.16 the call proof", () => {
         aud: AUD,
         mandate: MANDATE,
         viaEvent: "urn:via:event:d1",
+        tool: CALL.tool,
+        toolDigest: "sha256-def",
         callDigest: limitsCallDigest({ mandate: MANDATE }, CALL.tool, CALL.params, "sha256-def"),
         iat: IAT,
         exp: IAT + CALL_PROOF_MAX_LIFETIME,
@@ -178,14 +180,33 @@ describe("§16.16 the call proof", () => {
     expect(JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")).callDigest).toBe(limitsUnprovenCallDigest({ mandate: MANDATE }, CALL.tool, CALL.params));
     expect((await check(token, { call })).ok).toBe(true);
     expect(await check(token, { call: CALL })).toEqual({ ok: false, reason: "call_digest_mismatch" });
+    // The token names no `toolDigest`, so its receiver rebuilds the form without it.
+    expect(JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8"))).not.toHaveProperty("toolDigest");
+    expect((await check(token, { call: BARE })).ok).toBe(true);
   });
 
   // @refusal
   it.each([
     ["another definition of the tool", { ...CALL, toolDigest: "sha256-other" }, "call_digest_mismatch"],
-    ["no definition named", BARE, "call_proof_invalid"],
+    ["another tool", { ...CALL, tool: "withdraw" }, "call_digest_mismatch"],
+    ["other params", { ...CALL, params: { amount: 11, to: "PT50" } }, "call_digest_mismatch"],
+    ["a definition claimed unproven", { ...BARE, toolUnproven: true as const }, "call_digest_mismatch"],
   ])("refuses a v0.4 proof for a call made from %s", async (_name, call, reason) => {
     expect(await check(v04({ call: { ...CALL, toolDigest: "sha256-def" } }), { call })).toEqual({ ok: false, reason });
+  });
+
+  // v0.4 §15.8 (decided 2026-12-30): the decision token carries `tool` and `toolDigest`, and its receiver rebuilds
+  // `callDigest` from them, the token's mandate or policy, and the params it received: one formula for both.
+  it("carries `tool` and `toolDigest`, and is checked by a receiver that holds only the params", async () => {
+    const token = v04({ call: CALL });
+    expect(JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8"))).toMatchObject({ tool: CALL.tool, toolDigest: "sha256-def" });
+    expect((await check(token, { call: BARE })).ok).toBe(true);
+    // A token whose `tool` or `toolDigest` was changed after the hash no longer rebuilds it.
+    for (const edit of [(c: Record<string, unknown>) => (c.toolDigest = "sha256-other"), (c: Record<string, unknown>) => delete c.toolDigest]) {
+      expect(await check(resign(token, (_h, c) => edit(c)), { call: BARE })).toEqual({ ok: false, reason: "call_digest_mismatch" });
+    }
+    // One that names no tool is not read.
+    expect(await check(resign(token, (_h, c) => delete c.tool), { call: BARE })).toEqual({ ok: false, reason: "call_proof_invalid" });
   });
 
   // v0.4 §15.8 (2026-12-18): the event that recorded the decision is `viaEvent`.
@@ -243,6 +264,8 @@ describe("§16.16 the platform signs: the decision token's verifier, and the rec
     assurance: "pop",
     binding: "custodial",
   };
+  /** v0.4 §15.8 (decided 2026-12-30): the record token names the agent's operator. */
+  const STANDING = { operator: { organization: ORG } };
   const decision = (over: Partial<Parameters<typeof buildCallProof>[0]> = {}) =>
     buildCallProof(
       { iss: PLATFORM, verifier: ORG, sub: SUB, aud: AUD, mandate: MANDATE, viaEvent: "urn:via:event:d1", call: CALL, iat: IAT, jti: "j-1", ...over } as Parameters<typeof buildCallProof>[0],
@@ -275,17 +298,18 @@ describe("§16.16 the platform signs: the decision token's verifier, and the rec
 
   it("gives the receiver the agent's record when the record token comes with it", async () => {
     const d = decision();
-    const r = await checkWith(d, { agentRecord: buildAgentRecord(d, AGENT, platformSigner) });
+    const r = await checkWith(d, { agentRecord: buildAgentRecord(d, AGENT, platformSigner, STANDING) });
     expect(r.ok && r.agent).toEqual(AGENT);
+    expect(r).toMatchObject({ ok: true, operator: { organization: ORG } });
   });
 
   it("binds the record to its decision token: sub, aud, jti and its life are the token's own", () => {
     const d = decision({ ttlSeconds: 60 });
-    const record = buildAgentRecord(d, AGENT, platformSigner);
+    const record = buildAgentRecord(d, AGENT, platformSigner, STANDING);
     const header = JSON.parse(Buffer.from(record.split(".")[0]!, "base64url").toString("utf8"));
     const c = claimsOf(record);
     expect(header).toEqual({ alg: "EdDSA", typ: AGENT_RECORD_TYP, kid: PVM });
-    expect(c).toEqual({ iss: PLATFORM, sub: SUB, aud: AUD, jti: "j-1", iat: IAT, exp: IAT + 60, agent: AGENT });
+    expect(c).toEqual({ iss: PLATFORM, sub: SUB, aud: AUD, jti: "j-1", iat: IAT, exp: IAT + 60, agent: AGENT, operator: { organization: ORG } });
   });
 
   // v0.4 §15.8 (2026-12-18): for a call decided under a v0.4 policy the record names the key that made it and the
@@ -294,19 +318,26 @@ describe("§16.16 the platform signs: the decision token's verifier, and the rec
     const d = decision();
     const agent: AgentRecordSummary = { ...AGENT, keyId: `${SUB}#key-1`, root: "aws_nitro", verifiedAt: "2026-12-01T00:00:00.000Z" };
     const accreditation = { level: "verified" as const, method: "kyb_registry" as const, registrar: PLATFORM, verifiedAt: "2026-07-01T08:00:00.000Z" };
-    const record = buildAgentRecord(d, agent, platformSigner, accreditation);
+    const record = buildAgentRecord(d, agent, platformSigner, { ...STANDING, accreditation });
     expect(claimsOf(record)).toMatchObject({ agent, accreditation });
     const r = await checkWith(d, { agentRecord: record });
     expect(r).toMatchObject({ ok: true, agent, accreditation });
     // A record that names none says nothing of it, and writes no `null`.
-    expect(claimsOf(buildAgentRecord(d, AGENT, platformSigner))).not.toHaveProperty("accreditation");
+    expect(claimsOf(buildAgentRecord(d, AGENT, platformSigner, STANDING))).not.toHaveProperty("accreditation");
     const levelless = resign(record, (_h, c) => (c.accreditation = { method: "kyb_registry" }), platformKey.privateKey);
     expect(await checkWith(d, { agentRecord: levelless })).toEqual({ ok: false, reason: "agent_record_invalid" });
   });
 
+  // @refusal v0.4 §15.8 (decided 2026-12-30): a record token says whose agent it is.
+  it("is not built without the agent's operator", () => {
+    for (const standing of [undefined, {}, { operator: { organization: "" } }]) {
+      expect(() => buildAgentRecord(decision(), AGENT, platformSigner, standing as never)).toThrow(/operator\.organization/);
+    }
+  });
+
   // @invariant §16.16: nothing in the record token names a person — only the summary's fields are signed.
   it("signs only the summary's fields, whatever else the record carries", () => {
-    const record = buildAgentRecord(decision(), { ...AGENT, anchoredBy: { actor: "did:web:humanos.tech:user:u1" } } as AgentRecordSummary, platformSigner);
+    const record = buildAgentRecord(decision(), { ...AGENT, anchoredBy: { actor: "did:web:humanos.tech:user:u1" } } as AgentRecordSummary, platformSigner, STANDING);
     expect(claimsOf(record).agent).toEqual(AGENT);
   });
 
@@ -320,12 +351,13 @@ describe("§16.16 the platform signs: the decision token's verifier, and the rec
   // @refusal
   it.each([
     ["a decision token in its place", (d: string) => d, "agent_record_invalid"],
-    ["an assurance outside the spec's", (d: string) => resign(buildAgentRecord(d, AGENT, platformSigner), (_h, c) => ((c.agent as AgentRecordSummary).assurance = "platinum" as never), platformKey.privateKey), "agent_record_invalid"],
-    ["a platform the receiver does not trust", (d: string) => buildAgentRecord(d, AGENT, { privateKey: other.privateKey, verificationMethod: "did:web:other-platform.example#key-1" }), "agent_record_untrusted"],
-    ["a signature by another key", (d: string) => resign(buildAgentRecord(d, AGENT, platformSigner), () => {}, other.privateKey), "agent_record_signature_invalid"],
-    ["another call's record", () => buildAgentRecord(decision({ jti: "j-2" }), AGENT, platformSigner), "agent_record_mismatch"],
-    ["a record outliving its decision token", (d: string) => resign(buildAgentRecord(d, AGENT, platformSigner), (_h, c) => (c.exp = IAT + 120), platformKey.privateKey), "agent_record_mismatch"],
-    ["a record past its own life", (d: string) => resign(buildAgentRecord(d, AGENT, platformSigner), (_h, c) => (c.exp = IAT + 1), platformKey.privateKey), "agent_record_expired"],
+    ["an assurance outside the spec's", (d: string) => resign(buildAgentRecord(d, AGENT, platformSigner, STANDING), (_h, c) => ((c.agent as AgentRecordSummary).assurance = "platinum" as never), platformKey.privateKey), "agent_record_invalid"],
+    ["a platform the receiver does not trust", (d: string) => buildAgentRecord(d, AGENT, { privateKey: other.privateKey, verificationMethod: "did:web:other-platform.example#key-1" }, STANDING), "agent_record_untrusted"],
+    ["a signature by another key", (d: string) => resign(buildAgentRecord(d, AGENT, platformSigner, STANDING), () => {}, other.privateKey), "agent_record_signature_invalid"],
+    ["another call's record", () => buildAgentRecord(decision({ jti: "j-2" }), AGENT, platformSigner, STANDING), "agent_record_mismatch"],
+    ["a record outliving its decision token", (d: string) => resign(buildAgentRecord(d, AGENT, platformSigner, STANDING), (_h, c) => (c.exp = IAT + 120), platformKey.privateKey), "agent_record_mismatch"],
+    ["a record past its own life", (d: string) => resign(buildAgentRecord(d, AGENT, platformSigner, STANDING), (_h, c) => (c.exp = IAT + 1), platformKey.privateKey), "agent_record_expired"],
+    ["a record that names no operator", (d: string) => resign(buildAgentRecord(d, AGENT, platformSigner, STANDING), (_h, c) => delete c.operator, platformKey.privateKey), "agent_record_invalid"],
   ])("refuses the record — %s", async (_name, record, reason) => {
     const d = decision({ ttlSeconds: 60 });
     expect(await checkWith(d, { agentRecord: record(d) })).toEqual({ ok: false, reason });

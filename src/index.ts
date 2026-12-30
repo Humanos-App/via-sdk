@@ -324,6 +324,7 @@ export {
   type CallProofReason,
   type AgentRecordClaims,
   type AgentRecordSummary,
+  type AgentRecordStanding,
   type RecordAccreditation,
 } from "./agent/call-proof.js";
 export { SESSION_TYP, SESSION_URN_PREFIX, SESSION_LIFETIME, SESSION_KEYED_LIFETIME, buildSession, looksLikeSession, verifySession } from "./agent/session.js";
