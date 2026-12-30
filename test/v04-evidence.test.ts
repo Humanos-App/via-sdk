@@ -57,7 +57,7 @@ beforeAll(async () => {
 async function assertion(key: P256KeyPair, nonce: string, termsDigest: string, origin = ORIGIN) {
   const authData = new Uint8Array(37);
   authData.set(new Uint8Array(createHash("sha256").update(RP_ID).digest()), 0);
-  authData[32] = 0x01;
+  authData[32] = 0x05; // user-present and user-verified (v0.4 §15.2)
   const clientData = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge: Buffer.from(`${nonce}.${termsDigest}`).toString("base64url"), origin }));
   const signed = new Uint8Array([...authData, ...createHash("sha256").update(clientData).digest()]);
   return {

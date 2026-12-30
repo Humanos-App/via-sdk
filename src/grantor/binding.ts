@@ -161,17 +161,13 @@ export function grantorTermsDigest(t: GrantorTerms): string {
 }
 
 /**
- * §17.3 — the `termsDigest` a grantor's passkey signs when it APPROVES A MANDATE: over the mandate
- * as it will be issued — every bound agent, the action pinned and its digest, the values fixed,
- * the words shown, `enforcement`, `stepUp`, `maxCalls`, the verifiers in `authorizedDids`, and
- * the validity window — with only what the approval itself fills in left out (`grantor`,
- * `grantorBinding`). Over the WHOLE body rather than a list of fields, so a term added to the
- * mandate later is covered without anyone remembering to add it here; and naming the mandate's id,
- * so one approval cannot be replayed onto another mandate with equal terms.
- *
- * Supersedes the field-list `{ purpose: "mandate", agentDid, constraints, … }` digest, which named one
- * agent and omitted the rest — a person approved agent A, and agent B bound beside it got the same
- * authority.
+ * v0.4 §15.2 — the `termsDigest` a grantor's passkey signs when it APPROVES A MANDATE:
+ * `JCS({ mandate: "grant:<credential id>", tool: "grant", params: { subject, mandate, validFrom, validUntil } })`,
+ * `params.mandate` being the WHOLE mandate body, `grantor` included (decided 2026-12-30, replacing v0.3 §17.3's
+ * "minus `grantor` and `grantorBinding`"): the body is fixed at request, and `grantorBinding` is on the `ACCEPT`,
+ * outside it. Over the whole body rather than a list of fields, so a term added later is covered without anyone
+ * remembering to add it here; and naming the mandate's id, so one approval cannot be replayed onto another mandate
+ * with equal terms. An approval signed before the change is checked against its original, with v0.3's names.
  */
 export function mandateBodyTermsDigest(credential: {
   id: string;
@@ -179,10 +175,9 @@ export function mandateBodyTermsDigest(credential: {
   validUntil?: string;
   credentialSubject: { id: string; mandate: Record<string, unknown> };
 }): string {
-  const { grantor: _g, grantorBinding: _b, ...terms } = credential.credentialSubject.mandate;
   return callDigest(`grant:${credential.id}`, "grant", {
     subject: credential.credentialSubject.id,
-    mandate: terms,
+    mandate: credential.credentialSubject.mandate,
     ...(credential.validFrom ? { validFrom: credential.validFrom } : {}),
     ...(credential.validUntil ? { validUntil: credential.validUntil } : {}),
   });
@@ -193,7 +188,8 @@ export function mandateBodyTermsDigest(credential: {
  * own origin (§17.1). A tampered `termsDigest` is `call_digest_mismatch` — the same check
  * as §16.7's, so the same code. Anything else that fails the assertion (wrong key, wrong
  * origin, flags) is `grantor_assertion_invalid` (§17.5): the agent's `pop_invalid` is never
- * reported for a human's assertion.
+ * reported for a human's assertion. v0.4 §15.2 (decided 2026-12-30): the assertion carries user verification
+ * (WebAuthn's UV flag), and one without it is `grantor_assertion_invalid`, at the ceremony and at a re-check.
  */
 export async function verifyGrantorAssertion(
   assertion: WebauthnAssertionInput,
@@ -205,6 +201,7 @@ export async function verifyGrantorAssertion(
     callDigest: expected.termsDigest,
     rpId: expected.rpId,
     origin: expected.origin,
+    userVerified: true,
   });
   if (v.ok) return { ok: true };
   return { ok: false, reason: v.reason === "call_digest_mismatch" ? "call_digest_mismatch" : "grantor_assertion_invalid" };
@@ -212,7 +209,7 @@ export async function verifyGrantorAssertion(
 
 /**
  * v0.4 §15.2 — check a kept assertion, as a reader does later: the passkey named by `cnf` signed a challenge that
- * holds this `termsDigest`, on the relying party `rpId`, with the user present. The fresh number is read from the
+ * holds this `termsDigest`, on the relying party `rpId`, with the user present and verified (UV, 2026-12-30). The fresh number is read from the
  * signed challenge (`nonce · termsDigest`); that it was fresh was the issuer's check at the time, not a reader's.
  */
 export async function verifyKeptAssertion(

@@ -23,12 +23,12 @@ const GRANTOR = "did:web:humanos.tech:user:68c0a1b2c3d4e5f6a7b8c9d0";
 // signing authenticatorData ‖ SHA-256(clientDataJSON) with the credential's P-256 key.
 async function mintAssertion(
   key: P256KeyPair,
-  opts: { nonce: string; termsDigest: string; rpId?: string; origin?: string; up?: boolean },
+  opts: { nonce: string; termsDigest: string; rpId?: string; origin?: string; up?: boolean; uv?: boolean },
 ) {
   const rpIdHash = new Uint8Array(createHash("sha256").update(Buffer.from(opts.rpId ?? RP_ID, "utf8")).digest());
   const authData = new Uint8Array(37);
   authData.set(rpIdHash, 0);
-  authData[32] = opts.up === false ? 0x00 : 0x01; // user-present flag
+  authData[32] = (opts.up === false ? 0x00 : 0x01) | (opts.uv === false ? 0x00 : 0x04); // user-present, user-verified
   const clientData = Buffer.from(
     JSON.stringify({
       type: "webauthn.get",
@@ -196,6 +196,18 @@ describe("§17 grantor binding (M5)", () => {
     expect(v.reason).toBe("grantor_assertion_invalid");
   });
 
+  // @refusal v0.4 §15.2 (decided 2026-12-30): a passkey approval carries user verification, not only a touch.
+  it("refuses a grantor's assertion without the user-verified flag, `grantor_assertion_invalid`", async () => {
+    const nonce = "n";
+    const termsDigest = grantorTermsDigest({ purpose: "mandate", agentDid: "a", constraints: [] });
+    const touched = await mintAssertion(key, { nonce, termsDigest, uv: false });
+    expect(await verifyGrantorAssertion(touched, key.publicJwk, { nonce, termsDigest, rpId: RP_ID, origin: ORIGIN })).toEqual({ ok: false, reason: "grantor_assertion_invalid" });
+    expect((await verifyGrantorAssertion(await mintAssertion(key, { nonce, termsDigest }), key.publicJwk, { nonce, termsDigest, rpId: RP_ID, origin: ORIGIN })).ok).toBe(true);
+    // The bare check asks for it only when told to.
+    expect((await verifyWebauthnAssertion(touched, key.publicJwk, { nonce, callDigest: termsDigest, rpId: RP_ID, origin: ORIGIN })).ok).toBe(true);
+    expect(await verifyWebauthnAssertion(touched, key.publicJwk, { nonce, callDigest: termsDigest, rpId: RP_ID, origin: ORIGIN, userVerified: true })).toEqual({ ok: false, reason: "pop_invalid" });
+  });
+
   it("verifyWebauthnAssertion rejects a cleared user-present flag", async () => {
     const nonce = "n";
     const termsDigest = grantorTermsDigest({ purpose: "mandate", agentDid: "a", constraints: [] });
@@ -224,10 +236,10 @@ describe("§17.4 — a step-up over a tool call co-signs the agent's own callDig
   });
 });
 
-// @invariant §17.3: the passkey signs the WHOLE mandate as issued — every agent, every term, its id —
-// minus only what the approval fills in. A second agent, another verifier, a different bound, or the
-// same terms on another mandate each change the digest.
-describe("mandateBodyTermsDigest (§17.3)", () => {
+// @invariant v0.4 §15.2 (decided 2026-12-30): the passkey signs the WHOLE mandate body — every agent, every term,
+// its id, its grantor. A second agent, another verifier, a different bound, another grantor, or the same terms on
+// another mandate each change the digest.
+describe("mandateBodyTermsDigest (v0.4 §15.2)", () => {
   const body = () => ({
     id: "urn:via:credential:m1",
     validFrom: "2026-10-01T00:00:00.000Z",
@@ -244,7 +256,7 @@ describe("mandateBodyTermsDigest (§17.3)", () => {
       } as Record<string, unknown>,
     },
   });
-  it("changes with every term, and ignores what the approval fills in", () => {
+  it("changes with every term, the grantor included", () => {
     const base = mandateBodyTermsDigest(body());
     const more = body();
     (more.credentialSubject.mandate.context as { authorizedAgents: unknown[] }).authorizedAgents.push({ did: "did:web:humanos.tech:agent:b" });
@@ -257,17 +269,16 @@ describe("mandateBodyTermsDigest (§17.3)", () => {
     expect(mandateBodyTermsDigest(bound)).not.toBe(base);
     expect(mandateBodyTermsDigest({ ...body(), id: "urn:via:credential:m2" })).not.toBe(base);
     expect(mandateBodyTermsDigest({ ...body(), validFrom: "2026-10-02T00:00:00.000Z" })).not.toBe(base);
-    const approved = body();
-    approved.credentialSubject.mandate.grantor = "did:web:humanos.tech:person:p";
-    approved.credentialSubject.mandate.grantorBinding = { method: "passkey" };
-    expect(mandateBodyTermsDigest(approved)).toBe(base);
+    // v0.3 §17.3 left `grantor` out; v0.4 signs it: the body is fixed at request, and the binding is the ACCEPT's.
+    const other = body();
+    other.credentialSubject.mandate.grantor = "did:web:humanos.tech:person:p";
+    expect(mandateBodyTermsDigest(other)).not.toBe(base);
   });
 
   // 3.9 (decided 2026-12-21, E2): the input has the names of the agent's proof, `mandate` and `tool`, not v0.3's.
   it("is over JCS({ mandate: \"grant:<id>\", tool: \"grant\", params }), never v0.3's mandateId and action", () => {
     const b = body();
-    const { grantor: _g, ...terms } = b.credentialSubject.mandate;
-    const params = { subject: b.credentialSubject.id, mandate: terms, validFrom: b.validFrom, validUntil: b.validUntil };
+    const params = { subject: b.credentialSubject.id, mandate: b.credentialSubject.mandate, validFrom: b.validFrom, validUntil: b.validUntil };
     const sri = (o: unknown) => `sha256-${createHash("sha256").update(canonicalizeRFC8785(o)).digest("base64")}`;
     expect(mandateBodyTermsDigest(b)).toBe(sri({ mandate: `grant:${b.id}`, tool: "grant", params }));
     expect(mandateBodyTermsDigest(b)).not.toBe(sri({ mandateId: `grant:${b.id}`, action: "grant", params }));

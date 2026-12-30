@@ -16,11 +16,15 @@ export interface WebauthnAssertionInput {
   signatureB64: string;
 }
 
-/** Verify a WebAuthn assertion against the credential's public key (`cnf`) and the expected ceremony. */
+/**
+ * Verify a WebAuthn assertion against the credential's public key (`cnf`) and the expected ceremony. The user-present
+ * flag is always required; `userVerified` also requires the user-verified flag (UV: the authenticator checked its
+ * owner's PIN or fingerprint, not only a touch), which a person's passkey approval carries (v0.4 §15.2, 2026-12-30).
+ */
 export async function verifyWebauthnAssertion(
   a: WebauthnAssertionInput,
   cnf: Jwk,
-  expected: { nonce: string; callDigest: string; rpId: string; origin: string },
+  expected: { nonce: string; callDigest: string; rpId: string; origin: string; userVerified?: boolean },
 ): Promise<{ ok: boolean; reason?: AgentReasonCode }> {
   try {
     const clientDataJSON = fromBase64Url(a.clientDataJSONB64);
@@ -38,6 +42,7 @@ export async function verifyWebauthnAssertion(
     const rpIdHash = authData.slice(0, 32);
     if (!bytesEqual(rpIdHash, sha256(te.encode(expected.rpId)))) return { ok: false, reason: "pop_invalid" };
     if ((authData[32]! & 0x01) === 0) return { ok: false, reason: "pop_invalid" }; // require user-present
+    if (expected.userVerified === true && (authData[32]! & 0x04) === 0) return { ok: false, reason: "pop_invalid" }; // and user-verified
 
     // WebAuthn signs authenticatorData ‖ SHA-256(clientDataJSON). verifyES256 accepts
     // the DER signature real authenticators emit (and raw r‖s from our sim).
