@@ -101,11 +101,6 @@ export interface EventFields {
   toolUnproven?: true;
   /** §7.5 — the challenge's nonce the proof answered. */
   popNonceRef?: string;
-  /**
-   * v0.3 §18.7 — the affiliation the operator's standing came through. v0.4 §15.8 (2026-12-30) names it
-   * `operator { organization, affiliationEventDigest }`; this field is written until that is built.
-   */
-  affiliationRef?: string;
   // ── about an actor ──
   actorType?: string;
   keyId?: string;
@@ -127,6 +122,7 @@ export interface EventFields {
   alias?: string;
   /**
    * `ACTOR_AFFILIATED` — `{ organization, validUntil? }` (§2.5): an agent acts only for the organization that operates it.
+   * On a decision (`VERIFICATION_*`, v0.4 §15.8): `{ organization, affiliationEventDigest }`, the affiliation relied on.
    */
   operator?: Record<string, unknown>;
   /** `ACTOR_ACCREDITED` — the registrar's claim (§18.2, §18.3bis). */

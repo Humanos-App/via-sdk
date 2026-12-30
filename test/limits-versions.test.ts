@@ -72,6 +72,7 @@ const deps = (over: Partial<LimitsCallDeps> = {}, held: ToolDefinition | null = 
   policy: versionOf(policyOf()),
   validateNonce: () => "ok",
   toolDefinition: () => held,
+  operator: { organization: ORG, affiliationEventDigest: "sha256-aff" },
   now,
   ...over,
 });

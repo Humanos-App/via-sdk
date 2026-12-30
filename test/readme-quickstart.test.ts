@@ -59,6 +59,7 @@ it("the README's quickstart runs", async () => {
       verifier: { did: ORG },
       resolvePublicKey: () => humanos.publicKey,
       candidates: [key], // the agent's usable keys, from its current record
+      operator: { organization: ORG, affiliationEventDigest: "sha256-…" }, // the agent's affiliation, from its record
       policy: { content: policy, policyDigest: policyDigest(policy as never) },
       validateNonce: () => "ok", // your single-use nonce store
       toolDefinition: (tool) => (tool === TOOL ? REFUND : null),
@@ -71,6 +72,6 @@ it("the README's quickstart runs", async () => {
   expect(result).toMatchObject({ decision: "allow" });
   const over = { amount: 150 };
   const pop2 = await buildPoP({ cnf: { jkt: jwkThumbprint(agentKey.publicJwk) }, aud: ORG, nonce: "n-2", iat: Math.floor(Date.now() / 1000), callDigest: limitsCallDigest({ mandate: mandate.id }, TOOL, over, toolDigest) }, agentKey.privateJwk);
-  const denied = await verifyLimitsCall({ agentDid: AGENT, mandate: mandate.id, pop: pop2, tool: TOOL, params: over, toolDigest }, { verifier: { did: ORG }, resolvePublicKey: () => humanos.publicKey, candidates: [key], policy: { content: policy, policyDigest: policyDigest(policy as never) }, validateNonce: () => "ok", toolDefinition: (t) => (t === TOOL ? REFUND : null), isMember: () => true, loadMandate: () => ({ mandate, record: { status: "ACTIVE" }, candidates: [key] }) });
+  const denied = await verifyLimitsCall({ agentDid: AGENT, mandate: mandate.id, pop: pop2, tool: TOOL, params: over, toolDigest }, { verifier: { did: ORG }, resolvePublicKey: () => humanos.publicKey, candidates: [key], operator: { organization: ORG, affiliationEventDigest: "sha256-…" }, policy: { content: policy, policyDigest: policyDigest(policy as never) }, validateNonce: () => "ok", toolDefinition: (t) => (t === TOOL ? REFUND : null), isMember: () => true, loadMandate: () => ({ mandate, record: { status: "ACTIVE" }, candidates: [key] }) });
   expect(denied).toMatchObject({ decision: "deny", reason: "rule_failed" });
 });

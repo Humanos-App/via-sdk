@@ -55,10 +55,10 @@ export function buildLimitsVerificationEvent(
      * recorded too, as RFC 3339 text, since a rule may read it (7.5; decided 2026-12-21, Q15).
      */
     accreditation?: { level: string; method?: string; registrar?: string; verifiedAt?: string | number };
-  } & Pick<EventFields, "client" | "affiliationRef">,
+  } & Pick<EventFields, "client">,
   signer: EventSigner,
 ): ViaEvent {
-  const { result, tool, toolDigest, params, popNonceRef, previousEventDigest, keyId, accreditation, affiliationRef, ...rest } = input;
+  const { result, tool, toolDigest, params, popNonceRef, previousEventDigest, keyId, accreditation, ...rest } = input;
   const agent = result.agent;
   if (!agent && result.decision !== "deny") {
     throw new TypeError("VIA: an approval's event records the rung that acted; this result names none (v0.3 §16.9)");
@@ -86,7 +86,8 @@ export function buildLimitsVerificationEvent(
               },
             }
           : {}),
-        ...(affiliationRef ? { affiliationRef } : {}),
+        // §15.8 (decided 2026-12-30) — the affiliation the standing came through, v0.3's `affiliationRef`.
+        ...(result.operator ? { operator: { organization: result.operator.organization, affiliationEventDigest: result.operator.affiliationEventDigest } } : {}),
         ...(result.callDigest ? { callDigest: result.callDigest } : {}),
       }
     : { callerUnproven: true as const };

@@ -108,6 +108,20 @@ export interface LimitsCallDeps extends Pick<AgentDirectDeps, "resolvePublicKey"
    * key is downgraded.
    */
   attestationWindowMs?: number;
+  /**
+   * §15.11, chapter 7.4 check 5 — the agent's affiliation as its record folds it (the actor record's `operator`), or
+   * `null` when it has none. Required: an agent with no affiliation, or one whose `validUntil` has passed, is refused
+   * `affiliation_invalid` on every call, whatever the rules read. The decision's record names it
+   * (`operator { organization, affiliationEventDigest }`, §15.8).
+   */
+  operator: AgentAffiliation | null;
+}
+
+/** §15.8, §15.11 — the affiliation an agent acts under, as its record folds it: the operator, its lapse, and the event. */
+export interface AgentAffiliation {
+  organization: string;
+  validUntil?: string;
+  affiliationEventDigest: string;
 }
 
 /**
@@ -176,6 +190,8 @@ export interface LimitsCallResult {
   revocationReason?: AccreditationRevocationReason;
   /** §15.7.2 — `true` when the agent proved no definition of the tool: decided against the one on record. */
   toolUnproven?: true;
+  /** §15.8 — the affiliation the agent's standing came through, on every result whose proof held. */
+  operator?: { organization: string; affiliationEventDigest: string };
 }
 
 /**
@@ -220,6 +236,13 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   const reaching = limitsPolicyAgentRuleIssues(policy)[0];
   if (reaching) return onLane("deny", { reason: "policy_invalid", detail: `the policy carries a rule no version may: ${reaching}` });
   if (!deps.candidates?.length) return onLane("deny", { reason: "agent_not_bound" });
+  // §15.11, chapter 7.4 check 5 (decided 2026-12-30) — a lapsed affiliation is no affiliation, and an agent with none
+  // at all is refused the same way: on every call, whatever the rules read, before its proof is read.
+  if (deps.operator === undefined) throw new TypeError("VIA: every call reads the agent's affiliation — deps.operator is required, null when it has none (v0.4 §15.11)");
+  if (deps.operator === null) return onLane("deny", { reason: "affiliation_invalid", detail: "the agent has no affiliation" });
+  const lapse = deps.operator.validUntil ? Date.parse(deps.operator.validUntil) : undefined;
+  if (lapse !== undefined && !(now.getTime() <= lapse)) return onLane("deny", { reason: "affiliation_invalid", detail: "the agent's affiliation has lapsed" });
+  const standing = { operator: { organization: deps.operator.organization, affiliationEventDigest: deps.operator.affiliationEventDigest } };
   // §15.3 — the proof covers the definition the call was made from, so one that names none cannot be checked at all.
   // §15.7.2 — but for an agent that proves none, by how it was registered: its call is decided on the one on record.
   const unproven = deps.namesNoDefinition === true;
@@ -291,6 +314,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
     ...(madeFor ? { madeFor } : {}),
     ...(revocationReason ? { revocationReason } : {}),
     ...notProven,
+    ...standing,
   });
 
   // The policy decides first, with no mandate: one presented for a call the policy settles itself is never loaded.
@@ -311,6 +335,10 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
     evaluations: first.evaluations,
     credentialId: urn,
     policyDigest,
+    // The proof held: a refusal on the mandate's own record claims the key that proved, never `callerUnproven`.
+    agent: proved,
+    ...standing,
+    ...notProven,
     ...proof,
     ...extra,
   });

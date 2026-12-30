@@ -41,6 +41,7 @@ const TOOL = "stripe/create_refund";
 const now = new Date("2026-11-20T09:00:00.000Z");
 const HUMANOS = generateEd25519Key();
 const HUMANOS_VM = "did:web:humanos.tech#key-1";
+const AFFILIATION = { organization: ORG, affiliationEventDigest: "sha256-aff" };
 
 const REFUND: ToolDefinition = {
   name: "create_refund",
@@ -95,6 +96,7 @@ const deps = (over: Partial<LimitsCallDeps> = {}, presented: ViaMandateCredentia
   isMember: () => true,
   toolDefinition: (tool) => DEFS[tool] ?? null,
   loadMandate: (id) => (loads.push(id), id === presented.id ? { mandate: presented, record: { status: "ACTIVE", validFrom: "2026-01-01T00:00:00.000Z" }, candidates: [keyOf(supportKey)] } : null),
+  operator: AFFILIATION,
   now,
   ...over,
 });
@@ -266,6 +268,17 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     expect(await underMandate({ amount: 100 }, past)).toMatchObject({ decision: "deny", reason: "credential_expired", credentialId: mandate.id });
     const expired = { loadMandate: () => ({ mandate, record: { status: "EXPIRED" as const }, candidates: [keyOf(supportKey)] }) };
     expect(await underMandate({ amount: 100 }, expired)).toMatchObject({ decision: "deny", reason: "credential_expired" });
+  });
+
+  // @invariant §15.8 (decided 2026-12-30): `callerUnproven` only when the proof failed. A refusal on the mandate's own
+  // record, made after the proof held, claims the key that proved and the affiliation relied on.
+  it("records a mandate's refusal after the proof held with its rung, never as unproven", async () => {
+    const past = { loadMandate: () => ({ mandate, record: { status: "ACTIVE" as const, validUntil: "2026-06-01T00:00:00.000Z" }, candidates: [keyOf(supportKey)] }) };
+    const result = await underMandate({ amount: 100 }, past);
+    expect(result).toMatchObject({ decision: "deny", reason: "credential_expired", agent: { assurance: "device" }, operator: AFFILIATION });
+    const ev = buildLimitsVerificationEvent({ result, tool: TOOL, toolDigest: held(TOOL), issuer: VERIFIER, popNonceRef: "n-1" }, { privateKey: HUMANOS.privateKey, verificationMethod: HUMANOS_VM });
+    expect(ev.credentialSubject).not.toHaveProperty("callerUnproven");
+    expect(ev.credentialSubject).toMatchObject({ agent: { assurance: "device" }, operator: AFFILIATION });
   });
 
   // @refusal §15.8: a mandate for an agent that lacks what §15.2 requires is `consent_invalid`.

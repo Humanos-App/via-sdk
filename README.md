@@ -84,6 +84,7 @@ const result = await verifyLimitsCall(
     verifier: { did: ORG },
     resolvePublicKey: () => humanos.publicKey,
     candidates: [key], // the agent's usable keys, from its current record
+    operator: { organization: ORG, affiliationEventDigest: "sha256-…" }, // the agent's affiliation, from its record
     policy: { content: policy, policyDigest: policyDigest(policy as never) },
     validateNonce: () => "ok", // your single-use nonce store
     toolDefinition: (tool) => (tool === TOOL ? REFUND : null),

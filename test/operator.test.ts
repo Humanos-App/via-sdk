@@ -13,7 +13,7 @@ import {
   type Ed25519KeyPair,
 } from "../src/index.js";
 
-const AGENT = "did:web:agents.acme.com:atlas-7";
+const AGENT = "did:web:humanos.tech:agent:atlas-7";
 const ACME = "did:web:acme.com";
 const REGISTRAR = "did:web:humanos.tech";
 const VM_REG = `${REGISTRAR}#key-1`;
@@ -143,7 +143,7 @@ describe("§18 O1–O4 + the ∧ composition", () => {
 
   it("affiliation for a DIFFERENT agent → affiliation_invalid", async () => {
     const r = await verifyAccreditation(
-      { agentDid: AGENT, accreditation: acmeVerified(), affiliation: acmeLink({ subject: "did:web:agents.acme.com:someone-else" }) },
+      { agentDid: AGENT, accreditation: acmeVerified(), affiliation: acmeLink({ subject: "did:web:humanos.tech:agent:someone-else" }) },
       { resolvePublicKey, now },
     );
     expect(r.ok).toBe(false);

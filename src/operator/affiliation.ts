@@ -7,7 +7,7 @@
 // signature any agent could write `operator: acme` and inherit the green check — so
 // the link must be unforgeable, not merely asserted.
 import { buildEvent, signEvent, verifyEvent } from "../event/build.js";
-import { didFromUrl } from "../did/web.js";
+import { didFromUrl, parseDidWeb } from "../did/web.js";
 import type { ViaEvent } from "../types.js";
 import { isSupportedSpecVersion } from "../version.js";
 import { claimHasLegacyLapse, claimValidUntil } from "./types.js";
@@ -32,8 +32,14 @@ export interface BuildAffiliationInput {
   previousEventDigest?: string | null;
 }
 
-/** Build + sign an `ACTOR_AFFILIATED` event, signed by the org itself (its `issuer`, v0.3 §2). */
+/**
+ * Build + sign an `ACTOR_AFFILIATED` event, signed by the org itself (its `issuer`, v0.3 §2). v0.4 §15.11 (decided
+ * 2026-12-30): an affiliation is accepted only on an agent's chain, so one for any other actor is refused when written,
+ * as the fold refuses it (`affiliation_invalid`). The subject is an agent by its DID, `did:web:<domain>:agent:<id>`
+ * (§16.1).
+ */
 export function buildAffiliation(input: BuildAffiliationInput, signer: AffiliationSigner): ViaEvent {
+  if (!isAgentDid(input.subject)) throw new Error(`affiliation_invalid: an affiliation is written only for an agent, and ${input.subject} is not one (v0.4 §15.11)`);
   const ev = buildEvent({
     subject: input.subject,
     event: "ACTOR_AFFILIATED",
@@ -47,6 +53,15 @@ export function buildAffiliation(input: BuildAffiliationInput, signer: Affiliati
     },
   });
   return signEvent(ev, signer);
+}
+
+/** An agent's DID, `did:web:<domain>:agent:<id>` (v0.3 §16.1). */
+function isAgentDid(did: string): boolean {
+  try {
+    return parseDidWeb(did).actorType === "agent";
+  } catch {
+    return false;
+  }
 }
 
 export interface BuildAccreditationInput {
