@@ -8,6 +8,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import {
   buildAffiliation,
   buildLimitsVerificationEvent,
+  DOMAIN_CHANGED,
   buildPoP,
   generateEd25519Key,
   generateP256Key,
@@ -96,5 +97,28 @@ describe("an affiliation is written only for an agent (v0.4 §15.11)", () => {
   });
   it("writes one for an agent", () => {
     expect(buildAffiliation({ subject: AGENT, organization: ORG }, s).credentialSubject).toMatchObject({ event: "ACTOR_AFFILIATED", operator: { organization: ORG } });
+  });
+});
+
+// v0.4 §15.12 (decided 2026-12-30): after a domain change each agent is pointed at the new organization, by an event
+// that says why and names the retired operator; the issuer checks the retired chain when it writes it.
+describe("an affiliation after a domain change (v0.4 §15.12)", () => {
+  const NEW = "did:web:acme-group.example";
+  const key = generateEd25519Key();
+  const s = { privateKey: key.privateKey, verificationMethod: `${NEW}#key-1` };
+  const retired = { id: ORG, actorType: "organization", status: "retired", succeededBy: NEW };
+
+  it("says `domain_changed` and names the retired operator", () => {
+    const cs = buildAffiliation({ subject: AGENT, organization: NEW, domainChangedFrom: retired }, s).credentialSubject;
+    expect(cs).toMatchObject({ event: "ACTOR_AFFILIATED", reason: DOMAIN_CHANGED, operator: { organization: NEW, previousOrganization: ORG } });
+  });
+
+  // @refusal
+  it.each([
+    ["an operator still active", { ...retired, status: "active" }],
+    ["an operator retired into someone else", { ...retired, succeededBy: "did:web:other.example" }],
+    ["an operator that is not an organization", { ...retired, actorType: "agent" }],
+  ])("is not written from %s", (_case, from) => {
+    expect(() => buildAffiliation({ subject: AGENT, organization: NEW, domainChangedFrom: from }, s)).toThrow(/affiliation_invalid/);
   });
 });

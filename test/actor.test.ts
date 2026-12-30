@@ -1152,6 +1152,65 @@ describe("projectAgentContext (§9 / KYA A.3) — the agent.* CEL namespace", ()
     if (!r.ok) throw new Error(r.reason);
     expect(r.subject.operator).toMatchObject({ organization: "did:web:acme.example", validUntil: "2027-06-01T00:00:00.000Z" });
   });
+
+  // v0.4 §15.12 (decided 2026-12-30): the one case an agent's operator changes is its organization's new domain. The
+  // event says `reason: "domain_changed"` and names the retired operator; a fold of the agent's chain accepts the
+  // change only with both.
+  describe("a domain change", () => {
+    const OLD = "did:web:acme.example";
+    const NEW = "did:web:acme-group.example";
+    const first = (g: ViaEvent) => evNamed("ACTOR_AFFILIATED", { operator: { organization: OLD } }, g, OLD);
+    const moved = (prev: ViaEvent, named: Record<string, unknown>) => evNamed("ACTOR_AFFILIATED", named, prev, NEW);
+
+    it("accepts the new organization as operator, with the reason and the operator it replaces", () => {
+      const g = genesis();
+      const f = first(g);
+      const r = foldActorChain([g, f, moved(f, { reason: "domain_changed", operator: { organization: NEW, previousOrganization: OLD } })]);
+      if (!r.ok) throw new Error(r.reason);
+      expect(r.subject.operator).toMatchObject({ organization: NEW });
+      expect(r.subject.operator).not.toHaveProperty("previousOrganization");
+    });
+
+    // @refusal
+    it.each([
+      ["without the reason", { operator: { organization: NEW, previousOrganization: OLD } }],
+      ["without the operator it replaces", { reason: "domain_changed", operator: { organization: NEW } }],
+      ["naming another operator than the current one", { reason: "domain_changed", operator: { organization: NEW, previousOrganization: "did:web:other.example" } }],
+    ])("refuses the change %s, `affiliation_invalid`", (_case, named) => {
+      const g = genesis();
+      const f = first(g);
+      expect(foldActorChain([g, f, moved(f, named)])).toMatchObject({ ok: false, reason: "affiliation_invalid", at: 2 });
+    });
+
+    // @refusal a first affiliation has no operator to replace.
+    it("refuses a first affiliation that says it replaces one", () => {
+      const g = genesis();
+      expect(foldActorChain([g, moved(g, { reason: "domain_changed", operator: { organization: NEW, previousOrganization: OLD } })])).toMatchObject({ ok: false, reason: "affiliation_invalid" });
+    });
+
+    const orgGenesis = () => genesis({ actorType: "organization" });
+    it("retires the old organization into the new one with the reason and no key carried", () => {
+      const g = orgGenesis();
+      const r = foldActorChain([g, evNamed("ACTOR_RETIRED", { reason: "domain_changed", succeededBy: NEW }, g)]);
+      if (!r.ok) throw new Error(r.reason);
+      expect(r.subject).toMatchObject({ status: "retired", succeededBy: NEW });
+      expect(r.subject).not.toHaveProperty("keySuccession");
+      const merged = foldActorChain([g, evNamed("ACTOR_MERGED", { reason: "domain_changed", merge: { absorbed: OLD, aliases: [], keys: [] } }, g)]);
+      if (!merged.ok) throw new Error(merged.reason);
+      expect(merged.subject.aliases).toEqual([{ did: OLD, reason: "merge" }]);
+    });
+
+    // @refusal
+    it.each([
+      ["a retirement that carries keys", () => { const g = orgGenesis(); return [g, evNamed("ACTOR_RETIRED", { reason: "domain_changed", succeededBy: NEW, keySuccession: { k1: "k1" } }, g)]; }],
+      ["a retirement into nobody", () => { const g = orgGenesis(); return [g, evNamed("ACTOR_RETIRED", { reason: "domain_changed" }, g)]; }],
+      ["an agent's retirement", () => { const g = genesis(); return [g, evNamed("ACTOR_RETIRED", { reason: "domain_changed", succeededBy: NEW }, g)]; }],
+      ["a merge that carries a key", () => { const g = orgGenesis(); return [g, evNamed("ACTOR_MERGED", { reason: "domain_changed", merge: { absorbed: OLD, aliases: [], keys: [{ keyId: `${OLD}#key-1`, publicKeyJwk: JWK, status: "active" }] } }, g)]; }],
+      ["an agent's merge", () => { const g = genesis(); return [g, evNamed("ACTOR_MERGED", { reason: "domain_changed", merge: { absorbed: "did:web:humanos.tech:agent:old", aliases: [], keys: [] } }, g)]; }],
+    ])("refuses %s said to be a domain change, `merge_invalid`", (_case, chainOf) => {
+      expect(foldActorChain(chainOf() as ViaEvent[])).toMatchObject({ ok: false, reason: "merge_invalid", at: 1 });
+    });
+  });
 });
 
 // ── the runtime axis (v0.3 §9.4ter) ──────────────────────────────────────────

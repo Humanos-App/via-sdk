@@ -27,6 +27,13 @@ export interface BuildAffiliationInput {
   organization: string;
   /** Affiliations decay too — a vendor relationship ends, staff leave. */
   validUntil?: string;
+  /**
+   * v0.4 §15.12 (decided 2026-12-30) — the organization changed its domain: the record of the retired operator, read
+   * from its own chain. The event then carries `reason: "domain_changed"` and `operator.previousOrganization`, and
+   * is written only when that operator is retired with `succeededBy` naming `organization`: the issuer checks the
+   * retired chain when it writes, which a fold of the agent's chain alone cannot.
+   */
+  domainChangedFrom?: { id: string; actorType?: string; status?: string; succeededBy?: string };
   eventId?: string;
   validFrom?: string;
   previousEventDigest?: string | null;
@@ -40,6 +47,10 @@ export interface BuildAffiliationInput {
  */
 export function buildAffiliation(input: BuildAffiliationInput, signer: AffiliationSigner): ViaEvent {
   if (!isAgentDid(input.subject)) throw new Error(`affiliation_invalid: an affiliation is written only for an agent, and ${input.subject} is not one (v0.4 §15.11)`);
+  const from = input.domainChangedFrom;
+  if (from && (from.actorType !== "organization" || from.status !== "retired" || from.succeededBy !== input.organization || from.id === input.organization)) {
+    throw new Error("affiliation_invalid: an agent's operator changes only from an organization retired into the one that signs (v0.4 §15.12)");
+  }
   const ev = buildEvent({
     subject: input.subject,
     event: "ACTOR_AFFILIATED",
@@ -47,13 +58,18 @@ export function buildAffiliation(input: BuildAffiliationInput, signer: Affiliati
     eventId: input.eventId,
     validFrom: input.validFrom,
     previousEventDigest: input.previousEventDigest ?? null,
+    ...(from ? { reason: DOMAIN_CHANGED } : {}),
     operator: {
       organization: input.organization,
       ...(input.validUntil ? { validUntil: input.validUntil } : {}),
+      ...(from ? { previousOrganization: from.id } : {}),
     },
   });
   return signEvent(ev, signer);
 }
+
+/** v0.4 §15.12 — the reason a domain change's events carry: `ACTOR_MERGED`, `ACTOR_RETIRED`, each agent's `ACTOR_AFFILIATED`. */
+export const DOMAIN_CHANGED = "domain_changed";
 
 /** An agent's DID, `did:web:<domain>:agent:<id>` (v0.3 §16.1). */
 function isAgentDid(did: string): boolean {

@@ -519,14 +519,18 @@ export function actorSummaryFloor(
  * §15.11, 2026-12-30), and its claim names its `organization`; an `ALIAS_ADDED` is always a channel's, and the
  * operator carries no `relation` (§15.11); an operator's recovery may rotate a key already revoked (§5, §16.5, #588);
  * 27 = an `ACTOR_ACCREDITED` above `unverified` without `verifiedAt` or `validUntil` is refused, `accreditation_invalid`,
- * where it folded with no lapse (v0.4 §15.11, 2026-12-30).
+ * where it folded with no lapse (v0.4 §15.11, 2026-12-30); 28 = a domain change (v0.4 §15.12, 2026-12-30): an agent's
+ * `ACTOR_AFFILIATED` signed by another organization than its operator is accepted with `reason: "domain_changed"` and
+ * `operator.previousOrganization` naming that operator, where it was refused; `previousOrganization` without that
+ * reason, or the reason without it, is refused, `affiliation_invalid`; an `ACTOR_MERGED` or `ACTOR_RETIRED` saying
+ * `domain_changed` off an organization's chain, carrying keys, or retiring into nobody, is refused, `merge_invalid`.
  *
  * A stored record (a checkpoint) is only as current as the fold that wrote it. Seeding a fold from
  * one written by an older version would silently omit whatever the newer fold adds, so a
  * checkpointed read MUST seed only from a record written by this version and replay the whole
  * chain otherwise.
  */
-export const ACTOR_FOLD_VERSION = 27;
+export const ACTOR_FOLD_VERSION = 28;
 
 /** v0.4 §13.2 — an app as an organization's record holds it: the manifest version installed, and who took it. */
 export interface InstalledApp {
@@ -931,10 +935,16 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         if (claimHasLegacyLapse(op) || claimHasLegacyLapse(detail)) return fail("affiliation_invalid", i);
         const validUntil = claimValidUntil(op);
         // The organization it names is its signer, the first time too: else the actor would inherit a standing
-        // nobody granted it. Once the actor has an operator, only that operator writes a later one.
-        if (typeof op.organization !== "string" || op.organization !== e.issuer || (subject.operator && e.issuer !== subject.operator.organization)) {
-          return fail("affiliation_invalid", i);
-        }
+        // nobody granted it. Once the actor has an operator, only that operator writes a later one — except after
+        // a domain change (v0.4 §15.12, decided 2026-12-30), the one case an agent's operator changes: the event
+        // says `reason: "domain_changed"` and names the retired operator, `operator.previousOrganization`. Whether
+        // that operator is retired into the signer is the issuer's check when it writes, and an auditor's.
+        if (typeof op.organization !== "string" || op.organization !== e.issuer) return fail("affiliation_invalid", i);
+        const moved = cs.reason === "domain_changed";
+        const previous = (op as { previousOrganization?: unknown }).previousOrganization;
+        if (moved !== (previous !== undefined)) return fail("affiliation_invalid", i);
+        if (moved && (!subject.operator || previous !== subject.operator.organization || previous === op.organization)) return fail("affiliation_invalid", i);
+        if (!moved && subject.operator && e.issuer !== subject.operator.organization) return fail("affiliation_invalid", i);
         subject.operator = {
           organization: op.organization,
           ...(validUntil ? { validUntil } : {}),
@@ -954,6 +964,11 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         break;
       }
       case "ACTOR_RETIRED": {
+        // v0.4 §15.12 (decided 2026-12-30) — an organization that changed its domain retires into the new actor, and
+        // no key is carried: the old keys stay on this chain, which still verifies what it signed.
+        if (cs.reason === "domain_changed" && (subject.actorType !== "organization" || typeof detail.succeededBy !== "string" || !detail.succeededBy || detail.keySuccession !== undefined)) {
+          return fail("merge_invalid", i);
+        }
         subject.status = "retired"; // from active OR suspended; terminal
         // §3.6c — a merge retires the absorbed actor and points it at the survivor. Optional: an
         // ordinary retirement succeeds nobody, and inventing a pointer would claim a party
@@ -1036,6 +1051,9 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         if (!claim || claim.absorbed === subject.id || claim.aliases.includes(subject.id)) {
           return fail("merge_invalid", i);
         }
+        // v0.4 §15.12 (decided 2026-12-30) — the one merge where the newer actor survives: an organization's new
+        // domain. It carries `reason: "domain_changed"` and no key: the new actor has fresh keys under its own DID.
+        if (cs.reason === "domain_changed" && (subject.actorType !== "organization" || claim.keys.length > 0)) return fail("merge_invalid", i);
         const carriedIds = new Set(claim.keys.map((k) => k.keyId));
         if (carriedIds.size !== claim.keys.length) return fail("key_duplicated", i);
         for (const k of claim.keys) {

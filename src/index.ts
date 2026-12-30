@@ -352,6 +352,7 @@ export {
   type BuildAccreditationInput,
   buildAccreditation,
   buildAffiliation,
+  DOMAIN_CHANGED,
   verifyAffiliation,
   type AffiliationSigner,
   type BuildAffiliationInput,
