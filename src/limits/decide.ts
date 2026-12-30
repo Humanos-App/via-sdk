@@ -77,6 +77,13 @@ export interface LimitsDeps {
    */
   isMember?: (did: string) => boolean | Promise<boolean>;
   /**
+   * §15.5 (decided 2026-12-30) — is this person suspended now, by their chain (`ACTOR_SUSPENDED` with no later
+   * `ACTOR_RESUMED`)? Asked for a mandate's grantor, under `approvers` and `consent` alike: a call under a mandate a
+   * suspended person granted is refused `grantor_suspended`, and decided as any other once they are resumed. Absent,
+   * nobody is asked: the caller that reads mandates wires it (`verifyLimitsCall` requires it).
+   */
+  isSuspended?: (did: string) => boolean | Promise<boolean>;
+  /**
    * §15.5.1 — the person the call is made for, as the verifier established it and never as the call says: a
    * session's person (`session` is its id), or the member signed in with the host. `person` is their DID, absent
    * while Humanos knows none for their address. Absent altogether: the agent works for nobody.
@@ -261,6 +268,9 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
   if (byPerson && deps.madeFor && deps.madeFor.person !== mandate.grantor) {
     return deny("grantor_not_allowed", "mandate", { ...named, detail: "the mandate was granted by another person than the one this call is made for" });
   }
+  // §15.5 (decided 2026-12-30) — a suspended person's mandates pause: none is revoked, and each is decided again once
+  // `ACTOR_RESUMED` is on their chain.
+  if (deps.isSuspended && (await deps.isSuspended(mandate.grantor))) return deny("grantor_suspended", "mandate", named);
   if ((entry?.oneCall === true || settledByAPerson) && mandate.limits.maxCalls !== 1) return deny("one_call_required", "mandate", named);
   // §15.6 — an approval asked because a rule failed is for that call: the mandate pins each input it carries.
   const unpinned = settledByAPerson ? unpinnedInput(mandateTool.rules, call.params) : null;

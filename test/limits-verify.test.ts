@@ -94,6 +94,7 @@ const deps = (over: Partial<LimitsCallDeps> = {}, presented: ViaMandateCredentia
   policy: versionOf(policyOf()),
   validateNonce: () => "ok",
   isMember: () => true,
+  isSuspended: () => false,
   toolDefinition: (tool) => DEFS[tool] ?? null,
   loadMandate: (id) => (loads.push(id), id === presented.id ? { mandate: presented, record: { status: "ACTIVE", validFrom: "2026-01-01T00:00:00.000Z" }, candidates: [keyOf(supportKey)] } : null),
   operator: AFFILIATION,
@@ -833,5 +834,31 @@ describe("a key whose evidence is older than the issuer's window (§15.11)", () 
     const loadMandate = () => ({ mandate, record: { status: "ACTIVE" as const }, candidates: [old] });
     expect(await underMandate({ amount: 100 }, { policy, candidates: [old], loadMandate, attestationWindowMs: 30 * DAY })).toMatchObject({ decision: "deny", reason: "agent_binding_insufficient" });
     expect(await underMandate({ amount: 100 }, { policy, candidates: [old], loadMandate })).toMatchObject({ decision: "allow" });
+  });
+});
+
+// v0.4 §15.5 (decided 2026-12-30): a suspended person's mandates pause, under `approvers` and `consent` alike; none
+// is revoked, and each counts again once the person is resumed.
+describe("a grantor who is suspended (§15.5)", () => {
+  const within = { amount: 100, order: "1182" };
+
+  // @refusal
+  it("refuses a call under a mandate a suspended person granted, `grantor_suspended`, and counts it again once resumed", async () => {
+    let suspended = true;
+    const isSuspended = (did: string) => did === ANA && suspended;
+    expect(await underMandate(within, { isSuspended })).toMatchObject({ decision: "deny", reason: "grantor_suspended", credentialId: mandate.id, tool: TOOL });
+    suspended = false;
+    expect(await underMandate(within, { isSuspended })).toMatchObject({ decision: "allow" });
+  });
+
+  // @refusal
+  it("refuses it under `consent` too", async () => {
+    const policy = versionOf(policyOf({ consent: "person" }));
+    expect(await underMandate(within, { policy, madeFor: { person: ANA }, isSuspended: () => true })).toMatchObject({ decision: "deny", reason: "grantor_suspended" });
+  });
+
+  // @refusal
+  it("decides no call under a mandate for a verifier that cannot say who is suspended", async () => {
+    await expect(underMandate(within, { isSuspended: undefined })).rejects.toThrow(/isSuspended is required/);
   });
 });

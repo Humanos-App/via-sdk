@@ -89,6 +89,7 @@ const result = await verifyLimitsCall(
     validateNonce: () => "ok", // your single-use nonce store
     toolDefinition: (tool) => (tool === TOOL ? REFUND : null),
     isMember: () => true,
+    isSuspended: () => false, // is the person who granted it suspended, by their chain
     loadMandate: (id) => (id === mandate.id ? { mandate, record: { status: "ACTIVE" }, candidates: [key] } : null),
   },
 );

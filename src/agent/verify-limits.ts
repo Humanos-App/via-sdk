@@ -90,6 +90,11 @@ export interface LimitsCallDeps extends Pick<AgentDirectDeps, "resolvePublicKey"
    */
   isMember?: (did: string) => boolean | Promise<boolean>;
   /**
+   * §15.5 — is this person suspended now, by their chain ({@link LimitsDeps.isSuspended})? Required once a mandate is
+   * read: a call under a mandate a suspended person granted is refused `grantor_suspended` (decided 2026-12-30).
+   */
+  isSuspended?: (did: string) => boolean | Promise<boolean>;
+  /**
    * §15.5.1 — the person the call is made for, as the verifier established it ({@link LimitsDeps.madeFor}).
    * `digest` is the keyed digest of their address, which the record names while Humanos knows no DID for it.
    */
@@ -300,7 +305,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
       policy,
       { tool: req.tool, params: req.params, ...subject, agent: limitsAgentEnv({ ..._celAgent(deps.agentEnvExtras, agent), did: req.agentDid }), madeFrom: req.toolDigest, ...(unproven ? { unproven: true as const } : {}) },
       mandate,
-      { ...(loadAccreditation ? { loadAccreditation } : {}), ...(deps.context ? { context: deps.context } : {}), ...(deps.checks ? { checks: deps.checks } : {}), ...(deps.routed ? { routed: true } : {}), ...(deps.isMember ? { isMember: deps.isMember } : {}), ...(deps.madeFor ? { madeFor: { ...(deps.madeFor.session ? { session: deps.madeFor.session } : {}), ...(deps.madeFor.person ? { person: deps.madeFor.person } : {}) } } : {}) },
+      { ...(loadAccreditation ? { loadAccreditation } : {}), ...(deps.context ? { context: deps.context } : {}), ...(deps.checks ? { checks: deps.checks } : {}), ...(deps.routed ? { routed: true } : {}), ...(deps.isMember ? { isMember: deps.isMember } : {}), ...(deps.isSuspended ? { isSuspended: deps.isSuspended } : {}), ...(deps.madeFor ? { madeFor: { ...(deps.madeFor.session ? { session: deps.madeFor.session } : {}), ...(deps.madeFor.person ? { person: deps.madeFor.person } : {}) } } : {}) },
     );
   // §15.5.1 — what the record names: the session, and the person by their DID or, until one exists, their address's digest.
   const named = deps.madeFor?.person ?? deps.madeFor?.digest;
@@ -329,6 +334,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
 
   if (!deps.loadMandate) throw new TypeError("VIA: the policy left a call to a mandate, and no loadMandate is wired (v0.4 §15)");
   if (typeof deps.isMember !== "function") throw new TypeError("VIA: a mandate's grantor is checked against the organization's members — deps.isMember is required (v0.4 §15.5)");
+  if (typeof deps.isSuspended !== "function") throw new TypeError("VIA: a mandate's grantor is checked for a suspension — deps.isSuspended is required (v0.4 §15.5)");
   const held = await deps.loadMandate(req.mandate);
   if (!held) return onLane("deny", { ...told(first), reason: "mandate_not_found", agent: proved, ...proof });
   const mandate = held.mandate;
