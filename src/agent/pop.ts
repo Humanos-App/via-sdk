@@ -71,12 +71,14 @@ export function limitsCallDigest(authority: LimitsAuthority, tool: string, param
 }
 
 /**
- * v0.4 §15.7.2 — `callDigest` for a call under a v0.4 policy by an agent that proves no definition (a host that only
- * speaks MCP, its key Humanos's to hold): v0.4's, with `toolUnproven: true` where the definition's digest would be.
- * It is not a digest that names a definition, so a proof made for one kind of call is never read as another's.
+ * v0.4 §15.3, §15.7.2 — `callDigest` for a call under a v0.4 policy that names no definition: the call's form without
+ * `toolDigest`, `JCS({ mandate | policy, tool, params })` (decided 2026-12-30). Such a call is decided only for an
+ * agent that proves no definition (a host that only speaks MCP, its key Humanos's to hold), recorded `toolUnproven`,
+ * and refused `tool_changed` for one that holds its own key. Its key set differs from a call's (`toolDigest`) and an
+ * outcome report's (`noTool`), so a proof made for one is never read as another's.
  */
 export function limitsUnprovenCallDigest(authority: LimitsAuthority, tool: string, params: Record<string, unknown>): string {
-  return computeSRI(canonicalizeRFC8785({ ...authorityOf(authority), tool, params, toolUnproven: true }));
+  return computeSRI(canonicalizeRFC8785({ ...authorityOf(authority), tool, params }));
 }
 
 /**

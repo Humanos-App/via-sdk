@@ -66,9 +66,11 @@ describe("the v0.4 call digest (v0.4 §15.3)", () => {
     expect(limitsCallDigest({ policy: "urn:via:policy:p1" }, "wallet.send", params, "sha256-def")).toBe(sri({ policy: "urn:via:policy:p1", tool: "wallet.send", params, toolDigest: "sha256-def" }));
   });
 
-  it("is over `toolUnproven: true` in place of the digest for an agent that proves no definition", () => {
-    expect(limitsUnprovenCallDigest({ mandate: "urn:via:credential:m1" }, "crm/search", params)).toBe(sri({ mandate: "urn:via:credential:m1", tool: "crm/search", params, toolUnproven: true }));
-    expect(limitsUnprovenCallDigest({ policy: "urn:via:policy:p1" }, "crm/search", params)).toBe(sri({ policy: "urn:via:policy:p1", tool: "crm/search", params, toolUnproven: true }));
+  // §15.3 (decided 2026-12-30): a call that names no definition is over the call's form without `toolDigest`.
+  it("is the call's form without `toolDigest` for a call that names no definition", () => {
+    expect(limitsUnprovenCallDigest({ mandate: "urn:via:credential:m1" }, "crm/search", params)).toBe(sri({ mandate: "urn:via:credential:m1", tool: "crm/search", params }));
+    expect(limitsUnprovenCallDigest({ policy: "urn:via:policy:p1" }, "crm/search", params)).toBe(sri({ policy: "urn:via:policy:p1", tool: "crm/search", params }));
+    expect(limitsUnprovenCallDigest({ mandate: "m1" }, "crm/search", params)).not.toBe(sri({ mandate: "m1", tool: "crm/search", params, toolUnproven: true }));
   });
 
   // @refusal each kind of call has its own hash: a proof made for one is never read as another's.

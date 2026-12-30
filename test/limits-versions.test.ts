@@ -193,7 +193,7 @@ describe("an agent that proves no definition (§15.7.2)", () => {
 
   // @refusal
   it.each([
-    ["a hash of the bare call", () => bareDigest({ q: "ana" })],
+    ["the hash an earlier draft wrote, `toolUnproven: true` beside the call", () => computeSRI(canonicalizeRFC8785({ policy: POLICY_URN, tool: TOOL, params: { q: "ana" }, toolUnproven: true }))],
     ["a hash that names a definition", () => limitsCallDigest({ policy: POLICY_URN }, TOOL, { q: "ana" }, NOW)],
   ])("refuses a proof made over %s: each kind of call has its own", async (_case, hash) => {
     expect(await callUnproven(unproven(), { q: "ana" }, hash())).toMatchObject({ decision: "deny", reason: "call_digest_mismatch" });
@@ -205,8 +205,8 @@ describe("an agent that proves no definition (§15.7.2)", () => {
     const params = { q: "ana" };
     for (const hash of [limitsUnprovenCallDigest({ policy: POLICY_URN }, TOOL, params), bareDigest(params)]) {
       const refused = await verifyLimitsCall({ agentDid: AGENT, policy: POLICY_URN, pop: await popFor(hash), tool: TOOL, params, toolUnproven: true } as never, d);
-      expect(refused).toMatchObject({ decision: "deny", reason: "tool_changed" });
-      expect(refused).not.toHaveProperty("toolUnproven");
+      // §15.8 (decided 2026-12-30): refused after its proof, and recorded `toolUnproven`, never `callerUnproven`.
+      expect(refused).toMatchObject({ decision: "deny", reason: "tool_changed", toolUnproven: true, agent: { assurance: "device" } });
     }
   });
 

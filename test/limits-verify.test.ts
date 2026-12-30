@@ -341,6 +341,12 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     const params = { amount: 100 };
     const none = await verifyLimitsCall({ agentDid: SUPPORT, mandate: mandate.id, pop: await popFor(callDigest(mandate.id, TOOL, params)), tool: TOOL, params } as never, deps());
     expect(none).toMatchObject({ decision: "deny", reason: "tool_changed", detail: "the call names no definition of the tool", policy: POLICY_URN });
+    // §15.8 (decided 2026-12-30): refused after its proof, over the call's form without `toolDigest`, and recorded
+    // `toolUnproven: true`; the caller was proven, so the record claims its rung and is never `callerUnproven`.
+    expect(none).toMatchObject({ toolUnproven: true, agent: { assurance: "device" }, callDigest: callDigest(mandate.id, TOOL, params) });
+    const ev = buildLimitsVerificationEvent({ result: none, tool: TOOL, toolDigest: "", params, issuer: VERIFIER, popNonceRef: "n-1" }, { privateKey: HUMANOS.privateKey, verificationMethod: HUMANOS_VM });
+    expect(ev.credentialSubject).toMatchObject({ reason: "tool_changed", toolUnproven: true, agent: { assurance: "device" } });
+    expect(ev.credentialSubject).not.toHaveProperty("callerUnproven");
     // The proof signs the digest: one signed over the old definition does not carry a call that claims the new one.
     const swapped = await verifyLimitsCall(
       { agentDid: SUPPORT, mandate: mandate.id, pop: await popFor(limitsCallDigest({ mandate: mandate.id }, TOOL, params, "sha256-old")), tool: TOOL, params, toolDigest: held(TOOL) },
@@ -548,7 +554,7 @@ describe("the decision's signed event (§15.8)", () => {
   // @invariant §15.8 (decided 2026-11-19): a refusal before the proof held is signed too, and claims nothing that
   // was not verified: no rung, no key, no proof's hash.
   it.each([
-    ["a call that names no definition", { toolDigest: undefined, pop: "x" }, "tool_changed"],
+    ["a call that names no definition, whose proof fails", { toolDigest: undefined, pop: "x" }, "pop_invalid"],
     ["a proof that does not read", { toolDigest: "h", pop: "x" }, "pop_invalid"],
     ["an agent with no usable key", { toolDigest: "h", pop: "x", candidates: [] }, "agent_not_bound"],
   ])("records a refusal before the proof held as one, claiming no rung — %s", async (_case, call, reason) => {

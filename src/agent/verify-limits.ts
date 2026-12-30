@@ -243,26 +243,30 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   const lapse = deps.operator.validUntil ? Date.parse(deps.operator.validUntil) : undefined;
   if (lapse !== undefined && !(now.getTime() <= lapse)) return onLane("deny", { reason: "affiliation_invalid", detail: "the agent's affiliation has lapsed" });
   const standing = { operator: { organization: deps.operator.organization, affiliationEventDigest: deps.operator.affiliationEventDigest } };
-  // §15.3 — the proof covers the definition the call was made from, so one that names none cannot be checked at all.
-  // §15.7.2 — but for an agent that proves none, by how it was registered: its call is decided on the one on record.
+  // §15.3 (decided 2026-12-30) — a call that names no definition is over the call's form without `toolDigest`. It is
+  // decided only for an agent whose key Humanos holds (§15.7.2, by how it was registered, never by the call), and
+  // refused `tool_changed` after its proof for one that holds its own. Either way its record says `toolUnproven`; it
+  // is `callerUnproven` only when the proof failed.
   const unproven = deps.namesNoDefinition === true;
-  const notProven = unproven ? ({ toolUnproven: true } as const) : {};
-  if (!unproven && (typeof req.toolDigest !== "string" || !req.toolDigest)) return onLane("deny", { reason: "tool_changed", detail: "the call names no definition of the tool" });
+  const namesNone = !unproven && (typeof req.toolDigest !== "string" || !req.toolDigest);
+  const notProven = unproven || namesNone ? ({ toolUnproven: true } as const) : {};
 
   // v0.3 §16.7 A1–A6 — once, against the agent's own keys, over the authority the PoP names. The tool's own
   // inputs are the params: a tool may name one `action` or `tool`.
   const authority = req.mandate ? { mandate: req.mandate } : { policy: req.policy };
   const pop = await verifyAgentBinding(
-    { authorizedAgents: deps.candidates, pop: req.pop, verifier: deps.verifier.did, ...authority, tool: req.tool, params: req.params, ...(unproven ? notProven : { toolDigest: req.toolDigest }) },
+    { authorizedAgents: deps.candidates, pop: req.pop, verifier: deps.verifier.did, ...authority, tool: req.tool, params: req.params, ...(unproven || namesNone ? { toolUnproven: true as const } : { toolDigest: req.toolDigest }) },
     { validateNonce: deps.validateNonce, now },
   );
-  if (!pop.ok || !pop.agent || !pop.boundKey) return onLane("deny", { reason: pop.reason ?? "pop_invalid" });
+  if (!pop.ok || !pop.agent || !pop.boundKey) return onLane("deny", { reason: pop.reason ?? "pop_invalid", ...notProven });
   const proof = pop.callDigest ? { callDigest: pop.callDigest } : {};
   // A proof over another policy than the organization's proves nothing here. §15.8 answers no `policy_denied`; the
   // proof does not hold for this policy, so the answer claims no rung.
-  if (!req.mandate && req.policy !== policy.$id) return onLane("deny", { reason: "pop_invalid", detail: "the proof names another policy than the organization's" });
   // §15.11 — a rung above `pop` counts only while its evidence is fresh, by the issuer's window where one is given.
   const graded = (agent: AgentEnv): AgentEnv => (deps.attestationWindowMs === undefined ? agent : { ...agent, ...effectiveRung(agent, now, deps.attestationWindowMs) });
+  if (!req.mandate && req.policy !== policy.$id) return onLane("deny", { reason: "pop_invalid", detail: "the proof names another policy than the organization's", ...notProven });
+  // §15.3, §15.7.1 — the proof held, and the call named no definition: an SDK that names none is told to upgrade.
+  if (namesNone) return onLane("deny", { reason: "tool_changed", detail: "the call names no definition of the tool", agent: graded(pop.agent), ...standing, ...notProven, ...proof });
   const proved = graded(pop.agent);
 
   // With no definition on record, a stand-in that carries nothing: a tool the policy pins is then `tool_changed`.
