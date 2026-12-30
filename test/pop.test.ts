@@ -10,6 +10,7 @@ import {
   limitsUnprovenCallDigest,
   limitsOutcomeCallDigest,
   limitsOutcomeParams,
+  selfKeyCallDigest,
   verifyAgentBinding,
   buildPoP,
   decodePoP,
@@ -88,8 +89,37 @@ describe("the v0.4 call digest (v0.4 §15.3)", () => {
     }
   });
 
-  it("is over the mandate, the tool and the params for a call of the agent's own (self-service)", () => {
-    expect(callDigest("m1", "pay", params)).toBe(sri({ mandate: "m1", tool: "pay", params }));
+  it("is over the mandate, the tool and the params for the terms a passkey signs", () => {
+    expect(callDigest("grant:m1", "grant", params)).toBe(sri({ mandate: "grant:m1", tool: "grant", params }));
+  });
+});
+
+// v0.4 §15.3, §16.5 (decided 2026-12-30): the self-service key proof is a signed call that names no tool by design.
+describe("the self-service key proof's call digest (v0.4 §16.5)", () => {
+  const sri = (input: unknown) => "sha256-" + createHash("sha256").update(Buffer.from(canonicalizeRFC8785(input), "utf8")).digest("base64");
+  const AGENT = "did:web:humanos.tech:agent:a1";
+  const add = { cnf: { jkt: "NzbLsXh8" } };
+  const rotate = { cnf: { jkt: "NzbLsXh8" }, predecessorId: `${AGENT}#key-1` };
+
+  it("is over `{ mandate: \"self:<did>\", tool, params, noTool: true }`", () => {
+    expect(selfKeyCallDigest(AGENT, "key_add", add)).toBe(sri({ mandate: `self:${AGENT}`, tool: "key_add", params: add, noTool: true }));
+    expect(selfKeyCallDigest(AGENT, "key_rotate", rotate)).toBe(sri({ mandate: `self:${AGENT}`, tool: "key_rotate", params: rotate, noTool: true }));
+    // v0.3's form, with no `noTool`, is another hash.
+    expect(selfKeyCallDigest(AGENT, "key_add", add)).not.toBe(callDigest(`self:${AGENT}`, "key_add", add));
+  });
+
+  it("verifies as a call that names no tool, and never as a tool call", async () => {
+    const bound = [{ did: AGENT, cnf: { jwk: key.publicJwk }, assurance: "pop", binding: "self", verifiedAt: "2026-12-18T09:00:00.000Z" } as unknown as BoundKey];
+    const pop = await buildPoP({ cnf: { jkt }, aud: "did:web:humanos.tech", nonce: "n-1", iat: 1, callDigest: selfKeyCallDigest(AGENT, "key_add", add) }, key.privateJwk);
+    const as = { authorizedAgents: bound, pop, verifier: "did:web:humanos.tech", mandate: `self:${AGENT}`, tool: "key_add", params: add };
+    expect(await verifyAgentBinding({ ...as, noTool: true }, { validateNonce: () => "ok" })).toMatchObject({ ok: true });
+    expect(await verifyAgentBinding({ ...as, toolUnproven: true }, { validateNonce: () => "ok" })).toEqual({ ok: false, reason: "call_digest_mismatch" });
+  });
+
+  // @refusal
+  it("is made for the agent's own DID, and for `key_add` or `key_rotate` only", () => {
+    expect(() => selfKeyCallDigest("", "key_add", add)).toThrow(/own DID/);
+    expect(() => selfKeyCallDigest(AGENT, "key_revoke" as never, add)).toThrow(/key_add/);
   });
 });
 

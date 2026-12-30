@@ -243,6 +243,7 @@ export {
   limitsCallDigest,
   limitsUnprovenCallDigest,
   limitsOutcomeCallDigest,
+  selfKeyCallDigest,
   type LimitsAuthority,
   buildPoP,
   algForKey,

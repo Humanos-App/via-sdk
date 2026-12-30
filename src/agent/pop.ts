@@ -48,9 +48,9 @@ export interface PopPayload {
 }
 
 /**
- * v0.4 §2.3 — the digest of `JCS({ mandate, tool, params })`, for an act that is no call to a tool of the policy's:
- * an agent changing its own keys (`mandate: "self:<did>"`, `tool: "key_add"` or `"key_rotate"`), and the terms a
- * passkey signs. A call to a tool is over {@link limitsCallDigest}.
+ * v0.4 §15.2 — the digest of `JCS({ mandate, tool, params })`: the terms a passkey signs
+ * (`mandate: "grant:<credential id>"`, `tool: "grant"`). A call to a tool is over {@link limitsCallDigest}; an agent
+ * changing its own keys signs {@link selfKeyCallDigest} (decided 2026-12-30, with `noTool: true`).
  */
 export function callDigest(mandate: string, tool: string, params: Record<string, unknown>): string {
   return computeSRI(canonicalizeRFC8785({ mandate, tool, params }));
@@ -88,11 +88,23 @@ export function limitsUnprovenCallDigest(authority: LimitsAuthority, tool: strin
  * was made under, by its URN, or with none the policy.
  *
  * `noTool: true` keeps a report's input apart from a call's (v0.4 §15.3, R5). The inputs have different key sets (a
- * call: `toolDigest`; an unproven call: `toolUnproven`; this: `noTool`), so a proof made for one is never read as
- * another's.
+ * call: `toolDigest`; a call that names no definition: none of the three; this: `noTool`), so a proof made for one
+ * is never read as another's.
  */
 export function limitsOutcomeCallDigest(authority: LimitsAuthority, tool: string, params: Record<string, unknown>): string {
   return computeSRI(canonicalizeRFC8785({ ...authorityOf(authority), tool, params, noTool: true }));
+}
+
+/**
+ * v0.4 §15.3, §16.5 (decided 2026-12-30) — `callDigest` of the self-service key proof: an agent adding a key
+ * (`key_add`, params `{ cnf }`) or rotating one (`key_rotate`, params `{ cnf, predecessorId }`) with a key it already
+ * holds, `JCS({ mandate: "self:<did>", tool, params, noTool: true })`: a signed call that names no tool by design, so
+ * its proof is never read as a tool call's, nor a tool call's as its.
+ */
+export function selfKeyCallDigest(agentDid: string, tool: "key_add" | "key_rotate", params: Record<string, unknown>): string {
+  if (typeof agentDid !== "string" || !agentDid.startsWith("did:")) throw new TypeError("VIA: the self-service proof names the agent's own DID (v0.4 §16.5)");
+  if (tool !== "key_add" && tool !== "key_rotate") throw new TypeError("VIA: the self-service proof is for `key_add` or `key_rotate` (v0.4 §16.5)");
+  return limitsOutcomeCallDigest({ mandate: `self:${agentDid}` }, tool, params);
 }
 
 /** Exactly one of `mandate` and `policy`, and nothing else: what the signed input names. */
