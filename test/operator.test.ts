@@ -287,7 +287,7 @@ describe("§18 O1–O4 + the ∧ composition", () => {
     });
   });
 
-  // @invariant v0.4 §11.2: fail closed — an event of a version the SDK does not read, or of another kind, is no
+  // @invariant chapter 11.2: fail closed — an event of a version the SDK does not read, or of another kind, is no
   // accreditation and no affiliation, however well signed.
   describe("an accreditation or an affiliation of an unsupported version, or another kind, is refused", () => {
     const remarked = (event: ViaEvent, marker: string | undefined, key: Ed25519KeyPair, vm: string) => {

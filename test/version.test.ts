@@ -3,7 +3,7 @@
  *
  * Pins: v0.4 is VIA's first version, so builders stamp `"0.4"` and nothing else is read; the marker is covered by
  * the signature; `detectSpecVersion` routes mandates and VPs; and every reader fails CLOSED on a spec version it does
- * not support — `"0.3"` included (v0.4 §11.2).
+ * not support — `"0.3"` included (chapter 11.2).
  */
 import { describe, it, expect, beforeAll } from "vitest";
 import {
@@ -150,7 +150,7 @@ describe("verify is forward-safe (fails closed on unsupported versions)", () => 
     expect(r.specVersion).toBe("0.4");
   });
 
-  // @invariant v0.4 §11.2: 0.3 is not read — a consent of today's shape, validly signed, marked 0.3 is refused.
+  // @invariant chapter 11.2: 0.3 is not read — a consent of today's shape, validly signed, marked 0.3 is refused.
   it.each(["0.3", "0.2", "0.5"])("denies a validly-signed VP whose credential is marked %s", async (marker) => {
     const r = await verify({ presentation: present(remarked(newMandate(), marker)) }, deps);
     expect(r).toMatchObject({ decision: "deny", reason: "spec_version_unsupported", specVersion: "unknown" });
@@ -163,7 +163,7 @@ describe("verify is forward-safe (fails closed on unsupported versions)", () => 
   });
 });
 
-describe("an event marked 0.3 is refused (v0.4 §11.2)", () => {
+describe("an event marked 0.3 is refused (chapter 11.2)", () => {
   const registrar = generateEd25519Key();
   const signer = { privateKey: registrar.privateKey, verificationMethod: vmPlatform };
   const resign = (event: ViaEvent) => signEvent(remarked(event, "0.3"), signer);

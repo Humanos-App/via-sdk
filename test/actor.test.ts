@@ -94,7 +94,7 @@ function chain(...steps: ((prev: ViaEvent) => ViaEvent)[]): ViaEvent[] {
 
 // ── genesis ──────────────────────────────────────────────────────────────────
 
-describe("foldActorChain — the version an event names (v0.4 §11.2)", () => {
+describe("foldActorChain — the version an event names (chapter 11.2)", () => {
   // @invariant Fail closed: an event of a version the SDK does not read folds nothing, and neither does its chain.
   it.each([["0.3"], ["0.2"], ["9.9"], [undefined]])("refuses an event marked %s, `spec_version_unsupported`", (marker) => {
     const g = genesis();
@@ -113,7 +113,7 @@ describe("foldActorChain — the version an event names (v0.4 §11.2)", () => {
 });
 
 describe("foldActorChain — genesis", () => {
-  // `lineage` left the v0.3 record with delegation (v0.4 §8): a genesis that carries one, written
+  // `lineage` left the v0.3 record with delegation (v0.4 §P.8): a genesis that carries one, written
   // by an implementation that delegates, still folds — without it.
   it("a genesis carrying lineage folds without it", () => {
     const r = foldActorChain([genesis({ lineage: { parent: "did:web:humanos.tech:agent:parent", event: "sha256-Del" } })]);
@@ -776,7 +776,7 @@ describe("an agent key's JWK — `publicKeyJwk` in the record, read from either 
     return r.subject.keys.find((k) => k.id === id)!;
   };
 
-  // v0.4 §2.3: a fold MUST read `jwk`, in an event written before 2026-10-11, as `publicKeyJwk`.
+  // Chapter 2.3: a fold MUST read `jwk`, in an event written before 2026-10-11, as `publicKeyJwk`.
   it.each<[string, string]>([
     ["an event written from 2026-10-11", "publicKeyJwk"],
     ["an event signed before, as written", "jwk"],
@@ -1684,7 +1684,7 @@ describe("§3.6c MERGED — the survivor's half of a merge, in one event", () =>
       expect(checkMergeClaim(merge, { id: ACTOR, actorType: "agent" }, retired)).toEqual({ ok: false, reason: "merge_target_invalid" });
     });
 
-    // v0.4 §2.3: a claim is written with `publicKeyJwk`; one signed before 2026-10-11 says `jwk`,
+    // Chapter 2.3: a claim is written with `publicKeyJwk`; one signed before 2026-10-11 says `jwk`,
     // and is checked the same way — the material must still be the absorbed key's own.
     it("writes `publicKeyJwk` in the claim, and checks a claim that says `jwk` the same way", () => {
       const live = absorbedChain();

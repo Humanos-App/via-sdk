@@ -3,7 +3,7 @@ import { callsLeft, isLastCall, isMaxCalls, readMaxCalls, validateMaxCalls } fro
 
 const mandate = (maxCalls?: unknown) => ({ credentialSubject: { mandate: { maxCalls } } });
 
-describe("maxCalls (v0.4 §3.5)", () => {
+describe("maxCalls (chapter 3.5)", () => {
   // @refusal zero, a fraction and text are no bound.
   it.each([0, -1, 1.5, "3", null, Number.MAX_SAFE_INTEGER + 1])("is not %s", (value) => {
     expect(isMaxCalls(value)).toBe(false);

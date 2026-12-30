@@ -1,6 +1,6 @@
 // Affiliation and accreditation (§18) — both ride the §0.5 `VIAEvent` primitive, so signing,
 // chaining and one verify routine come for free. (A regulator's claim, `ACTOR_REGULATED`, is reserved
-// in v0.3 and parked in v0.4 §10 — its builder lives in sdk-v04.)
+// in v0.3 and parked in v0.4 §P.10 — its builder lives in sdk-v04.)
 //
 // ACTOR_AFFILIATED is the ∧ half of operator inheritance: the registrar says "Acme is
 // KYB-verified", and the ORG says "agent X operates for us". Without the org's own
@@ -170,7 +170,7 @@ export async function verifyAffiliation(
   expected: { subject: string; organization?: string; now?: Date },
 ): Promise<{ valid: boolean; reason?: string }> {
   const cs = event.credentialSubject;
-  // Fail closed (v0.4 §11.2): an event of a version this SDK does not read is refused.
+  // Fail closed (chapter 11.2): an event of a version this SDK does not read is refused.
   if (!isSupportedSpecVersion(event.specVersion)) return { valid: false, reason: `spec_version_unsupported: ${String(event.specVersion ?? "none")}` };
   if (cs.event !== "ACTOR_AFFILIATED") return { valid: false, reason: "not an ACTOR_AFFILIATED event" };
   if (cs.id !== expected.subject) return { valid: false, reason: "affiliation subject mismatch" };

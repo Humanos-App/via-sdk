@@ -132,7 +132,7 @@ export interface VerifyInput {
 
 /**
  * After a signature matches: read the credential's spec version and fail closed if it is one this SDK does not
- * read, an absent marker included (v0.4 §11.2); otherwise run the consent's checks and tag the result.
+ * read, an absent marker included (chapter 11.2); otherwise run the consent's checks and tag the result.
  */
 async function finish(vp: VerifiablePresentation, deps: VerifyDeps): Promise<VerifyResult> {
   const marker = vp.verifiableCredential?.specVersion;

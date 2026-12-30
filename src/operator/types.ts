@@ -97,7 +97,7 @@ export interface AccreditationClaims {
    * uses for the same meaning.
    */
   validUntil?: string;
-  // No `status`: an outside registrar's published revocation entry is parked in v0.4 §9.3 with the
+  // No `status`: an outside registrar's published revocation entry is parked in v0.4 §P.9.3 with the
   // actors' status lists (2026-10-11).
   /**
    * Withdrawn for cause (v0.3 §18.2): the party was struck off, committed fraud or was sanctioned.

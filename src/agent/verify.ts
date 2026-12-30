@@ -81,12 +81,12 @@ export interface PopCheckResult {
   callDigest?: string;
 }
 
-/** v0.4 §7.4, checks 6 to 8 — decode, select the bound key, verify the signature, `aud`, the nonce, `callDigest`. */
+/** Chapter 7.4, checks 6 to 8 — decode, select the bound key, verify the signature, `aud`, the nonce, `callDigest`. */
 export async function verifyAgentBinding(input: PopCheckInput, deps: PopCheckDeps): Promise<PopCheckResult> {
   requireNonceCheck(deps ?? {});
   // A call under a policy says what it was made from: only an agent's change to its own keys names neither.
   if (input.policy && input.noTool !== true && input.toolUnproven !== true && input.toolDigest === undefined) {
-    throw new TypeError("VIA: a call under a policy carries its tool's digest, or says it is unproven (v0.4 §7.2)");
+    throw new TypeError("VIA: a call under a policy carries its tool's digest, or says it is unproven (v0.4 §15.3, chapter 7.2)");
   }
   // One kind of call, one hash: a caller that says two kinds at once is miswired, and guessing one would let a
   // proof made for the other pass. Thrown before the nonce is spent.

@@ -83,7 +83,7 @@ export interface CallProofCall {
   toolUnproven?: true;
 }
 
-/** The key that made the call, as the decision's record names it (v0.4 §7.5, §7.7): nothing names a person. */
+/** The key that made the call, as the decision's record names it (chapters 7.5, 7.7): nothing names a person. */
 export interface AgentRecordSummary {
   keyId?: string;
   assurance: Assurance;

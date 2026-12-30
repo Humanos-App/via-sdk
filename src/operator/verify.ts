@@ -91,7 +91,7 @@ export async function verifyAccreditation(input: AccreditationVerifyInput, deps:
     event?: string;
     accreditation?: AccreditationClaims;
   };
-  // Fail closed (v0.4 §11.2): an event of a version this SDK does not read, or of another kind, is no accreditation.
+  // Fail closed (chapter 11.2): an event of a version this SDK does not read, or of another kind, is no accreditation.
   if (!isSupportedSpecVersion(ev.specVersion)) {
     return { ok: false, accreditation: { ...UNVERIFIED }, reason: "accreditation_signature_invalid", detail: `spec_version_unsupported: ${String(ev.specVersion ?? "none")}` };
   }
@@ -146,7 +146,7 @@ export async function verifyAccreditation(input: AccreditationVerifyInput, deps:
 
   // O3 — not withdrawn for cause (v0.3 §18.2, §18.5): the registrar's `ACCREDITED { level:
   // "unverified", withdrawal: { reason } }`. First failure denies, so a floor written at `unverified`
-  // cannot pass on it. A plain downgrade is O5's. The published-list check is parked in v0.4 §9.3.
+  // cannot pass on it. A plain downgrade is O5's. The published-list check is parked in v0.4 §P.9.3.
   if (claims.withdrawal) {
     return {
       ok: false,

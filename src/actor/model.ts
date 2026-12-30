@@ -200,7 +200,7 @@ export interface ViaActorSubject {
      * our chain, so the event points at their credential rather than re-typing it as ours.
      */
     credential?: { id: string; digestSRI?: string; location?: string };
-    // No `status`: a published revocation entry is parked in v0.4 §9.3 with the actors' status
+    // No `status`: a published revocation entry is parked in v0.4 §P.9.3 with the actors' status
     // lists (2026-10-11). A claim that carries one is read without it.
     /**
      * Withdrawn for cause (v0.3 §18.2) — struck off, fraud, sanctions. `level` is then `unverified`,
@@ -354,7 +354,7 @@ function keyMaterial(detail: Record<string, unknown>): { publicKeyJwk?: Jwk; pub
   return jwk ? { publicKeyJwk: jwk } : {};
 }
 
-/** An event's JWK under either name — `publicKeyJwk` (2026-10-11 on) or `jwk` (signed before), v0.4 §2.3. */
+/** An event's JWK under either name — `publicKeyJwk` (2026-10-11 on) or `jwk` (signed before), chapter 2.3. */
 function eventJwk(detail: Record<string, unknown>): Jwk | undefined {
   const jwk = detail.publicKeyJwk ?? detail.jwk;
   return jwk && typeof jwk === "object" ? (jwk as Jwk) : undefined;
@@ -626,7 +626,7 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
     const kind = cs.event as ActorEventType;
     const detail = detailOf(e);
 
-    // v0.4 §11.2 — fail closed: an event of a version this SDK does not read folds nothing, and neither does the chain.
+    // Chapter 11.2 — fail closed: an event of a version this SDK does not read folds nothing, and neither does the chain.
     if (!isSupportedSpecVersion(e.specVersion)) return fail("spec_version_unsupported", i);
     // The `agent` wrapper events carried before 2026-10-11 is not read: refused, never folded as an event whose
     // fields — a lapse among them — are absent.

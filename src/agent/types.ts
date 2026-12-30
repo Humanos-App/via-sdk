@@ -219,7 +219,7 @@ export interface NitroCa {
 }
 
 /**
- * An instant as VIA writes it: RFC 3339 in UTC with milliseconds (v0.4 §6.4), from a text or the epoch milliseconds a
+ * An instant as VIA writes it: RFC 3339 in UTC with milliseconds (v0.4 §15.11, chapter 6.4), from a text or the epoch milliseconds a
  * registration result carries. Undefined when absent or unreadable, so a rule on it does not hold.
  */
 export function instantText(at: string | number | undefined): string | undefined {

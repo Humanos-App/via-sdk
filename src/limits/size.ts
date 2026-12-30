@@ -1,5 +1,5 @@
 /**
- * v0.4 §6.2 (#930) — how large a call may be. Every allowed call is recorded whole, so a call too large to record is
+ * v0.4 §15.8, chapter 7.4 check 0 (#930) — how large a call may be. Every allowed call is recorded whole, so a call too large to record is
  * refused, and its refusal keeps the digest alone.
  */
 import { canonicalizeRFC8785 } from "../crypto/canonicalize.js";

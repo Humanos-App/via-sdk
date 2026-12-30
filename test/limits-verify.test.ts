@@ -452,7 +452,7 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     expect(await underMandate({ amount: 100 }, {}, three)).toMatchObject({ decision: "allow" });
   });
 
-  // @invariant v0.4 §11.2: a mandate of another version never opens a tool — a "0.3" one, validly stamped, included.
+  // @invariant chapter 11.2: a mandate of another version never opens a tool — a "0.3" one, validly stamped, included.
   it("refuses a mandate marked 0.3 as unsupported, and an edited or exhausted mandate", async () => {
     const unsigned = structuredClone(mandate);
     delete unsigned.proof;

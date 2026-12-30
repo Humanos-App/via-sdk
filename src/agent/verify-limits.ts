@@ -374,7 +374,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
 
   // The mandate's own authority (v0.3 §16.11 steps 1–4): its stamp first — a copy edited after issue verifies nothing.
   if (!(await verifyStamp(mandate, deps.resolvePublicKey)).valid) return refuse("credential_stamp_invalid");
-  // §15.7 — only a mandate of §15.2's shape opens a tool; one of any other version is refused (v0.4 §11.2).
+  // §15.7 — only a mandate of §15.2's shape opens a tool; one of any other version is refused (chapter 11.2).
   if (!isLimitsMandate(mandate)) return refuse("spec_version_unsupported");
   // 3.3 (decided 2026-12-21, Q18.3): a mandate that still carries `scope` or a `context` box.
   if (carriesRemovedBox(m)) return refuse("consent_invalid");

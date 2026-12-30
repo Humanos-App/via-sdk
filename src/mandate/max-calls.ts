@@ -1,5 +1,5 @@
 /**
- * v0.4 §3.5 — `maxCalls`: how many approved calls a mandate is good for. The bound is signed in the mandate; the count
+ * Chapter 3.5 — `maxCalls`: how many approved calls a mandate is good for. The bound is signed in the mandate; the count
  * is the issuer's, since a signed document cannot carry a number that moves. All pure: the caller keeps the count and
  * writes it atomically. A verifier the issuer does not run sees the bound and never the count.
  */
