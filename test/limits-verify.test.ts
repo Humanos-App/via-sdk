@@ -70,7 +70,7 @@ const limits = (over: Partial<MandateLimits> = {}): MandateLimits => ({
 
 let supportKey: P256KeyPair;
 let mandate: ViaMandateCredential;
-const keyOf = (k: P256KeyPair): BoundKey => ({ did: SUPPORT, cnf: { jwk: k.publicJwk }, assurance: "device", binding: "self", verifiedAt: now.getTime() - 1000 });
+const keyOf = (k: P256KeyPair): BoundKey => ({ did: SUPPORT, keyId: `${SUPPORT}#key-1`, cnf: { jwk: k.publicJwk }, assurance: "device", binding: "self", verifiedAt: now.getTime() - 1000 });
 const sign = (body: ViaMandateCredential) => stampMandate(body, { privateKey: HUMANOS.privateKey, verificationMethod: HUMANOS_VM });
 const issue = (over: Partial<Parameters<typeof buildLimitsMandate>[0]> = {}) =>
   sign(
@@ -150,8 +150,8 @@ describe("a v0.4 mandate (§15.2, §15.7)", () => {
     const m = mandate.credentialSubject.mandate;
     expect(Object.keys(m).sort()).toEqual(["authorizedAgents", "authorizedDids", "description", "grantor", "maxCalls", "review", "tools"]);
     expect(m.authorizedDids).toEqual([VERIFIER]);
-    // An agent is named by its DID and, where the mandate pins one, its key: no fact of the key is copied, and no window.
-    expect(m.authorizedAgents).toEqual([{ did: SUPPORT }]);
+    // §15.2 (decided 2026-12-30): an agent is named by its DID and its key's id: no fact of the key is copied, and no window.
+    expect(m.authorizedAgents).toEqual([{ did: SUPPORT, keyId: `${SUPPORT}#key-1` }]);
     expect(issue({ authorizedAgents: [{ did: SUPPORT, keyId: `${SUPPORT}#key-2`, maxAttestationStaleness: 60 } as never] }).credentialSubject.mandate.authorizedAgents).toEqual([{ did: SUPPORT, keyId: `${SUPPORT}#key-2` }]);
     for (const gone of ["scope", "context", "reviewed"]) expect(m).not.toHaveProperty(gone);
     // §15.11 — its times are UTC with milliseconds, whatever form they were given in.
@@ -283,6 +283,27 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
   });
 
   // @refusal §15.8: a mandate for an agent that lacks what §15.2 requires is `consent_invalid`.
+  // @refusal §15.2, §15.8 (decided 2026-12-30): an `authorizedAgents` entry names the agent by `did` and `keyId`.
+  it("is not built for an agent named with no `keyId`, or by its key alone", () => {
+    expect(() => issue({ authorizedAgents: [{ did: SUPPORT }] })).toThrow(/consent_invalid/);
+    expect(() => issue({ authorizedAgents: [{ ...keyOf(supportKey), keyId: undefined } as never] })).toThrow(/consent_invalid/);
+  });
+
+  // @refusal §15.2, §15.8 (decided 2026-12-30): a verifier refuses one signed that way, `consent_invalid`.
+  it.each([
+    ["an entry with no `keyId`", { did: SUPPORT }],
+    ["an entry naming the agent by `cnf`", { did: SUPPORT, cnf: { jkt: "NzbLsXh8" } }],
+    ["an entry copying a fact of its key", { did: SUPPORT, keyId: `${SUPPORT}#key-1`, assurance: "device" }],
+    ["a `keyId` of another DID", { did: SUPPORT, keyId: "did:web:humanos.tech:agent:sales#key-1" }],
+  ])("refuses a mandate with %s as `consent_invalid`", async (_case, entry) => {
+    const named = structuredClone(mandate);
+    delete (named as { proof?: unknown }).proof;
+    (named.credentialSubject.mandate as unknown as Record<string, unknown>).authorizedAgents = [entry];
+    const signed = sign(named);
+    const held = { loadMandate: () => ({ mandate: signed, record: { status: "ACTIVE" as const }, candidates: [keyOf(supportKey)] }) };
+    expect(await underMandate({ amount: 100 }, held, signed)).toMatchObject({ decision: "deny", reason: "consent_invalid" });
+  });
+
   it("refuses a mandate marked 0.4 that does not carry its limits as `consent_invalid`", async () => {
     const hollow = structuredClone(mandate);
     delete hollow.credentialSubject.mandate.tools;
@@ -383,8 +404,8 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
 
   it("refuses a key the mandate does not bind", async () => {
     const other = await generateP256Key();
-    const foreign = issue({ authorizedAgents: [{ ...keyOf(other), did: "did:web:humanos.tech:agent:sales" }] });
-    const theirs = { loadMandate: () => ({ mandate: foreign, record: { status: "ACTIVE" as const }, candidates: [{ ...keyOf(other), did: "did:web:humanos.tech:agent:sales" }] }) };
+    const foreign = issue({ authorizedAgents: [{ ...keyOf(other), did: "did:web:humanos.tech:agent:sales", keyId: "did:web:humanos.tech:agent:sales#key-1" }] });
+    const theirs = { loadMandate: () => ({ mandate: foreign, record: { status: "ACTIVE" as const }, candidates: [{ ...keyOf(other), did: "did:web:humanos.tech:agent:sales", keyId: "did:web:humanos.tech:agent:sales#key-1" }] }) };
     expect(await underMandate({ amount: 100 }, theirs, foreign)).toMatchObject({ decision: "deny", reason: "agent_not_bound", credentialId: foreign.id });
   });
 });

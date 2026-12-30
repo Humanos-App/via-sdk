@@ -50,7 +50,7 @@ const policy: LimitsPolicy = {
 };
 
 // 2. A person's mandate for that agent: one refund of up to 120, signed by the issuer.
-const key: BoundKey = { did: AGENT, cnf: { jwk: agentKey.publicJwk }, assurance: "device", binding: "self", verifiedAt: Date.now() };
+const key: BoundKey = { did: AGENT, keyId: `${AGENT}#key-1`, cnf: { jwk: agentKey.publicJwk }, assurance: "device", binding: "self", verifiedAt: Date.now() };
 const mandate = stampMandate(
   buildLimitsMandate(
     {

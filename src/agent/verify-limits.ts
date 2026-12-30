@@ -7,7 +7,7 @@ import { MAX_CALLS_REACHED } from "../mandate/max-calls.js";
 import { unsupportedCriticalExtension, verifyStamp } from "../mandate/build.js";
 import { decideLimits, type LimitsDecision } from "../limits/decide.js";
 import { limitsPolicyAgentRuleIssues, limitsPolicyUnknownFields } from "../limits/policy.js";
-import { agentRefsOf, authorizedDidsOf, isLimitsMandate, limitsOf } from "../limits/mandate.js";
+import { agentEntriesIssue, agentRefsOf, authorizedDidsOf, isLimitsMandate, limitsOf } from "../limits/mandate.js";
 import { carriesRemovedBox } from "../limits/consent.js";
 import { asRuleTime } from "../limits/format.js";
 import { PARAMS_MAX_BYTES, PARAMS_TOO_LARGE, paramsTooLarge } from "../limits/size.js";
@@ -358,6 +358,9 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   const limits = limitsOf(mandate);
   // §15.8 — a mandate for an agent that lacks what §15.2 requires.
   if (!limits || typeof m.grantor !== "string") return refuse("consent_invalid");
+  // §15.2 (decided 2026-12-30) — an agent is named by `did` and `keyId`: an entry by `cnf`, or with no `keyId`, is refused.
+  const entries = agentEntriesIssue(mandate);
+  if (entries) return refuse("consent_invalid", { detail: entries });
   if (unsupportedCriticalExtension(m, new Set())) return refuse("extension_unsupported");
   const record = held.record;
   if (record.status !== "ACTIVE") return refuse(record.exhausted ? MAX_CALLS_REACHED : `credential_${record.status.toLowerCase()}`);

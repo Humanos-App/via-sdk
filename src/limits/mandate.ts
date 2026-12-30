@@ -101,11 +101,37 @@ export function adoptLimitsDescription(input: { draft: { text: string; lang: str
   return { text: input.accepted.trim(), lang: input.draft.lang, author: edited ? "grantor" : "agent", proposedBy: input.proposedBy };
 }
 
-/** §15.2 — an agent's entry as the mandate signs it: who, and which key. Nothing of the key is copied. */
+/**
+ * §15.2 — an agent's entry as the mandate signs it: who, and which key, `{ did, keyId }`. Nothing of the key is
+ * copied. An entry that names the agent by its key alone (`cnf`), or names no `keyId`, is refused `consent_invalid`
+ * (decided 2026-12-30).
+ */
 function agentRef(a: AgentRef | BoundKey, i: number): AgentRef {
   if (!a.did) throw new Error(`authorizedAgents[${i}] requires did (§16.4)`);
-  if (a.keyId && !a.keyId.startsWith(`${a.did}#`)) throw new Error(`authorizedAgents[${i}]: keyId (${a.keyId}) is not a key of did (${a.did})`);
-  return { did: a.did, ...(a.keyId ? { keyId: a.keyId } : {}) };
+  if (!a.keyId) throw new Error(`consent_invalid: authorizedAgents[${i}] names the agent's key by its id, \`keyId\`, never by \`cnf\` alone (v0.4 §15.2)`);
+  if (!a.keyId.startsWith(`${a.did}#`)) throw new Error(`authorizedAgents[${i}]: keyId (${a.keyId}) is not a key of did (${a.did})`);
+  return { did: a.did, keyId: a.keyId };
+}
+
+/**
+ * §15.2, §15.8 (decided 2026-12-30) — what is wrong with a 0.4 mandate's `authorizedAgents`, or null: every entry is
+ * `{ did, keyId }`, the key one of the DID's, and none names the agent by `cnf` or copies a fact of its key. A
+ * verifier refuses such a mandate `consent_invalid`.
+ */
+export function agentEntriesIssue(credential: ViaMandateCredential): string | null {
+  const named = credential.credentialSubject?.mandate?.authorizedAgents as unknown;
+  if (named === undefined) return null;
+  if (!Array.isArray(named)) return "authorizedAgents is a list";
+  for (const [i, e] of named.entries()) {
+    const entry = e as Record<string, unknown> | null;
+    if (!entry || typeof entry !== "object") return `authorizedAgents[${i}] is an object`;
+    if (typeof entry.did !== "string" || !entry.did) return `authorizedAgents[${i}] names no did`;
+    if (typeof entry.keyId !== "string" || !entry.keyId) return `authorizedAgents[${i}] names no keyId`;
+    if (!entry.keyId.startsWith(`${entry.did}#`)) return `authorizedAgents[${i}]'s keyId is not a key of its did`;
+    const copied = Object.keys(entry).filter((k) => k !== "did" && k !== "keyId");
+    if (copied.length) return `authorizedAgents[${i}] carries ${copied.join(", ")} beside did and keyId`;
+  }
+  return null;
 }
 
 /**

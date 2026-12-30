@@ -9,7 +9,7 @@ export type { LimitsPublishContext, MandateLimitsContext, RequestRefusal, Reques
 export { decideLimits } from "./decide.js";
 export { exactCallConditions, unpinnedInput } from "./exact.js";
 export type { LimitsCall, PresentedLimits, LimitsDeps, LimitsDecision } from "./decide.js";
-export { adoptLimitsDescription, agentRefsOf, authorizedDidsOf, buildLimitsMandate, isLimitsMandate, limitsOf, v04DescriptionIssues } from "./mandate.js";
+export { adoptLimitsDescription, agentEntriesIssue, agentRefsOf, authorizedDidsOf, buildLimitsMandate, isLimitsMandate, limitsOf, v04DescriptionIssues } from "./mandate.js";
 export { parsePeriod, viaTime, isViaTime, nullFields, flagIssues } from "./format.js";
 export type { BuildLimitsMandateInput } from "./mandate.js";
 export { buildConsentMandate, carriesRemovedBox, consentGrantors, consentIssues, isConsentMandate, acceptedBinding } from "./consent.js";
