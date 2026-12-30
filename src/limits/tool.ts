@@ -53,6 +53,27 @@ export function toolKey(server: string | null | undefined, name: string): string
   return parsed && !parsed.wholeServer ? key : null;
 }
 
+/**
+ * §15.3 (decided 2026-12-30: "the rule is applied to every call") — a key with its server part written the decided
+ * way ({@link serverKey}), its name as given: `Stripe/create_refund` is `stripe/create_refund`, `Google Calendar/*` is
+ * `google-calendar/*`. A verifier spells the call's tool, and each key of the policy and the mandate, so, then
+ * compares. A capability's name, and a key that is none of the three forms, is returned as given.
+ */
+export function spellToolKey(key: string): string {
+  const parsed = parseToolKey(key);
+  if (!parsed?.server) return key;
+  const server = serverKey(parsed.server);
+  return server ? `${server}/${parsed.name}` : key;
+}
+
+/** §15.3 — the entry of `tools` whose key, spelled the decided way, is the tool's; its key as written, or null. */
+export function toolEntryFor<T>(tools: Record<string, T> | undefined, tool: string): { key: string; entry: T } | null {
+  if (!tools) return null;
+  const want = spellToolKey(tool);
+  for (const [key, entry] of Object.entries(tools)) if (spellToolKey(key) === want) return { key, entry };
+  return null;
+}
+
 /** The key that covers a whole server's tools, for a tool's key; null for a capability, which has no server. */
 export function wholeServerKey(key: string): string | null {
   const parsed = parseToolKey(key);

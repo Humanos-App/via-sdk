@@ -9,7 +9,7 @@ import { leavesToAPerson, policyToolFor } from "./policy.js";
 import { unpinnedInput } from "./exact.js";
 import { PARAMS_MAX_BYTES, PARAMS_TOO_LARGE, paramsTooLarge } from "./size.js";
 import { evaluateLimitRule, ruleAppliesTo, ruleFailureCode, type RuleEnv } from "./rule.js";
-import { inputsWithDefaults, nameOnlyDigest, toolDefinitionDigest, undeclaredInput } from "./tool.js";
+import { inputsWithDefaults, nameOnlyDigest, toolDefinitionDigest, toolEntryFor, undeclaredInput } from "./tool.js";
 import { asRuleTime } from "./format.js";
 import type { LimitEvaluation, LimitRule, LimitsPolicy, MandateLimits, ToolDefinition } from "./types.js";
 
@@ -151,7 +151,8 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
   const unset = found ? {} : ({ unset: true } as const);
   const deny = (reason: string, on: LimitsDecision["on"] = "policy", extra: Partial<LimitsDecision> = {}): LimitsDecision => ({ outcome: "deny", reason, evaluations, on, ...unset, ...extra });
 
-  const mandateTool = mandate?.limits.tools?.[call.tool];
+  // §15.3 (decided 2026-12-30) — the mandate's keys are compared with their server spelled the decided way too.
+  const mandateTool = toolEntryFor(mandate?.limits.tools, call.tool)?.entry;
   const every = [...(policy.rules ?? []), ...(entry?.rules ?? []), ...(mandate?.limits.rules ?? []), ...(mandateTool?.rules ?? [])];
   let accreditation: Record<string, unknown> | undefined;
   if (reads(every, "accreditation")) {

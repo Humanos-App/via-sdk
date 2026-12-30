@@ -9,7 +9,7 @@ import { policyContextIssues, toolFillIssues } from "../datalayer/policy.js";
 import { capabilityDefinition, capabilityDigest, capabilityFillIssues, isCapabilityName, type ViaCapability } from "../apps/capability.js";
 import { agentConditionIssue, onlyForIssue, ruleAppliesTo, ruleExpression, ruleFailureCode, ruleIssues, signedConditions } from "./rule.js";
 import { flagIssues, nullFields } from "./format.js";
-import { nameOnlyDigest, parseToolKey, toolDefinitionDigest, wholeServerKey } from "./tool.js";
+import { nameOnlyDigest, parseToolKey, spellToolKey, toolDefinitionDigest, toolEntryFor, wholeServerKey } from "./tool.js";
 import { TOOL_EFFECTS, type LimitCondition, type LimitRule, type LimitsPolicy, type MandateLimits, type PolicyTool, type ToolDefinition } from "./types.js";
 
 /** The digest a `POLICY_PUBLISHED` names (chapter 5): the `digestSRI` of the version's JCS form. */
@@ -33,11 +33,12 @@ export function isLimitsPolicy(policy: unknown): policy is LimitsPolicy {
  * policy's `default` decides. A tool's own entry wins over its server's: `deny` on the server, one tool allowed.
  */
 export function policyToolFor(policy: Pick<LimitsPolicy, "tools">, tool: string): { key: string; entry: PolicyTool } | null {
-  const own = Object.prototype.hasOwnProperty.call(policy.tools, tool) ? policy.tools[tool] : undefined;
-  if (own) return { key: tool, entry: own };
-  const server = wholeServerKey(tool);
-  const whole = server && Object.prototype.hasOwnProperty.call(policy.tools, server) ? policy.tools[server] : undefined;
-  return whole ? { key: server!, entry: whole } : null;
+  // §15.3 (decided 2026-12-30) — the call's tool and each key are compared with their server spelled the decided way:
+  // a call to `Stripe/create_refund` meets a `deny` on `stripe/create_refund`.
+  const own = toolEntryFor(policy.tools, tool);
+  if (own) return own;
+  const server = wholeServerKey(spellToolKey(tool));
+  return server ? toolEntryFor(policy.tools, server) : null;
 }
 
 /** Does a tool's entry leave a call to a person: its effect, or a rule whose failure a person settles (§15.6)? */
@@ -98,6 +99,14 @@ export function limitsPolicyPublishIssues(policy: LimitsPolicy, ctx: LimitsPubli
     else for (const did of defaultApprovers ?? []) if (!ctx.isMember(did)) issues.push(`\`defaultApprovers\`: ${did} is not a member of the organization`);
   } else if (defaultConsent !== undefined || defaultApprovers !== undefined) {
     issues.push('`defaultConsent` and `defaultApprovers` are for `default: "mandate"`');
+  }
+  // §15.3 (decided 2026-12-30) — two keys that are one tool once their server is spelled the decided way leave a call
+  // to it with two answers.
+  const spelled = new Map<string, string>();
+  for (const key of Object.keys(policy.tools ?? {})) {
+    const at = spelled.get(spellToolKey(key));
+    if (at !== undefined) issues.push(`\`${key}\` and \`${at}\` are one tool: a key's server is spelled one way (§15.3)`);
+    else spelled.set(spellToolKey(key), key);
   }
   // §15.11 — a field with no value is absent, never `null`.
   for (const at of nullFields(policy)) issues.push(`\`${at}\` is null: a field with no value is absent`);

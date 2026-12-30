@@ -28,6 +28,7 @@ import {
 import { instantText, type Assurance, type Binding, type BoundKey } from "./types.js";
 import { capabilityDigest, isCapabilityName, type ViaCapability } from "../apps/capability.js";
 import { policyToolFor } from "../limits/policy.js";
+import { serverKey, spellToolKey, toolKey } from "../limits/tool.js";
 
 /** One agent tool call under a v0.4 policy (§15). */
 export interface LimitsCallRequest {
@@ -71,6 +72,13 @@ export interface LimitsCallDeps extends Pick<AgentDirectDeps, "resolvePublicKey"
    * names the version a member approved, and the call may be made from any published one.
    */
   capabilityVersions?: (name: string) => ViaCapability[] | Promise<ViaCapability[]>;
+  /**
+   * §15.3 (decided 2026-12-30) — the servers the agent declared a tool of this name under, as the verifier holds its
+   * declarations. Read only for a call whose tool names no server and is no capability: declared under one, the call
+   * is that server's tool; under two, it is refused `tool_ambiguous`; under none, it is keyed `own/<name>`. Required for
+   * such a call: a verifier that cannot say decides none.
+   */
+  declaredServers?: (name: string) => string[] | Promise<string[]>;
   /** The mandate presented, by its id; null when the verifier holds none of that id. Called only where one is read. */
   loadMandate?: (mandate: string) => HeldMandate | null | Promise<HeldMandate | null>;
   /**
@@ -273,21 +281,30 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   // §15.3, §15.7.1 — the proof held, and the call named no definition: an SDK that names none is told to upgrade.
   if (namesNone) return onLane("deny", { reason: "tool_changed", detail: "the call names no definition of the tool", agent: graded(pop.agent), ...standing, ...notProven, ...proof });
   const proved = graded(pop.agent);
+  // §15.3 (decided 2026-12-30) — the tool's key, spelled the decided way, before the policy or a mandate is read. The
+  // proof stays over the tool as the call named it.
+  let tool = spellToolKey(req.tool);
+  if (!req.tool.includes("/") && !isCapabilityName(req.tool)) {
+    if (typeof deps.declaredServers !== "function") throw new TypeError("VIA: a call names a tool with no server — deps.declaredServers is required to key it (v0.4 §15.3)");
+    const servers = [...new Set((await deps.declaredServers(req.tool)).map(serverKey).filter(Boolean))];
+    if (servers.length > 1) return onLane("deny", { reason: "tool_ambiguous", detail: `the agent declared \`${req.tool}\` under ${servers.length} servers`, agent: proved, ...standing, ...notProven, ...proof });
+    tool = toolKey(servers[0] ?? null, req.tool) ?? req.tool;
+  }
 
   // With no definition on record, a stand-in that carries nothing: a tool the policy pins is then `tool_changed`.
   // A capability is read at the version the policy's entry approved; with none approved or published, the same.
   // §15.8 — a tool the policy denies or does not name pins no definition: none is looked up for it.
-  const entry = policyToolFor(policy, req.tool)?.entry;
+  const entry = policyToolFor(policy, tool)?.entry;
   const pinned = !!entry && entry.effect !== "deny";
   // 5.2, 3.4 (decided 2026-12-21, Q24) — a tool no entry names, under `default: "mandate"`: the mandate that opens it
   // pins the definition the person was shown, so the one on record is read. A capability's version is not: it is
   // named in a policy's entry, so an unnamed one meets a stand-in and is refused `tool_changed`.
   const byDefault = !entry && policy.default === "mandate";
-  const versions = pinned && isCapabilityName(req.tool) ? ((await deps.capabilityVersions?.(req.tool)) ?? []) : [];
+  const versions = pinned && isCapabilityName(tool) ? ((await deps.capabilityVersions?.(tool)) ?? []) : [];
   const approved = versions.find((v) => v.version === entry?.version);
   const subject = approved
     ? { capability: { approved, published: versions.map(capabilityDigest) } }
-    : { definition: (!(pinned || byDefault) || isCapabilityName(req.tool) ? null : await deps.toolDefinition(req.tool)) ?? { name: req.tool } };
+    : { definition: (!(pinned || byDefault) || isCapabilityName(tool) ? null : await deps.toolDefinition(tool)) ?? { name: tool } };
   let revocationReason: AccreditationRevocationReason | undefined;
   const loadAccreditation = deps.loadAccreditation
     ? async () => {
@@ -303,7 +320,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   const decide = (agent: AgentEnv, mandate?: Parameters<typeof decideLimits>[2]) =>
     decideLimits(
       policy,
-      { tool: req.tool, params: req.params, ...subject, agent: limitsAgentEnv({ ..._celAgent(deps.agentEnvExtras, agent), did: req.agentDid }), madeFrom: req.toolDigest, ...(unproven ? { unproven: true as const } : {}) },
+      { tool, params: req.params, ...subject, agent: limitsAgentEnv({ ..._celAgent(deps.agentEnvExtras, agent), did: req.agentDid }), madeFrom: req.toolDigest, ...(unproven ? { unproven: true as const } : {}) },
       mandate,
       { ...(loadAccreditation ? { loadAccreditation } : {}), ...(deps.context ? { context: deps.context } : {}), ...(deps.checks ? { checks: deps.checks } : {}), ...(deps.routed ? { routed: true } : {}), ...(deps.isMember ? { isMember: deps.isMember } : {}), ...(deps.isSuspended ? { isSuspended: deps.isSuspended } : {}), ...(deps.madeFor ? { madeFor: { ...(deps.madeFor.session ? { session: deps.madeFor.session } : {}), ...(deps.madeFor.person ? { person: deps.madeFor.person } : {}) } } : {}) },
     );
@@ -394,7 +411,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   }
 
   // §15.2 — the reviewer reads the call against the words. Where it gives no answer, the call is decided without it.
-  const answer = deps.review ? await deps.review({ description: limits.description, tool: req.tool, params: req.params, mandate: urn }) : undefined;
+  const answer = deps.review ? await deps.review({ description: limits.description, tool, params: req.params, mandate: urn }) : undefined;
   const settled = settleReview(answer, { enforces: deps.reviewEnforces !== false, required: decided.reviewerRequired === true });
   // §15.8 (decided 2026-12-30) — `review` is written whenever the reviewer was asked, and left out when it was not:
   // with no reviewer wired nobody was asked; one asked that gave no answer is `unavailable`.

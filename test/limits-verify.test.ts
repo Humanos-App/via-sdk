@@ -9,6 +9,7 @@ import {
   effectiveRung,
   limitsOutcomeParams,
   limitsPolicyPublishIssues,
+  spellToolKey,
   buildPoP,
   adoptLimitsDescription,
   buildRule,
@@ -922,5 +923,52 @@ describe("a grantor who is suspended (§15.5)", () => {
   // @refusal
   it("decides no call under a mandate for a verifier that cannot say who is suspended", async () => {
     await expect(underMandate(within, { isSuspended: undefined })).rejects.toThrow(/isSuspended is required/);
+  });
+});
+
+// §15.3 (decided 2026-12-30): a tool's key spells its server one way, applied to every call before the policy or a
+// mandate is read. A name with no `/` is a capability's, or the agent's declared tool of that name.
+describe("a tool's key, spelled one way on every call (§15.3)", () => {
+  const LIST_TOOL = "stripe/list_refunds";
+  const calling = async (tool: string, over: Partial<LimitsCallDeps> = {}) => {
+    const params = { limit: 5 };
+    const toolDigest = held(LIST_TOOL);
+    return verifyLimitsCall({ agentDid: SUPPORT, policy: POLICY_URN, pop: await popFor(limitsCallDigest({ policy: POLICY_URN }, tool, params, toolDigest)), tool, params, toolDigest }, deps(over));
+  };
+
+  it("meets the policy's entry however the call spells the server", async () => {
+    expect(spellToolKey("Stripe/list_refunds")).toBe(LIST_TOOL);
+    expect(spellToolKey("Google Calendar/*")).toBe("google-calendar/*");
+    expect(spellToolKey("wallet.send")).toBe("wallet.send");
+    expect(await calling("Stripe/list_refunds")).toMatchObject({ decision: "allow" });
+    expect(await calling(" STRIPE /list_refunds")).toMatchObject({ decision: "allow" });
+  });
+
+  // @invariant a `deny` on a tool is not escaped by spelling its server another way.
+  it("meets a `deny` however the call spells the server", async () => {
+    const denying = { policy: versionOf({ ...policyOf(), tools: { ...policyOf().tools, [LIST_TOOL]: { effect: "deny" } } }) };
+    expect(await calling("Stripe/list_refunds", denying)).toMatchObject({ decision: "deny", reason: "tool_denied" });
+    expect(await calling("stripe/list_refunds", denying)).toMatchObject({ decision: "deny", reason: "tool_denied" });
+  });
+
+  it("keys a name with no server by the one server the agent declared it under, else under `own`", async () => {
+    expect(await calling("list_refunds", { declaredServers: () => ["Stripe", "stripe"] })).toMatchObject({ decision: "allow" });
+    expect(await calling("list_refunds", { declaredServers: () => [] })).toMatchObject({ decision: "deny", reason: "tool_not_covered", tool: "own/list_refunds" });
+  });
+
+  // @refusal
+  it("refuses a name with no server the agent declared under two servers, `tool_ambiguous`", async () => {
+    expect(await calling("list_refunds", { declaredServers: () => ["stripe", "Acme Billing"] })).toMatchObject({ decision: "deny", reason: "tool_ambiguous", agent: { assurance: "device" } });
+  });
+
+  // @refusal
+  it("decides no call to a name with no server for a verifier that cannot say where the agent declared it", async () => {
+    await expect(calling("list_refunds")).rejects.toThrow(/declaredServers is required/);
+  });
+
+  // @refusal
+  it("refuses to publish a policy with two keys that are one tool", () => {
+    const twice = { ...policyOf(), tools: { ...policyOf().tools, "Stripe/list_refunds": { effect: "deny" as const } } };
+    expect(limitsPolicyPublishIssues(twice, { definition: (t: string) => DEFS[spellToolKey(t)] ?? null, isMember: () => true } as never)).toEqual(expect.arrayContaining([expect.stringMatching(/are one tool/)]));
   });
 });
