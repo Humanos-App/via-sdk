@@ -275,6 +275,30 @@ describe("a kind's required fields", () => {
     expect(await verifyEvent(signedWithout(accept, "grantorBinding"), key)).toEqual({ valid: false, reason: "grantor_binding_required" });
   });
 
+  // 3.9 (decided 2026-12-23): before 2026-09-01 no sign-in was recorded, and every decision rested on a code.
+  it("reads a code with no verifiedAt on an ACCEPT from before 2026-09-01", async () => {
+    const code = { grantor: BINDING.grantor, method: "otp" };
+    const base = { subject: URN, event: "ACCEPT", issuer: SIGNER_DID, previousEventDigest: null, grantorBinding: code } as unknown as BuildEventInput;
+    const june = buildEvent({ ...base, validFrom: "2026-06-12T10:02:00.000Z" });
+    expect(june.credentialSubject.grantorBinding).toEqual(code);
+    expect(await verifyEvent(signEvent(june, signer()), key)).toEqual({ valid: true });
+  });
+
+  // @refusal 3.9 (decided 2026-12-23): the exception is a code's, and only before the day sign-ins were recorded.
+  it.each([
+    ["a passkey before 2026-09-01", "passkey", "2026-06-12T10:02:00.000Z"],
+    ["a code on 2026-09-01", "otp", "2026-09-01T00:00:00.000Z"],
+    ["a code after 2026-09-01", "otp", "2026-10-05T10:02:00.000Z"],
+    ["a code on an event with no date", "otp", undefined],
+  ])("refuses a binding with no verifiedAt — %s", async (_case, method, validFrom) => {
+    const base = { subject: URN, event: "ACCEPT", issuer: SIGNER_DID, previousEventDigest: null, validFrom } as unknown as BuildEventInput;
+    expect(() => buildEvent({ ...base, grantorBinding: { grantor: BINDING.grantor, method } } as unknown as BuildEventInput)).toThrow(/grantor_binding_required/);
+    const accept = buildEvent({ ...base, validFrom: validFrom ?? "2026-10-05T10:02:00.000Z", grantorBinding: BINDING } as unknown as BuildEventInput);
+    const { verifiedAt: _t, ...noTime } = BINDING;
+    const tampered = { ...accept, ...(validFrom ? {} : { validFrom: undefined }), credentialSubject: { ...accept.credentialSubject, grantorBinding: { ...noTime, method } } };
+    expect(await verifyEvent(signEvent(tampered as unknown as ReturnType<typeof buildEvent>, signer()), key)).toEqual({ valid: false, reason: "grantor_binding_required" });
+  });
+
   // 3.9: a decision on a session the person signed in to earlier carries that sign-in, with no terms signed.
   it("builds an ACCEPT whose binding is an earlier sign-in's, with no termsDigest or assertion", () => {
     const signIn = { grantor: BINDING.grantor, method: "passkey", cnf: { jkt: "j-1" }, verifiedAt: "2026-12-21T09:52:00.000Z" };

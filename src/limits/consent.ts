@@ -135,7 +135,7 @@ export function acceptedBinding(accept: ViaEvent, credential: ViaMandateCredenti
   const cs = accept?.credentialSubject as unknown as { id?: string; event?: string; grantorBinding?: GrantorBinding & { grantor?: string } } | undefined;
   if (!cs || cs.event !== "ACCEPT" || cs.id !== credential.id) return null;
   // Every `ACCEPT` carries a binding with its `method` and `verifiedAt` (3.9; decided 2026-12-21, Q21).
-  if (eventFieldsIssue(cs)) return null;
+  if (eventFieldsIssue(cs, accept.validFrom)) return null;
   const binding = cs.grantorBinding!;
   // One grantor: a binding that names one must name that one. Several: each `ACCEPT` binds one of them, and says which.
   const grantors = consentGrantors(credential.credentialSubject.mandate.grantor) ?? [];

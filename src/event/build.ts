@@ -214,18 +214,29 @@ const NOT_EVENT_FIELDS = ["actor", "role"] as const;
  *  - `REVOKE` names why the mandate ended early, as a code (4.6; decided 2026-12-21, Q22). A code the reader does
  *    not know is still a reason: it is shown, not refused (4.5).
  *  - `ACCEPT` carries the grantor's binding, with how and when the person authenticated (3.9; decided 2026-12-21,
- *    Q21): on a session the person signed in to earlier too, as that sign-in's `method` and `verifiedAt`.
+ *    Q21): on a session the person signed in to earlier too, as that sign-in's `method` and `verifiedAt`. One dated
+ *    before {@link SIGN_IN_RECORDED_FROM} may carry `method: "otp"` and no `verifiedAt` (decided 2026-12-23).
  */
-export function eventFieldsIssue(cs: { event?: string; reason?: unknown; grantorBinding?: unknown }): string | null {
+export function eventFieldsIssue(
+  cs: { event?: string; reason?: unknown; grantorBinding?: unknown },
+  validFrom?: string,
+): string | null {
   if (cs.event === "REVOKE" && (typeof cs.reason !== "string" || cs.reason === "")) return "reason_required";
   if (cs.event === "ACCEPT") {
     const b = cs.grantorBinding as { method?: unknown; verifiedAt?: unknown } | undefined;
-    if (!b || typeof b !== "object" || typeof b.method !== "string" || typeof b.verifiedAt !== "string") {
+    if (!b || typeof b !== "object" || typeof b.method !== "string") return "grantor_binding_required";
+    if (typeof b.verifiedAt !== "string" && !(b.method === "otp" && _beforeSignInsRecorded(validFrom))) {
       return "grantor_binding_required";
     }
   }
   return null;
 }
+
+/**
+ * The day the issuer began recording how and when a person signed in (3.9; decided 2026-12-23). An `ACCEPT` from
+ * before it, rewritten as v0.4, carries `method: "otp"` and no `verifiedAt`: every decision then rested on a code.
+ */
+export const SIGN_IN_RECORDED_FROM = "2026-09-01T00:00:00.000Z";
 
 /** A credential to content-bind against — a mandate, an event, or any VC-shaped object. */
 export type BindableCredential = Record<string, unknown> | object;
@@ -250,7 +261,7 @@ export function buildEvent(input: BuildEventInput): ViaEvent {
   }
   // Never defaulted: an event that says Humanos and is signed by someone else is refused by a verifier.
   if (!issuer) throw new Error("an event states its issuer — the DID that signs it");
-  const missing = eventFieldsIssue({ event, ...fields });
+  const missing = eventFieldsIssue({ event, ...fields }, validFrom);
   if (missing) throw new Error(`${event} refused: ${missing}`);
   const credentialDigest = given ?? (credential ? credentialDigestOf(credential) : undefined);
   // The kind's own fields, directly in credentialSubject (§2.0); an absent or empty value is left out.
@@ -314,7 +325,7 @@ export async function verifyEvent(
   if (!isSupportedSpecVersion(event.specVersion)) return { valid: false, reason: "spec_version_unsupported" };
   // What was signed, not only who signed it: a correctly signed artifact of another kind is not an event.
   if (!Array.isArray(event.type) || !event.type.includes(TYPE_VIA_EVENT)) return { valid: false, reason: "type_invalid" };
-  const missing = eventFieldsIssue(event.credentialSubject as never);
+  const missing = eventFieldsIssue(event.credentialSubject as never, event.validFrom);
   if (missing) return { valid: false, reason: missing };
   let sigValid: boolean;
   try {
@@ -578,4 +589,9 @@ export function buildIssuanceEvents(input: IssuanceInput): IssuanceResult {
       }).proof as unknown as Record<string, unknown>);
 
   return { events, stampProof, status };
+}
+
+function _beforeSignInsRecorded(validFrom: string | undefined): boolean {
+  const at = validFrom === undefined ? NaN : Date.parse(validFrom);
+  return at < Date.parse(SIGN_IN_RECORDED_FROM);
 }
