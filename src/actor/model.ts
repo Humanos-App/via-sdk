@@ -517,14 +517,16 @@ export function actorSummaryFloor(
  * 26 = the two release-1 lines merged (`goncalo/v04-r1` wrote its own 24 for its renames): an `ACTOR_AFFILIATED`
  * on an organization's chain is refused too, `affiliation_invalid` — it is accepted on an agent's chain only (v0.4
  * §15.11, 2026-12-30), and its claim names its `organization`; an `ALIAS_ADDED` is always a channel's, and the
- * operator carries no `relation` (§15.11); an operator's recovery may rotate a key already revoked (§5, §16.5, #588).
+ * operator carries no `relation` (§15.11); an operator's recovery may rotate a key already revoked (§5, §16.5, #588);
+ * 27 = an `ACTOR_ACCREDITED` above `unverified` without `verifiedAt` or `validUntil` is refused, `accreditation_invalid`,
+ * where it folded with no lapse (v0.4 §15.11, 2026-12-30).
  *
  * A stored record (a checkpoint) is only as current as the fold that wrote it. Seeding a fold from
  * one written by an older version would silently omit whatever the newer fold adds, so a
  * checkpointed read MUST seed only from a record written by this version and replay the whole
  * chain otherwise.
  */
-export const ACTOR_FOLD_VERSION = 26;
+export const ACTOR_FOLD_VERSION = 27;
 
 /** v0.4 §13.2 — an app as an organization's record holds it: the manifest version installed, and who took it. */
 export interface InstalledApp {
@@ -991,6 +993,9 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         if (subject.actorType === "agent") return fail("accreditation_misplaced", i);
         // The registrar is who SIGNED the event — its issuer (v0.3 §18.2) — never a name the claim
         // states about itself: a claim signed before 2026-10-08 may carry one, and it is not read.
+        // v0.4 §15.11 (decided 2026-12-30) — a claim above `unverified` carries `verifiedAt` and `validUntil`, so it
+        // cannot outlive the registrar's period; one without is refused when folded, as when written.
+        if (a.level !== "unverified" && (typeof a.verifiedAt !== "string" || !claimValidUntil(a))) return fail("accreditation_invalid", i);
         // A withdrawal for cause (v0.3 §18.2) is a bottom-rung claim whose reason is from a fixed list.
         const w = (a as { withdrawal?: { reason?: unknown } }).withdrawal;
         if (w !== undefined && (a.level !== "unverified" || typeof w !== "object" || w === null || typeof w.reason !== "string" || !WITHDRAWAL_REASONS.has(w.reason))) {

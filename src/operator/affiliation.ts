@@ -113,6 +113,14 @@ export function buildAccreditation(
   if (input.withdrawal && input.level !== "unverified") {
     throw new Error("a withdrawal for cause is an ACCREDITED at level unverified (v0.3 §18.2)");
   }
+  // v0.4 §15.11 (decided 2026-12-30) — a claim above `unverified` carries the registrar's period, so it cannot outlive
+  // it: `verifiedAt` (the event's time when not given) and `validUntil`. A withdrawal carries neither.
+  if (input.level !== "unverified" && !input.validUntil) {
+    throw new Error(`accreditation_invalid: an accreditation above unverified carries its \`validUntil\` (v0.4 §15.11)`);
+  }
+  if (input.withdrawal && (input.verifiedAt !== undefined || input.validUntil !== undefined)) {
+    throw new Error("accreditation_invalid: a withdrawal carries no `verifiedAt` and no `validUntil` (v0.4 §15.11)");
+  }
   const at = input.validFrom ?? new Date().toISOString();
   const ev = buildEvent({
     subject: input.subject,
@@ -126,7 +134,7 @@ export function buildAccreditation(
     accreditation: {
       level: input.level,
       ...(input.method ? { method: input.method } : {}),
-      verifiedAt: input.verifiedAt ?? at,
+      ...(input.withdrawal ? {} : { verifiedAt: input.verifiedAt ?? at }),
       ...(input.validUntil ? { validUntil: input.validUntil } : {}),
       ...(input.credential ? { credential: input.credential } : {}),
       ...(input.withdrawal ? { withdrawal: { reason: input.withdrawal.reason } } : {}),

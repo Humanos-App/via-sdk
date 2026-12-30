@@ -45,6 +45,8 @@ function acmeVerified(over: Record<string, unknown> = {}): ViaEvent {
       method: "kyb_registry",
       subjectType: "organization",
       verifiedAt: "2026-01-01T00:00:00.000Z",
+      // v0.4 §15.11 (decided 2026-12-30): a claim above `unverified` carries its period.
+      validUntil: "2028-01-01T00:00:00.000Z",
       registrarDid: REGISTRAR,
       ...(rest as Record<string, never>),
       ...(status ? { status } : {}),
@@ -94,7 +96,7 @@ describe("§18 O1–O4 + the ∧ composition", () => {
   // @invariant v0.3 §18.5 O1: a valid signature says who signed, not that the signer is a registrar.
   it("refuses an ACCREDITED the operator signed about itself — a correctly signed self-claim", async () => {
     const selfClaim = buildAccreditation(
-      { subject: ACME, level: "verified", method: "kyb_registry", subjectType: "organization", registrar: "humanos", verifiedAt: "2026-01-01T00:00:00.000Z", registrarDid: ACME } as never,
+      { subject: ACME, level: "verified", method: "kyb_registry", subjectType: "organization", registrar: "humanos", verifiedAt: "2026-01-01T00:00:00.000Z", validUntil: "2028-01-01T00:00:00.000Z", registrarDid: ACME } as never,
       { privateKey: acme.privateKey, verificationMethod: VM_ACME },
     );
     const r = await verifyAccreditation({ agentDid: AGENT, accreditation: selfClaim, affiliation: acmeLink() }, { resolvePublicKey, now });
@@ -156,7 +158,7 @@ describe("§18 O1–O4 + the ∧ composition", () => {
     // "verified". O1 resolves the vm it names and the signature does not check out.
     const selfClaimed = buildAccreditation(
       { subject: ACME, level: "verified", method: "kyb_registry", subjectType: "organization",
-        registrar: "humanos", verifiedAt: "2026-01-01T00:00:00.000Z", registrarDid: REGISTRAR } as never,
+        registrar: "humanos", verifiedAt: "2026-01-01T00:00:00.000Z", validUntil: "2028-01-01T00:00:00.000Z", registrarDid: REGISTRAR } as never,
       { privateKey: evil.privateKey, verificationMethod: VM_REG },
     );
     const r = await verifyAccreditation({ agentDid: AGENT, accreditation: selfClaimed, affiliation: acmeLink() }, { resolvePublicKey, now });
@@ -175,7 +177,7 @@ describe("§18 O1–O4 + the ∧ composition", () => {
 
   // ── O3 (v0.3 §18.2, §18.5): withdrawn for cause — no published list in v0.3 ──
   it("withdrawn for cause → accreditation_revoked with the reason", async () => {
-    const cred = acmeVerified({ level: "unverified", method: undefined, withdrawal: { reason: "struck_off" } });
+    const cred = acmeVerified({ level: "unverified", method: undefined, verifiedAt: undefined, validUntil: undefined, withdrawal: { reason: "struck_off" } });
     const r = await verifyAccreditation({ agentDid: AGENT, accreditation: cred, affiliation: acmeLink() }, { resolvePublicKey, now });
     expect(r.ok).toBe(false);
     expect(r.reason).toBe("accreditation_revoked");
@@ -184,6 +186,20 @@ describe("§18 O1–O4 + the ∧ composition", () => {
 
   it("refuses to build a withdrawal above the bottom rung", () => {
     expect(() => acmeVerified({ withdrawal: { reason: "fraud" } })).toThrow(/level unverified/);
+  });
+
+  // @refusal v0.4 §15.11 (decided 2026-12-30): a claim above `unverified` carries `verifiedAt` and `validUntil`, so
+  // it cannot outlive the registrar's period; a withdrawal carries neither.
+  it("refuses to build a claim above unverified with no `validUntil`, or a withdrawal with a period", () => {
+    for (const level of [{ level: "verified" }, { level: "domain", method: "dns_challenge" }]) {
+      expect(() => acmeVerified({ ...level, validUntil: undefined })).toThrow(/accreditation_invalid/);
+    }
+    expect(() => acmeVerified({ level: "unverified", method: undefined, validUntil: undefined, withdrawal: { reason: "fraud" } })).toThrow(/accreditation_invalid/);
+    const withdrawn = acmeVerified({ level: "unverified", method: undefined, verifiedAt: undefined, validUntil: undefined, withdrawal: { reason: "fraud" } });
+    const claim = (withdrawn.credentialSubject as unknown as { accreditation: Record<string, unknown> }).accreditation;
+    expect(claim).toEqual({ level: "unverified", withdrawal: { reason: "fraud" } });
+    // A plain `unverified`, no withdrawal, needs no period.
+    expect(() => acmeVerified({ level: "unverified", method: undefined, validUntil: undefined })).not.toThrow();
   });
 
   // ── O4 decay ───────────────────────────────────────────────────────────────

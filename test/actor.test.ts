@@ -743,7 +743,7 @@ describe("detail fields — each event kind reads the field the spec names", () 
 
   it("ACCREDITED reads the accreditation from its own `accreditation` field", () => {
     const g = genesis({ actorType: "organization" });
-    const acc = evNamed("ACTOR_ACCREDITED", { accreditation: { level: "verified", method: "kyb_registry", registrar: "humanos" } }, g);
+    const acc = evNamed("ACTOR_ACCREDITED", { accreditation: { level: "verified", method: "kyb_registry", registrar: "humanos", verifiedAt: "2026-07-08T11:00:00.000Z", validUntil: "2028-07-08T11:00:00.000Z" } }, g);
     const r = foldActorChain([g, acc]);
     if (!r.ok) throw new Error(r.reason);
     expect(r.subject.accreditation).toMatchObject({ level: "verified", method: "kyb_registry" });
@@ -1646,7 +1646,7 @@ describe("§3.6c MERGED — the survivor's half of a merge, in one event", () =>
 
 describe("§18 ACCREDITED — a registrar's claim, on the actor's own chain", () => {
   const accredited = (over: Record<string, unknown> = {}) =>
-    (p: ViaEvent) => ev("ACTOR_ACCREDITED", { accreditation: { level: "verified", method: "kyb_registry", registrar: "humanos", verifiedAt: "2026-07-08T11:00:00.000Z", ...over } }, { prev: p });
+    (p: ViaEvent) => ev("ACTOR_ACCREDITED", { accreditation: { level: "verified", method: "kyb_registry", registrar: "humanos", verifiedAt: "2026-07-08T11:00:00.000Z", validUntil: "2028-07-08T11:00:00.000Z", ...over } }, { prev: p });
 
   /** `chain()` always starts from an AGENT genesis, and an agent may not be accredited — so these
    *  build their own chain from an organization. */
@@ -1671,17 +1671,23 @@ describe("§18 ACCREDITED — a registrar's claim, on the actor's own chain", ()
     const now = foldActorChain(orgChain(accredited({ validUntil: "2027-07-08T11:00:00.000Z" })));
     if (!now.ok) throw new Error("fold failed");
     expect(now.subject.accreditation).toMatchObject({ validUntil: "2027-07-08T11:00:00.000Z" });
-    // No lapse stated: none recorded.
-    const open = foldActorChain(orgChain(accredited()));
-    if (!open.ok) throw new Error("fold failed");
-    expect(open.subject.accreditation).not.toHaveProperty("validUntil");
+  });
+
+  // @refusal v0.4 §15.11 (decided 2026-12-30): a claim above `unverified` carries `verifiedAt` and `validUntil`; one
+  // without is refused when folded, so it cannot outlive the registrar's period. It used to fold with no lapse.
+  it.each([
+    ["no `validUntil`", { validUntil: undefined }],
+    ["no `verifiedAt`", { verifiedAt: undefined }],
+    ["neither, at `domain`", { level: "domain", method: "dns_challenge", verifiedAt: undefined, validUntil: undefined }],
+  ])("refuses a claim above unverified with %s", (_case, over) => {
+    expect(foldActorChain(orgChain(accredited(over)))).toMatchObject({ ok: false, reason: "accreditation_invalid", at: 1 });
   });
 
   // @invariant v0.3 §18.2: the registrar is who SIGNED the event — its issuer — never a name the
   // claim states about itself. A claim signed before 2026-10-08 may carry one; it is not read.
   it("records the event's signer as the registrar, whatever the claim names", () => {
     const stated = foldActorChain(orgChain(accredited({ registrar: "some-other-registrar" })));
-    const silent = foldActorChain(orgChain((p: ViaEvent) => ev("ACTOR_ACCREDITED", { accreditation: { level: "domain", method: "dns_challenge" } }, { prev: p })));
+    const silent = foldActorChain(orgChain((p: ViaEvent) => ev("ACTOR_ACCREDITED", { accreditation: { level: "domain", method: "dns_challenge", verifiedAt: "2026-07-08T11:00:00.000Z", validUntil: "2028-07-08T11:00:00.000Z" } }, { prev: p })));
     if (!stated.ok || !silent.ok) throw new Error("fold failed");
     const signer = orgChain()[0]!.issuer;
     expect(stated.subject.accreditation?.registrar).toBe(signer);
