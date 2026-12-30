@@ -9,6 +9,7 @@ import {
   limitsOutcomeParams,
   limitsPolicyPublishIssues,
   buildPoP,
+  adoptLimitsDescription,
   buildRule,
   generateEd25519Key,
   generateP256Key,
@@ -62,7 +63,7 @@ const policyOf = (over: Partial<LimitsPolicy["tools"][string]> = {}): LimitsPoli
 });
 const versionOf = (content: LimitsPolicy) => ({ content, policyDigest: policyDigest(content as never) });
 const limits = (over: Partial<MandateLimits> = {}): MandateLimits => ({
-  description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "agent" },
+  description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "requester" },
   maxCalls: 1,
   tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: "amount", op: "<=", value: 120 }], REFUND.inputSchema)] } },
   ...over,
@@ -161,10 +162,23 @@ describe("a v0.4 mandate (§15.2, §15.7)", () => {
 
   // @invariant §15.2: `proposedBy` is the proposer's DID alone; `author` already says whether the draft was kept.
   it("writes who proposed its words as a DID, with no `adopted`", () => {
-    const proposed = { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "agent" as const, proposedBy: SUPPORT };
+    const proposed = { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "requester" as const, proposedBy: SUPPORT };
     expect(issue({ limits: limits({ description: proposed }) }).credentialSubject.mandate.description).toEqual(proposed);
     const v03 = { ...proposed, proposedBy: { actor: SUPPORT, adopted: true } };
     expect(() => issue({ limits: limits({ description: v03 }) })).toThrow(/the proposer's DID alone, with no `adopted`/);
+  });
+
+  // @refusal §15.2 (decided 2026-12-30): `author` is `issuer`, `requester` or `grantor`; v0.3's `agent` is neither
+  // written nor read on a 0.4 mandate.
+  it("writes `requester` for words the agent drafted and the person kept, and refuses `agent`", async () => {
+    expect(adoptLimitsDescription({ draft: { text: "Refund order 1182", lang: "en" }, proposedBy: SUPPORT, accepted: "Refund order 1182" })).toEqual({ text: "Refund order 1182", lang: "en", author: "requester", proposedBy: SUPPORT });
+    expect(() => issue({ limits: limits({ description: { text: "Refund order 1182", lang: "en", author: "agent" as never } }) })).toThrow(/description_author_invalid|description\.author/);
+    const old = structuredClone(mandate);
+    delete (old as { proof?: unknown }).proof;
+    (old.credentialSubject.mandate.description as unknown as Record<string, unknown>).author = "agent";
+    const signed = sign(old);
+    const held = { loadMandate: () => ({ mandate: signed, record: { status: "ACTIVE" as const }, candidates: [keyOf(supportKey)] }) };
+    expect(await underMandate({ amount: 100 }, held, signed)).toMatchObject({ decision: "deny", reason: "consent_invalid" });
   });
 
   // @refusal a request the reviewer refused is never built, and one that says nothing of the reviewer is not either.

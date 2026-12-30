@@ -21,7 +21,8 @@ export type DescriptionProblem =
   | "description_lang_missing"
   | "description_author_invalid";
 
-const AUTHORS = new Set(["issuer", "agent", "grantor"]);
+/** v0.4 §15.2 (decided 2026-12-30): `requester` in place of `agent`, for an agent and an organization alike. */
+const AUTHORS = new Set(["issuer", "requester", "grantor"]);
 
 /** Validate one description object (§20.1): its shape. */
 export function validateDescription(d: MandateDescription | undefined): { ok: true } | { ok: false; reason: DescriptionProblem } {
@@ -50,9 +51,10 @@ export interface AdoptInput {
  * §20.2 — the adoption bar.
  *
  * A click is consent to a grant; it is NOT authorship of a sentence. So text the grantor accepted
- * unchanged stays the AGENT's (`author: "agent"`, `adopted: true`), and becomes the grantor's only
- * when they edited it. The difference is what §20.2's narrowing rule keys on: agent-authored words
- * may deny or escalate a call, never allow one.
+ * unchanged stays the REQUESTER's (`author: "requester"`, v0.4 §15.2; v0.3's `agent`), and becomes the grantor's
+ * only when they edited it. The difference is what §20.2's narrowing rule keys on: requester-authored words
+ * may deny or escalate a call, never allow one. Its `proposedBy { actor, adopted }` is v0.3's shape: a v0.4
+ * mandate is written with {@link adoptLimitsDescription}.
  *
  * Comparison is on trimmed text: leading whitespace is not an edit, and treating it as one would
  * let a UI hand an agent grantor-authorship for free.
@@ -62,7 +64,7 @@ export function adoptDescription(input: AdoptInput): MandateDescription {
   return {
     text: input.accepted.trim(),
     lang: input.draft.lang,
-    author: edited ? "grantor" : "agent",
+    author: edited ? "grantor" : "requester",
     proposedBy: { actor: input.proposedBy, adopted: true },
   };
 }

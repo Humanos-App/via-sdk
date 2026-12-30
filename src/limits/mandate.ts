@@ -82,23 +82,28 @@ export function buildLimitsMandate(input: BuildLimitsMandateInput, ctx: MandateL
 }
 
 /**
- * §15.2 — what a v0.4 description may not carry, in words: `proposedBy` is the proposer's DID alone, with no
- * `adopted` (`author` already says whether the draft was kept). Empty when it holds.
+ * §15.2 — what a v0.4 description may not carry, in words: `author` is `issuer`, `requester` or `grantor` (decided
+ * 2026-12-30, replacing `agent`), and `proposedBy` is the proposer's DID alone, with no `adopted` (`author` already
+ * says whether the draft was kept). Empty when it holds.
  */
 export function v04DescriptionIssues(description: unknown): string[] {
-  const proposedBy = (description as { proposedBy?: unknown } | undefined)?.proposedBy;
-  if (proposedBy === undefined) return [];
-  return typeof proposedBy === "string" && proposedBy.startsWith("did:") ? [] : ["`description.proposedBy` is the proposer's DID alone, with no `adopted`"];
+  const d = description as { author?: unknown; proposedBy?: unknown } | undefined;
+  const issues: string[] = [];
+  if (d?.author !== undefined && !V04_AUTHORS.includes(d.author as never)) issues.push(`\`description.author\` is one of ${V04_AUTHORS.join(", ")}`);
+  const proposedBy = d?.proposedBy;
+  if (proposedBy !== undefined && !(typeof proposedBy === "string" && proposedBy.startsWith("did:"))) issues.push("`description.proposedBy` is the proposer's DID alone, with no `adopted`");
+  return issues;
 }
+const V04_AUTHORS = ["issuer", "requester", "grantor"] as const;
 
 /**
  * §15.2 — v0.3 §20.2's adoption bar, written as a v0.4 mandate writes it: text the grantor accepted unchanged stays
- * the agent's (`author: "agent"`), and becomes the grantor's only when they edited it; `proposedBy` is the
- * proposer's DID alone. v0.3's `adoptDescription` writes `{ actor, adopted }`.
+ * the requester's (`author: "requester"`, decided 2026-12-30, replacing `agent`), and becomes the grantor's only when
+ * they edited it; `proposedBy` is the proposer's DID alone. v0.3's `adoptDescription` writes `{ actor, adopted }`.
  */
 export function adoptLimitsDescription(input: { draft: { text: string; lang: string }; proposedBy: string; accepted: string }): MandateDescription {
   const edited = input.accepted.trim() !== input.draft.text.trim();
-  return { text: input.accepted.trim(), lang: input.draft.lang, author: edited ? "grantor" : "agent", proposedBy: input.proposedBy };
+  return { text: input.accepted.trim(), lang: input.draft.lang, author: edited ? "grantor" : "requester", proposedBy: input.proposedBy };
 }
 
 /**
@@ -169,6 +174,8 @@ export function isLimitsMandate(credential: Pick<ViaMandateCredential, "specVers
 export function limitsOf(credential: ViaMandateCredential): MandateLimits | null {
   const m = credential.credentialSubject.mandate;
   if (!isLimitsMandate(credential) || !m.description || !Number.isInteger(m.maxCalls) || !m.tools || typeof m.tools !== "object") return null;
+  // §15.2 (decided 2026-12-30) — `author` is `issuer`, `requester` or `grantor`: a 0.4 mandate saying `agent` is refused.
+  if (v04DescriptionIssues(m.description).length) return null;
   const removed = m as unknown as Record<string, unknown>;
   if (removed.action !== undefined || removed.enforcement !== undefined || removed.userParams !== undefined || removed.stepUp !== undefined || removed.scope !== undefined || removed.context !== undefined) return null;
   // 3.6 (decided 2026-12-21, Q14): the reviewer's verdict at issue is in the signed body, required on a mandate for

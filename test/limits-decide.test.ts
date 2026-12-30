@@ -53,7 +53,7 @@ const policy = (over: Partial<LimitsPolicy> = {}): LimitsPolicy => ({
   ...over,
 });
 const limits = (over: Partial<MandateLimits> = {}): MandateLimits => ({
-  description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "agent" },
+  description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "requester" },
   maxCalls: 1,
   tools: { "stripe/create_refund": { digest: toolDefinitionDigest(REFUND), rules: [rule([{ left: "amount", op: "<=", value: 120 }]), rule([{ left: "order", op: "==", value: "1182" }])] } },
   ...over,

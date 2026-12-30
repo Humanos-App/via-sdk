@@ -42,6 +42,8 @@ describe("validateDescription (§20.1)", () => {
     ["empty text — %s", { text: "   " }, "description_empty"],
     ["no language — %s", { lang: "" }, "description_lang_missing"],
     ["an author outside the three — %s", { author: "platform" }, "description_author_invalid"],
+    // v0.4 §15.2 (decided 2026-12-30): v0.3's `agent` is `requester` now, and no longer one of the three.
+    ["v0.3's author `agent` — %s", { author: "agent" }, "description_author_invalid"],
     ["more words than the reader holds — %s", { text: "x".repeat(DESCRIPTION_MAX_LENGTH + 1) }, "description_too_long"],
   ])("refuses %s", (_case, over, reason) => {
     const r = validateDescription(words(over as Partial<MandateDescription>));
@@ -58,9 +60,10 @@ describe("validateDescription (§20.1)", () => {
 describe("adoptDescription — the adoption bar (§20.2)", () => {
   const draft = { text: "Read #random once a day.", lang: "en" };
 
-  it("keeps words the agent drafted and the person accepted as the AGENT's", () => {
+  // v0.4 §15.2 (decided 2026-12-30): `requester` in place of v0.3's `agent`.
+  it("keeps words the agent drafted and the person accepted as the REQUESTER's", () => {
     const d = adoptDescription({ draft, proposedBy: AGENT, accepted: "Read #random once a day." });
-    expect(d).toMatchObject({ author: "agent", proposedBy: { actor: AGENT, adopted: true } });
+    expect(d).toMatchObject({ author: "requester", proposedBy: { actor: AGENT, adopted: true } });
   });
 
   it("makes them the grantor's once the grantor edits them", () => {
@@ -72,7 +75,7 @@ describe("adoptDescription — the adoption bar (§20.2)", () => {
   // for the price of a trailing space in a textarea.
   it("does not count whitespace as an edit", () => {
     const d = adoptDescription({ draft, proposedBy: AGENT, accepted: "  Read #random once a day.  " });
-    expect(d.author).toBe("agent");
+    expect(d.author).toBe("requester");
   });
 });
 
@@ -80,7 +83,7 @@ describe("mayWidenAuthority — the narrowing rule (§20.2)", () => {
   it.each([
     ["grantor", true],
     ["issuer", true],
-    ["agent", false],
+    ["requester", false],
   ])("words written by the %s may widen: %s", (author, expected) => {
     expect(mayWidenAuthority(words({ author: author as MandateDescription["author"] }))).toBe(expected);
   });

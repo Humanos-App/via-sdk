@@ -56,7 +56,7 @@ const mandate = stampMandate(
     {
       subjectOrg: ORG, grantor: ANA, authorizedDids: [ORG], authorizedAgents: [key],
       limits: {
-        description: { text: "Refund order 1182, up to 120 EUR", lang: "en", author: "agent" },
+        description: { text: "Refund order 1182, up to 120 EUR", lang: "en", author: "requester" },
         maxCalls: 1,
         tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules: [amountUpTo(120)] } },
       },
