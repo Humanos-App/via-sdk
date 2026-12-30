@@ -38,6 +38,8 @@ const _everySlotHasAHome: Dropped extends never ? true : Dropped = true;
 const SIGNER_DID = "did:web:humanos.tech";
 const VM = "did:web:humanos.tech#key-1";
 const URN = "urn:via:credential:0199a0d0-0000-7000-8000-000000000001";
+/** A grantor's binding, which every `ACCEPT` carries (3.9; decided 2026-12-21, Q21). */
+const BINDING = { grantor: "did:web:humanos.tech:user:ana", method: "otp", channel: "email", verifiedAt: "2026-12-21T10:00:00.000Z" } as const;
 
 /** Who approved, and how: an `ACCEPT` is not built without it. */
 const BOUND = buildOtpGrantorBinding("did:web:humanos.tech:user:ana", "email", "2026-12-01T00:00:00.000Z");
@@ -194,6 +196,29 @@ describe("a first event's previousEventDigest (v0.4 §15.11)", () => {
     expect(eventChainLink(filled)).not.toBe(eventChainLink(absent));
   });
 
+  // v0.4 §15.7 — a chain begun before the renames goes on after them: the old name is read where it was signed.
+  it("walks a chain whose earlier events name their link `previousEvent`, as signed before the renames", async () => {
+    const first = buildChainedEvent({ subject: URN, event: "ISSUE", previous: null, signer: signer() });
+    const { proof: _proof, ...unsigned } = buildChainedEvent({ subject: URN, event: "ACCEPT", grantorBinding: BINDING, signer: signer() });
+    const before = signEvent({ ...unsigned, credentialSubject: { ...unsigned.credentialSubject, previousEvent: eventChainLink(first) } } as never, signer());
+    const after = buildChainedEvent({ subject: URN, event: "CALL_COMPLETED", specVersion: "0.4", previous: before, signer: signer() } as unknown as BuildChainedEventInput);
+
+    expect(await walkEventChain([first, before, after])).toEqual({ ok: true });
+    const audit = await auditEventChain(URN, [first, before, after], key);
+    expect(audit.ok).toBe(true);
+    expect(audit.events.map((e) => e.chainLinkValid)).toEqual([true, true, true]);
+  });
+
+  // @refusal an event naming its link twice names none: which one it meant is not for a reader to pick.
+  it("refuses an event that names its link both ways", async () => {
+    const first = buildChainedEvent({ subject: URN, event: "ISSUE", previous: null, signer: signer() });
+    const { proof: _proof, ...unsigned } = buildChainedEvent({ subject: URN, event: "ACCEPT", grantorBinding: BINDING, previous: first, signer: signer() });
+    const both = signEvent({ ...unsigned, credentialSubject: { ...unsigned.credentialSubject, previousEvent: eventChainLink(first) } } as never, signer());
+
+    expect(await walkEventChain([first, both])).toEqual({ ok: false, reason: "previousEvent_mismatch_at_1" });
+    expect((await auditEventChain(URN, [first, both], key)).events[1]!.chainLinkValid).toBe(false);
+  });
+
   // @refusal after the first, absent and `null` are a broken link, as they always were.
   it("refuses a later event whose previousEventDigest is absent or null", async () => {
     const first = buildChainedEvent({ subject: URN, event: "ISSUE", previous: null, signer: signer() });
@@ -213,19 +238,101 @@ describe("a first event's previousEventDigest (v0.4 §15.11)", () => {
 describe("an event that ends or accepts a mandate says why, or who", () => {
   const input = (event: string, over: object = {}) => ({ subject: URN, event, issuer: SIGNER_DID, ...over }) as unknown as BuildEventInput;
 
-  it("builds a REVOKE with each listed reason, and a lapsed draft's CANCEL", () => {
+  // v0.4 §15.8.1 (decided 2026-12-30, R1-4 with a code of its own): the issuer's CANCEL of a lapsed draft says
+  // `draft_lapsed`, never `credential_expired`; an organization's says `withdrawn`.
+  it("builds a REVOKE with each listed reason, a lapsed draft's CANCEL and an organization's", () => {
     for (const reason of REVOKE_REASONS) expect(buildEvent(input("REVOKE", { reason })).credentialSubject.reason).toBe(reason);
-    expect(buildEvent(input("CANCEL", { reason: DRAFT_LAPSED })).credentialSubject.reason).toBe("credential_expired");
-    expect(buildEvent(input("CANCEL")).credentialSubject).not.toHaveProperty("reason");
+    expect(buildEvent(input("CANCEL", { reason: DRAFT_LAPSED })).credentialSubject.reason).toBe("draft_lapsed");
+    expect(buildEvent(input("CANCEL", { reason: "withdrawn" })).credentialSubject.reason).toBe("withdrawn");
   });
 
   // @refusal
   it.each([
     ["a REVOKE with no reason", "REVOKE", {}],
     ["a REVOKE with a reason outside the list", "REVOKE", { reason: "changed my mind" }],
-    ["a CANCEL with another reason", "CANCEL", { reason: "withdrawn" }],
+    ["a CANCEL with no reason", "CANCEL", {}],
+    ["a CANCEL with a reason outside the list", "CANCEL", { reason: "credential_expired" }],
     ["an ACCEPT with no grantorBinding", "ACCEPT", {}],
   ])("does not build %s", (_case, event, over) => {
     expect(() => buildEvent(input(event, over))).toThrow();
+  });
+});
+
+// A kind's required fields: a writer refuses to build the event, a reader refuses it signed.
+describe("a kind's required fields", () => {
+  const signer = () => ({ privateKey: platform.privateKey, verificationMethod: VM });
+  const key = () => platform.publicKey;
+  /** Sign `e` with a field taken out after it was built: what another writer could have signed. */
+  const signedWithout = (e: ReturnType<typeof buildEvent>, field: string) => {
+    const { [field]: _gone, ...cs } = e.credentialSubject as unknown as Record<string, unknown>;
+    return signEvent({ ...e, credentialSubject: cs } as unknown as ReturnType<typeof buildEvent>, signer());
+  };
+
+  // @refusal 4.6 (decided 2026-12-21, Q22): every early end of a mandate says why.
+  it("refuses a REVOKE without a reason, and reads a code it does not know", async () => {
+    const base = { subject: URN, event: "REVOKE", issuer: SIGNER_DID, previousEventDigest: null } as unknown as BuildEventInput;
+    expect(() => buildEvent(base)).toThrow(/reason_required/);
+    expect(() => buildEvent({ ...base, reason: "" })).toThrow(/reason_required/);
+    const revoke = buildEvent({ ...base, reason: "withdrawn" });
+    expect(revoke.credentialSubject.reason).toBe("withdrawn");
+    expect(await verifyEvent(signEvent(revoke, signer()), key)).toEqual({ valid: true });
+    // A code added later is still a reason: shown, not refused (4.5). A writer writes only a listed code (v0.4
+    // §15.8.1), so the later code is signed as another writer would have signed it.
+    const later = { ...revoke, credentialSubject: { ...revoke.credentialSubject, reason: "a_later_code" } } as ReturnType<typeof buildEvent>;
+    expect(await verifyEvent(signEvent(later, signer()), key)).toEqual({ valid: true });
+    expect(await verifyEvent(signedWithout(revoke, "reason"), key)).toEqual({ valid: false, reason: "reason_required" });
+  });
+
+  // @refusal 1.8 (decided 2026-12-21, E6): an event without `proof` is refused as one whose signature does not verify.
+  it("refuses an event with no proof as one whose signature does not verify", async () => {
+    const revoke = buildEvent({ subject: URN, event: "REVOKE", issuer: SIGNER_DID, previousEventDigest: null, reason: "withdrawn" } as unknown as BuildEventInput);
+    const signed = signEvent(revoke, signer());
+    const forged = { ...signed, proof: { ...signed.proof!, proofValue: "z" + "1".repeat(80) } };
+    expect(await verifyEvent(revoke, key)).toEqual({ valid: false, reason: "signature_invalid" });
+    expect((await verifyEvent(forged as never, key)).reason).toBe("signature_invalid");
+  });
+
+  // @refusal 3.9 (decided 2026-12-21, Q21): every ACCEPT carries how and when the person authenticated.
+  it("refuses an ACCEPT without a binding, or one with no method or verifiedAt", async () => {
+    const base = { subject: URN, event: "ACCEPT", issuer: BINDING.grantor, previousEventDigest: null } as unknown as BuildEventInput;
+    expect(() => buildEvent(base)).toThrow(/grantor_binding_required/);
+    const { verifiedAt: _t, ...noTime } = BINDING;
+    expect(() => buildEvent({ ...base, grantorBinding: noTime } as unknown as BuildEventInput)).toThrow(/grantor_binding_required/);
+    const { method: _m, ...noMethod } = BINDING;
+    expect(() => buildEvent({ ...base, grantorBinding: noMethod } as unknown as BuildEventInput)).toThrow(/grantor_binding_required/);
+    const accept = buildEvent({ ...base, grantorBinding: BINDING } as unknown as BuildEventInput);
+    expect(await verifyEvent(signEvent(accept, signer()), key)).toEqual({ valid: true });
+    expect(await verifyEvent(signedWithout(accept, "grantorBinding"), key)).toEqual({ valid: false, reason: "grantor_binding_required" });
+  });
+
+  // 3.9 (decided 2026-12-23): before 2026-09-01 no sign-in was recorded, and every decision rested on a code.
+  it("reads a code with no verifiedAt on an ACCEPT from before 2026-09-01", async () => {
+    const code = { grantor: BINDING.grantor, method: "otp" };
+    const base = { subject: URN, event: "ACCEPT", issuer: SIGNER_DID, previousEventDigest: null, grantorBinding: code } as unknown as BuildEventInput;
+    const june = buildEvent({ ...base, validFrom: "2026-06-12T10:02:00.000Z" });
+    expect(june.credentialSubject.grantorBinding).toEqual(code);
+    expect(await verifyEvent(signEvent(june, signer()), key)).toEqual({ valid: true });
+  });
+
+  // @refusal 3.9 (decided 2026-12-23): the exception is a code's, and only before the day sign-ins were recorded.
+  it.each([
+    ["a passkey before 2026-09-01", "passkey", "2026-06-12T10:02:00.000Z"],
+    ["a code on 2026-09-01", "otp", "2026-09-01T00:00:00.000Z"],
+    ["a code after 2026-09-01", "otp", "2026-10-05T10:02:00.000Z"],
+    ["a code on an event with no date", "otp", undefined],
+  ])("refuses a binding with no verifiedAt — %s", async (_case, method, validFrom) => {
+    const base = { subject: URN, event: "ACCEPT", issuer: SIGNER_DID, previousEventDigest: null, validFrom } as unknown as BuildEventInput;
+    expect(() => buildEvent({ ...base, grantorBinding: { grantor: BINDING.grantor, method } } as unknown as BuildEventInput)).toThrow(/grantor_binding_required/);
+    const accept = buildEvent({ ...base, validFrom: validFrom ?? "2026-10-05T10:02:00.000Z", grantorBinding: BINDING } as unknown as BuildEventInput);
+    const { verifiedAt: _t, ...noTime } = BINDING;
+    const tampered = { ...accept, ...(validFrom ? {} : { validFrom: undefined }), credentialSubject: { ...accept.credentialSubject, grantorBinding: { ...noTime, method } } };
+    expect(await verifyEvent(signEvent(tampered as unknown as ReturnType<typeof buildEvent>, signer()), key)).toEqual({ valid: false, reason: "grantor_binding_required" });
+  });
+
+  // 3.9: a decision on a session the person signed in to earlier carries that sign-in, with no terms signed.
+  it("builds an ACCEPT whose binding is an earlier sign-in's, with no termsDigest or assertion", () => {
+    const signIn = { grantor: BINDING.grantor, method: "passkey", cnf: { jkt: "j-1" }, verifiedAt: "2026-12-21T09:52:00.000Z" };
+    const accept = buildEvent({ subject: URN, event: "ACCEPT", issuer: BINDING.grantor, previousEventDigest: null, grantorBinding: signIn } as unknown as BuildEventInput);
+    expect(accept.credentialSubject.grantorBinding).toEqual(signIn);
   });
 });

@@ -106,7 +106,7 @@ export async function registerChallenge(deps: RegisterChallengeDeps = {}): Promi
 const EVIDENCE_KINDS: ReadonlySet<string> = new Set(["device_self", "custody", "attestation_eat", "webauthn"]);
 
 export interface RegisterAgentKeyInput {
-  /** The key being bound. For key-carrying evidence (webauthn / attestation-eat) the
+  /** The key being bound. For key-carrying evidence (webauthn / attestation_eat) the
    *  bound key is DERIVED from the evidence; if a `cnf` is still supplied it MUST match. */
   cnf: { jwk: Jwk };
   evidence: ConfinementEvidence;
@@ -239,7 +239,7 @@ export async function registerAgentKey(
   if (!result.ok) return result;
 
   // The bound cnf is the key the EVIDENCE proves. For key-carrying evidence
-  // (webauthn / attestation-eat) it is DERIVED from the evidence and the client MAY omit
+  // (webauthn / attestation_eat) it is DERIVED from the evidence and the client MAY omit
   // its own cnf. If the client DID submit a real key, it must match — the rung means
   // nothing unless the confined key IS the key being bound.
   const boundJkt = jwkThumbprint(result.cnf.jwk);

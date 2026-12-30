@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { buildRule, evaluateLimitRule, ruleFailureCode, ruleIssues, signedConditions, type RulePlace } from "../src/limits/rule.js";
 import { flagIssues, isViaTime, nullFields, parsePeriod, viaTime } from "../src/limits/format.js";
 import { inputsWithDefaults, toolDefinitionDigest } from "../src/limits/tool.js";
-import { effectiveRung } from "../src/agent/verify-limits.js";
+import { effectiveRung, limitsAgentEnv } from "../src/agent/verify-limits.js";
 import type { JsonSchema, LimitCondition } from "../src/limits/types.js";
 
 const LISTS: JsonSchema = {
@@ -75,9 +75,9 @@ describe("a condition on a list's items (§15.11)", () => {
     expect(passes({ left: "tags", op: "includes_all", value: ["audit"] }, { tags: ["audit", "x"] })).toBe(true);
     expect(passes({ left: "tags", op: "includes_all", value: ["audit"] }, { tags: [] })).toBe(false);
     expect(ruleIssues({ conditions: [{ left: "tags", op: "in", value: ["a", "b"] }], expression: "x" }, place).join()).toMatch(/not an operator for the kind list/);
-    // A list whose items have no kind, or are objects, takes no op on the list itself.
+    // A list whose items have no kind, or are objects, takes no operator on the list itself.
     for (const left of ["loose", "lines"]) {
-      expect(ruleIssues({ conditions: [{ left, op: "includes_all", value: ["a"] }], expression: "x" }, place).join()).toMatch(/not an op/);
+      expect(ruleIssues({ conditions: [{ left, op: "includes_all", value: ["a"] }], expression: "x" }, place).join()).toMatch(/not an operator/);
     }
   });
 });
@@ -149,9 +149,17 @@ describe("a key's runtime (§15.11)", () => {
   it("is read as the record writes it: `agent.runtime.class` and `agent.runtime.at`", () => {
     expect(issues([{ left: "agent.runtime.class", op: "==", value: "tee" }], root)).toEqual([]);
     const rule = buildRule([{ left: "agent.runtime.class", op: "==", value: "tee" }]);
-    const run = (agent: Record<string, unknown>) => evaluateLimitRule(rule, { params: {}, agent }, { in: "policy" }).passed;
+    const run = (agent: Record<string, unknown>) => evaluateLimitRule(rule, { params: {}, agent: limitsAgentEnv(agent) }, { in: "policy" }).passed;
     expect(run({ did: "did:a", runtime: { class: "tee", at: "2026-12-01T00:00:00.000Z" } })).toBe(true);
     expect(run({ did: "did:a", runtime: { class: "process" } })).toBe(false);
+    // The flat pair a v0.3 projection gives is rewritten for a v0.4 rule.
+    // …and its time is text (6.4, Q19).
+    const at = "1970-01-01T00:00:00.001Z";
+    expect(limitsAgentEnv({ did: "did:a", runtime: "tee", runtimeAt: 1 })).toEqual({ did: "did:a", runtime: { class: "tee", at } });
+    expect(limitsAgentEnv({ did: "did:a", runtime: { class: "tee", at: 1 } })).toEqual({ did: "did:a", runtime: { class: "tee", at } });
+    expect(limitsAgentEnv({ did: "did:a" })).toEqual({ did: "did:a" });
+    expect(run({ did: "did:a", runtime: "tee", runtimeAt: 1 })).toBe(true);
+    expect(run({ did: "did:a", runtime: "process" })).toBe(false);
     expect(run({ did: "did:a" })).toBe(false);
   });
 
@@ -171,7 +179,7 @@ describe("the code a failed rule answers (§15.8)", () => {
     [["agent.root"], "root_not_accepted"],
     [["agent.assurance"], "agent_assurance_insufficient"],
     [["agent.runtime.class"], "agent_assurance_insufficient"],
-    [["agent.op.org"], "agent_assurance_insufficient"],
+    [["agent.operator.organization"], "agent_assurance_insufficient"],
     [["agent.assurance", "agent.binding"], "agent_assurance_insufficient"],
     [["agent.did", "agent.assurance"], "agent_assurance_insufficient"],
     [["accreditation.level"], "accreditation_insufficient"],
@@ -296,5 +304,52 @@ describe("a tool's digest, worked (§15.3, T7)", () => {
   it("is another value for any other definition", () => {
     expect(toolDefinitionDigest({ ...DEFINITION, description: "Refund a charge" })).not.toBe(DIGEST);
     expect(toolDefinitionDigest({ ...DEFINITION, name: "create_refunds" })).not.toBe(DIGEST);
+  });
+});
+
+// 6.4 (decided 2026-12-21, Q19): a time in a rule, and every time a rule reads, is RFC 3339 text in UTC with
+// milliseconds, so the same text compares in order and a rule runs again on the record as it ran on the call.
+describe("a time in a rule is text (6.4)", () => {
+  const root: RulePlace = { document: "policy", root: true };
+  const AT = "2026-12-01T00:00:00.000Z";
+
+  // @refusal a time compared with a number, or written another way, is refused at publish or issue.
+  it.each(["agent.verifiedAt", "agent.runtime.at", "accreditation.verifiedAt"])("refuses `%s` compared with a number", (left) => {
+    expect(issues([{ left, op: ">=", value: AT }], root)).toEqual([]);
+    expect(issues([{ left, op: ">=", value: Date.parse(AT) }], root)).not.toEqual([]);
+    expect(issues([{ left, op: ">=", value: "2026-12-01" }], root)).not.toEqual([]);
+    expect(issues([{ left, op: ">=", value: "2026-12-01T01:00:00.000+01:00" }], root)).not.toEqual([]);
+  });
+
+  // @refusal an input of format date-time takes the same text.
+  it("refuses an input's time written with no milliseconds or an offset", () => {
+    const inputs: JsonSchema = { type: "object", properties: { due: { type: "string", format: "date-time" } } };
+    const at: RulePlace = { document: "policy", root: false, inputs };
+    expect(ruleIssues(buildRule([{ left: "due", op: "<=", value: AT }], inputs), at)).toEqual([]);
+    expect(ruleIssues(buildRule([{ left: "due", op: "<=", value: "2026-12-01T00:00:00Z" }], inputs), at)).not.toEqual([]);
+  });
+
+  it("gives a rule `agent.verifiedAt` as text, and compares it in order", () => {
+    const env = limitsAgentEnv({ did: "did:a", verifiedAt: Date.parse("2026-12-10T09:00:00.000Z") });
+    expect(env.verifiedAt).toBe("2026-12-10T09:00:00.000Z");
+    const rule = buildRule([{ left: "agent.verifiedAt", op: ">=", value: AT }]);
+    expect(evaluateLimitRule(rule, { params: {}, agent: env }, { in: "policy" }).passed).toBe(true);
+    const older = limitsAgentEnv({ did: "did:a", verifiedAt: "2026-11-30T23:59:59.999Z" });
+    expect(evaluateLimitRule(rule, { params: {}, agent: older }, { in: "policy" }).passed).toBe(false);
+  });
+});
+
+// 6.5 (R1, confirmed 2026-12-21): a condition on `agent.did` beside others keeps `in` with one DID, as the exception
+// naming the agents that get it; alone in its rule, one value is written `==` as any other.
+describe("one DID on agent.did (R1)", () => {
+  const root: RulePlace = { document: "policy", root: true };
+  const one = { left: "agent.did", op: "in", value: ["did:web:a"] } as const;
+  it("keeps `in` beside other conditions, and rewrites it alone", () => {
+    const beside = [one, { left: "agent.assurance", op: ">=", value: "hardware" }] as LimitCondition[];
+    expect(signedConditions(beside)[0]).toMatchObject({ op: "in", value: ["did:web:a"] });
+    expect(issues(beside, root)).toEqual([]);
+    expect(signedConditions([one as LimitCondition])[0]).toMatchObject({ op: "==", value: "did:web:a" });
+    // Signed as written, without the issuer's rewrite, it is an issue.
+    expect(ruleIssues({ conditions: [one as LimitCondition], expression: 'agent.did in ["did:web:a"]' } as never, root).join()).toMatch(/with one value is written `==`/);
   });
 });

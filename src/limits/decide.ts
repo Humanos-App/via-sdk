@@ -10,6 +10,7 @@ import { unpinnedInput } from "./exact.js";
 import { PARAMS_MAX_BYTES, PARAMS_TOO_LARGE, paramsTooLarge } from "./size.js";
 import { evaluateLimitRule, ruleAppliesTo, ruleFailureCode, type RuleEnv } from "./rule.js";
 import { inputsWithDefaults, nameOnlyDigest, toolDefinitionDigest, undeclaredInput } from "./tool.js";
+import { asRuleTime } from "./format.js";
 import type { LimitEvaluation, LimitRule, LimitsPolicy, MandateLimits, ToolDefinition } from "./types.js";
 
 /** One call, as its limits read it. */
@@ -111,8 +112,9 @@ const reads = (rules: LimitRule[] | undefined, word: string) => !!rules?.some((r
  * rules for the tool. Any failure denies, with the code of its cause whichever document held the rule
  * (`ruleFailureCode`, §15.8); `evaluations[].in` says which document that was. `policy_denied` is never answered.
  *
- * The order of refusals: a call over the size limit (`params_too_large`, §6.2); the root rules; a tool the policy denies, by its own entry or its server's (`tool_denied`);
- * a tool no entry names under `default: deny | mandate` (`tool_not_covered`, on the policy) — both read before any
+ * The order of refusals: a call over the size limit (`params_too_large`, §15.8), before anything else; the root
+ * rules; a tool the policy denies, by its own entry or its server's (`tool_denied`);
+ * a tool no entry names under `default: deny` (`tool_not_covered`, on the policy) — both read before any
  * definition is compared, since neither pins one; a routed tool the agent asked for directly (`route_required`);
  * a definition that changed, on record or in the caller's hands (`tool_changed`); an input the tool does not declare
  * (`param_undeclared`); a token left in the arguments (`token_unfilled`, §14.5); the tool's rules (by cause, or, for
@@ -124,21 +126,23 @@ const reads = (rules: LimitRule[] | undefined, word: string) => !!rules?.some((r
  * §15.1 — a tool no entry names under `default: allow` is allowed once the root rules pass, and says so
  * (`unset: true`): it has no pinned definition and no rule of its own, and its inputs are read against none. A
  * routed one is still not asked for directly, and a token is still never left in its arguments.
+ *
+ * 5.2 (decided 2026-12-21, Q24) — one no entry names under `default: mandate` needs a person's mandate that lists it,
+ * granted as the policy's `defaultConsent` or `defaultApprovers` say: `mandate_required` without one. No definition
+ * is pinned in the policy and no rule of the policy's for a tool runs; the mandate pins the definition the person was
+ * shown (3.4), so the call is read against the one on record, and its rules run. The decision carries `unset: true`.
  */
 export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, mandate: PresentedLimits | undefined, deps: LimitsDeps = {}): Promise<LimitsDecision> {
   const evaluations: LimitEvaluation[] = [];
+  // §15.8 (decided 2026-12-30, R1-5) — a call over the size limit is refused before any other check, its tool's
+  // entry and the default included: no record holds inputs over the limit. The caller checks it before the proof too.
+  if (paramsTooLarge(call.params)) {
+    return { outcome: "deny", reason: PARAMS_TOO_LARGE, evaluations, on: "policy", detail: `the call's inputs are over ${PARAMS_MAX_BYTES} bytes` };
+  }
   const found = policyToolFor(policy, call.tool);
   const entry = found?.entry;
   const unset = found ? {} : ({ unset: true } as const);
   const deny = (reason: string, on: LimitsDecision["on"] = "policy", extra: Partial<LimitsDecision> = {}): LimitsDecision => ({ outcome: "deny", reason, evaluations, on, ...unset, ...extra });
-
-  // §6.2, §7.4 — a call too large to be recorded whole is refused before any rule runs. A tool the policy denies or
-  // does not name still answers its own cause: a smaller call would not open it.
-  if (paramsTooLarge(call.params)) {
-    if (entry?.effect === "deny") return deny("tool_denied", "policy", { tool: call.tool });
-    if (!entry && policy.default !== "allow") return deny("tool_not_covered", "policy", { tool: call.tool });
-    return deny(PARAMS_TOO_LARGE, "policy", { detail: `the call's inputs are over ${PARAMS_MAX_BYTES} bytes` });
-  }
 
   const mandateTool = mandate?.limits.tools?.[call.tool];
   const every = [...(policy.rules ?? []), ...(entry?.rules ?? []), ...(mandate?.limits.rules ?? []), ...(mandateTool?.rules ?? [])];
@@ -148,13 +152,18 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
     if (loaded && "denied" in loaded) return deny(String(loaded.reason));
     // An operator with no accreditation is the unverified tier (v0.3 §18.6); with no loader at all, the rule errors.
     accreditation = loaded ?? (deps.loadAccreditation ? { level: "unverified" } : undefined);
+    // 6.4 (decided 2026-12-21, Q19): `accreditation.verifiedAt` is read as RFC 3339 text, never a number.
+    if (accreditation?.verifiedAt !== undefined) accreditation = { ...accreditation, verifiedAt: asRuleTime(accreditation.verifiedAt) };
   }
   // §13.0 — a tool the policy knows by name only has no definition to read: its digest is its name's, its inputs unchecked.
   const nameOnly = entry?.nameOnly === true;
-  // §15.1, §15.8 — neither a denied tool nor one no entry names pins a definition: none is read for either.
+  // §15.1, §15.8 — neither a denied tool nor one no entry names pins a definition in the policy: none is read for it.
   const pinned = !!entry && entry.effect !== "deny" && !nameOnly;
-  if (pinned && !call.capability && !call.definition) throw new TypeError("VIA: a call is decided against its tool's definition, or its capability's approved version (v0.4 §15.3)");
-  const inputs = !pinned ? undefined : call.capability ? capabilityInputSchema(call.capability.approved) : call.definition!.inputSchema;
+  // 5.2, 3.4 (decided 2026-12-21, Q24) — a tool no entry names, under `default: "mandate"`, is opened by a person's
+  // mandate, which pins the definition the person was shown: the call is read against the one on record.
+  const byDefault = !entry && policy.default === "mandate";
+  if ((pinned || byDefault) && !call.capability && !call.definition) throw new TypeError("VIA: a call is decided against its tool's definition, or its capability's approved version (v0.4 §15.3)");
+  const inputs = !(pinned || byDefault) ? undefined : call.capability ? capabilityInputSchema(call.capability.approved) : call.definition!.inputSchema;
   const env: RuleEnv = {
     params: inputsWithDefaults(inputs, call.params),
     agent: call.agent,
@@ -186,16 +195,15 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
   // 2. The tool's entry, its server's, or the default — read before any definition is compared (§15.8): a denied
   // tool and an unnamed one pin none, and `tool_changed` would send the agent to declare its tools again for nothing.
   if (entry?.effect === "deny") return deny("tool_denied", "policy", { tool: call.tool });
-  // A tool under `default: mandate` has no entry, so nobody to grant it (§15.5): no mandate counts until a member
-  // names the tool in the policy, with its definition and its approvers or consent. `mandate_required` would send
-  // the agent to ask a person for what nobody can grant.
-  if (!entry && policy.default !== "allow") return deny("tool_not_covered", "policy", { tool: call.tool, detail: "the policy does not name this tool" });
+  // 5.2 (decided 2026-12-21, Q24) — `tool_not_covered` is for `default: "deny"` only: a member must first name the
+  // tool. Under `mandate` the call goes on to a person's mandate, granted as the policy's defaults say.
+  if (!entry && policy.default !== "allow" && !byDefault) return deny("tool_not_covered", "policy", { tool: call.tool, detail: "the policy does not name this tool" });
   // §13.0 — a tool Humanos routes is not asked for first: the agent's own code would make the call, and nothing
   // would hold it to what it asked. Unless a member said so for this tool, in a published version.
   if (deps.routed && (deps.context?.route ?? "agent") !== "gateway" && entry?.selfCall !== true) {
     return deny("route_required", "policy", { tool: call.tool, detail: "this tool is reached through Humanos: the agent may not call it itself" });
   }
-  if (!entry) {
+  if (!entry && !byDefault) {
     // §15.1 — `default: allow`: no definition is pinned and no rule of a tool runs. A token is still never an argument (§14.5).
     const left = unfilledTokens(call.tool, call.params, policy.context)[0];
     if (left) return deny("token_unfilled", "policy", { input: left.at, detail: left.reason });
@@ -206,14 +214,14 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
   const digest = nameOnly ? nameOnlyDigest(call.tool)! : call.capability ? capabilityDigest(call.capability.approved) : toolDefinitionDigest(call.definition!);
   if (call.unproven) {
     // §15.7.2 — nothing names the definition: a tool that asks for proof is refused until Humanos makes the call.
-    if (entry.proofRequired === true) return deny("tool_proof_required", "policy", { tool: call.tool });
+    if (entry?.proofRequired === true) return deny("tool_proof_required", "policy", { tool: call.tool });
   } else {
     if (typeof call.madeFrom !== "string" || !call.madeFrom) return deny("tool_changed", "policy", { detail: "the call names no definition of the tool" });
     const known = !nameOnly && call.capability ? call.capability.published.includes(call.madeFrom) : call.madeFrom === digest;
     if (!known) return deny("tool_changed", "policy", { detail: "the call was made from another definition than the one on record" });
   }
   // §15.7.2 — a policy's tool pins one definition: a call made from another is refused, and its caller fetches its tools again.
-  if (entry.digest !== digest) return deny("tool_changed");
+  if (entry && entry.digest !== digest) return deny("tool_changed");
   const undeclared = nameOnly ? null : undeclaredInput(inputs, call.params);
   if (undeclared) return deny("param_undeclared", "policy", { input: undeclared });
   // §14.5 — a token left in the arguments was refused, never issued, or marks a removed value: the tool never runs
@@ -222,16 +230,18 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
   if (token) return deny("token_unfilled", "policy", { input: token.at, detail: token.reason });
 
   // 4. The policy's rules for the tool. One that leaves its failure to a person sends the call to a mandate.
-  const ran = run(entry.rules, { in: "policy", tool: call.tool });
+  const ran = run(entry?.rules, { in: "policy", tool: call.tool });
   const refusing = ran.filter((r) => !r.passed && r.rule.otherwise !== "mandate");
   if (refusing.length) return deny(causeOf(refusing));
   const settledByAPerson = ran.some((r) => !r.passed);
-  if (entry.effect === "allow" && !settledByAPerson) return { outcome: "allow", evaluations, on: "policy" };
+  if (entry?.effect === "allow" && !settledByAPerson) return { outcome: "allow", evaluations, on: "policy" };
 
   // 5. A person's mandate. Under a v0.4 policy only one of §15.2's shape that lists the tool counts (§15.7).
-  const consent = leavesToAPerson(entry) ? entry.consent : undefined;
-  const approvers = leavesToAPerson(entry) && !consent ? entry.approvers : undefined;
-  const asks = entry.reviewerRequired === true ? ({ reviewerRequired: true } as const) : {};
+  // Who approves: the tool's entry, or for a tool it does not name, the policy's `defaultConsent` or `defaultApprovers`.
+  const who = entry ? (leavesToAPerson(entry) ? entry : {}) : { consent: policy.defaultConsent, approvers: policy.defaultApprovers };
+  const consent = who.consent;
+  const approvers = !consent ? who.approvers : undefined;
+  const asks = entry?.reviewerRequired === true ? ({ reviewerRequired: true } as const) : {};
   const named = { tool: call.tool, ...(consent ? { consent } : {}), ...(approvers !== undefined ? { approvers } : {}) };
   // §15.5.1 — a tool only the session's person may grant is not reached outside a session.
   if (consent === "session" && !deps.madeFor?.session) return deny("session_required", "policy", { tool: call.tool });
@@ -251,7 +261,7 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
   if (byPerson && deps.madeFor && deps.madeFor.person !== mandate.grantor) {
     return deny("grantor_not_allowed", "mandate", { ...named, detail: "the mandate was granted by another person than the one this call is made for" });
   }
-  if ((entry.oneCall === true || settledByAPerson) && mandate.limits.maxCalls !== 1) return deny("one_call_required", "mandate", named);
+  if ((entry?.oneCall === true || settledByAPerson) && mandate.limits.maxCalls !== 1) return deny("one_call_required", "mandate", named);
   // §15.6 — an approval asked because a rule failed is for that call: the mandate pins each input it carries.
   const unpinned = settledByAPerson ? unpinnedInput(mandateTool.rules, call.params) : null;
   if (unpinned) return deny("exact_call_required", "mandate", { ...named, input: unpinned });

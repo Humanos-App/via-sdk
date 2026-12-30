@@ -413,22 +413,17 @@ describe("foldActorChain — attestation and assurance", () => {
 
   // @invariant §9.1bis rule 6: a summary event without keyId, in a chain written before it was
   // retired, is still checked but writes nothing — with no usable key it cannot give a rung back.
-  it("a summary event without keyId sets no rung on an actor with no usable key", () => {
-    const c = chain(
-      (p) => ev("KEY_REVOKED", { keyId: "k1" }, { prev: p }),
-      (p) => ev("ASSURANCE_UPDATED", { assurance: "hardware", binding: "attested" }, { prev: p }),
-    );
-    const r = foldActorChain(c);
-    if (!r.ok) throw new Error(r.reason);
-    expect(r.subject.assurance).toBeUndefined();
+  // @refusal 2.7, 4.6 (decided 2026-12-21, E7): an ASSURANCE_UPDATED always names its key; the summary is derived from
+  // the keys, and a signed restatement of it is refused, whatever it says.
+  it("refuses an ASSURANCE_UPDATED without keyId, the floor's own values included", () => {
+    const g = genesis({ root: "aws_nitro" }); // one key: hardware/attested, root aws_nitro
+    for (const detail of [{ assurance: "pop", binding: "self" }, { assurance: "hardware", binding: "attested" }]) {
+      expect(foldActorChain([g, ev("ASSURANCE_UPDATED", detail, { prev: g })])).toMatchObject({ ok: false, reason: "key_unknown", at: 1 });
+    }
   });
 
-  it("the summary is DERIVED — the floor across usable keys — and ASSURANCE_UPDATED without keyId only audits it (§9.1bis rules 5–6)", () => {
-    const g = genesis({ root: "aws_nitro" }); // one key: hardware/attested, root aws-nitro
-    // Asserting a summary the keys do not support is refused: there is one writer, the keys.
-    const lie = ev("ASSURANCE_UPDATED", { assurance: "pop", binding: "self" }, { prev: g });
-    expect(foldActorChain([g, lie])).toMatchObject({ ok: false, reason: expect.stringContaining("summary_mismatch") });
-
+  it("the summary is DERIVED — the floor across usable keys (§9.1bis rule 5)", () => {
+    const g = genesis({ root: "aws_nitro" }); // one key: hardware/attested, root aws_nitro
     // Lower the KEY (the §9.1bis downgrade path); the summary follows without being asserted…
     const regrade = ev("ASSURANCE_UPDATED", { keyId: "k1", assurance: "pop", binding: "self" }, { prev: g });
     const r = foldActorChain([g, regrade]);
@@ -437,14 +432,11 @@ describe("foldActorChain — attestation and assurance", () => {
     // …and a root no usable key carries is gone from the summary — a stale root would claim
     // hardware backing the actor no longer has.
     expect(r.subject.root).toBeUndefined();
-    // …and the audit event that states the new floor is accepted.
-    const audit = ev("ASSURANCE_UPDATED", { assurance: "pop", binding: "self" }, { prev: regrade });
-    expect(foldActorChain([g, regrade, audit]).ok).toBe(true);
 
     // The anchor is history (§9.5): restating it is fine, changing it fails the fold.
-    const same = ev("ASSURANCE_UPDATED", { assurance: "hardware", binding: "attested", bootstrapAnchor: "api_key" }, { prev: g });
+    const same = ev("ASSURANCE_UPDATED", { keyId: "k1", assurance: "hardware", binding: "attested", root: "aws_nitro", bootstrapAnchor: "api_key" }, { prev: g });
     expect(foldActorChain([g, same]).ok).toBe(true);
-    const rewrite = ev("ASSURANCE_UPDATED", { assurance: "hardware", binding: "attested", bootstrapAnchor: "manual" }, { prev: g });
+    const rewrite = ev("ASSURANCE_UPDATED", { keyId: "k1", assurance: "hardware", binding: "attested", root: "aws_nitro", bootstrapAnchor: "manual" }, { prev: g });
     expect(foldActorChain([g, rewrite])).toMatchObject({ ok: false, reason: expect.stringContaining("anchor_immutable") });
   });
 
@@ -454,7 +446,7 @@ describe("foldActorChain — attestation and assurance", () => {
     const lowered = foldActorChain([g, weak]);
     if (!lowered.ok) throw new Error(lowered.reason);
     expect(lowered.subject).toMatchObject({ assurance: "pop", binding: "self" });
-    expect(lowered.subject.root).toBeUndefined(); // not every usable key shares aws-nitro
+    expect(lowered.subject.root).toBeUndefined(); // not every usable key shares aws_nitro
     const kill = ev("KEY_REVOKED", { keyId: "k2" }, { prev: weak });
     const raised = foldActorChain([g, weak, kill]);
     if (!raised.ok) throw new Error(raised.reason);
@@ -650,14 +642,14 @@ describe("foldActorChain — pointer and evidence events", () => {
     expect(EVENT_SCOPE).not.toHaveProperty(kind);
   });
 
-  // A person's affiliation is parked in v0.4 §12 (2026-10-15): on a person's chain the kind is
-  // reserved, so a chain written by an implementation that affiliates people still folds here — and
-  // no `operator` appears, which §18.5 would read as the person's operator.
-  // @refusal §2.5: an organization claims an agent, never a person.
-  it("refuses an affiliation on a person's chain", () => {
-    const g = genesis({ actorType: "person" });
+  // @refusal v0.4 §15.11 (decided 2026-12-30; a person's since 2026-12-21, Q20, in place of v0.3's "reserved, folds
+  // nothing"): an `ACTOR_AFFILIATED` is accepted on an agent's chain only. On a person's no `operator` ever projects an
+  // organization's accreditation as the person's own (their affiliation is parked, §P.12); on an organization's,
+  // v0.3's `vouches` and `sandbox_of` passed no standing, and without `relation` one would pass it.
+  it.each(["person", "organization"])("refuses an AFFILIATION on a %s's chain", (actorType) => {
+    const g = genesis({ actorType });
     const aff = evNamed("ACTOR_AFFILIATED", { operator: { organization: "did:web:acme.example" } }, g, "did:web:acme.example");
-    expect(foldActorChain([g, aff])).toMatchObject({ ok: false, reason: "affiliation_invalid" });
+    expect(foldActorChain([g, aff])).toMatchObject({ ok: false, reason: "affiliation_invalid", at: 1 });
   });
 
   // @refusal the claim names its signer: an agent never inherits a standing nobody granted it.
@@ -768,7 +760,7 @@ describe("detail fields — each event kind reads the field the spec names", () 
   // §9.4ter: the runtime axis says where an AGENT's key-holding process runs. An organization or a
   // person has no such process to attest; accepting one would put a claim on their record that
   // means nothing — the mirror of `accreditation_misplaced`.
-  it.each(["organization", "user"])("RUNTIME_ATTESTED on %s does not fold", (actorType) => {
+  it.each(["organization", "person"])("RUNTIME_ATTESTED on %s does not fold", (actorType) => {
     const g = genesis({ actorType });
     const rt = ev("RUNTIME_ATTESTED", { runtime: { class: "tee" } }, { prev: g });
     expect(foldActorChain([g, rt])).toMatchObject({ ok: false, reason: "runtime_misplaced" });
@@ -1047,10 +1039,10 @@ describe("projectAgentContext (§9 / KYA A.3) — the agent.* CEL namespace", ()
   it("operator projects PRESENCE + DID, never the event", () => {
     const ctx = projectAgentContext(
       subject({
-        operator: { organization: "did:web:humanos.tech:organization:acme", affiliationEventDigest: "sha256-xyz" },
+        operator: { organization: "did:web:humanos.tech:org:acme", affiliationEventDigest: "sha256-xyz" },
       }),
     );
-    expect(ctx.operator).toEqual({ organization: "did:web:humanos.tech:organization:acme" });
+    expect(ctx.operator).toEqual({ organization: "did:web:humanos.tech:org:acme" });
     // Reading the claim is the verifier's job, through the pointer — not a rule's.
     expect(JSON.stringify(ctx)).not.toContain("affiliationEventDigest");
     expect(JSON.stringify(ctx)).not.toContain("sha256-");
@@ -1714,7 +1706,7 @@ describe("§18 ACCREDITED — a registrar's claim, on the actor's own chain", ()
     const back = foldActorChain(orgChain(accredited(), withdraw, accredited()));
     if (!back.ok) throw new Error(back.reason);
     expect(back.subject.accreditation?.level).toBe("verified");
-    expect(back.subject.accreditation).not.toHaveProperty("withdrawn");
+    expect(back.subject.accreditation).not.toHaveProperty("withdrawal");
   });
 
   it("refuses a withdrawal above the bottom rung, or with a reason off the list", () => {

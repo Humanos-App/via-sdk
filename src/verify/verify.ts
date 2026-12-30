@@ -3,7 +3,7 @@ import { didFromUrl, verifierDomainOf, VIA_PLATFORM_DID } from "../did/web.js";
 import type { RuleEvaluation } from "../cel/evaluate.js";
 import { domainMatches } from "../presentation/vp.js";
 import { isSupportedSpecVersion, type DetectedSpecVersion } from "../version.js";
-import { consentIssues } from "../limits/consent.js";
+import { carriesRemovedBox, consentIssues } from "../limits/consent.js";
 import { agentRefsOf, authorizedDidsOf } from "../limits/mandate.js";
 import { MAX_CALLS_REACHED } from "../mandate/max-calls.js";
 import { unsupportedCriticalExtension } from "../mandate/build.js";
@@ -90,9 +90,11 @@ async function consentChecks(vp: VerifiablePresentation, deps: VerifyDeps): Prom
   const credential = vp.verifiableCredential;
   const urn = credential.id;
   const mandate = credential.credentialSubject?.mandate;
+  // 7.4 — `consent_invalid` is the code for a consent that carries `tools`, or a mandate that still carries `scope`
+  // or a `context` box (3.3, decided 2026-12-21); the others keep theirs.
+  if (carriesRemovedBox(mandate)) return denied("consent_invalid", urn);
   if (agentRefsOf(credential).length) return denied("pop_invalid", urn);
-  // v0.4 §15.8 — `consent_invalid` is the code for a consent that carries `tools`, a `scope` or a `context` box; the others keep theirs.
-  if (mandate?.tools !== undefined || "scope" in (mandate ?? {}) || "context" in (mandate ?? {})) return denied("consent_invalid", urn);
+  if (mandate?.tools !== undefined) return denied("consent_invalid", urn);
   if (consentIssues(credential).length) return denied("spec_version_unsupported", urn);
   const refused = await standingChecks(vp, deps);
   if (refused) return denied(refused, urn);

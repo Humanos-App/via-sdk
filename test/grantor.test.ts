@@ -11,6 +11,7 @@ import {
   buildOtpGrantorBinding,
 } from "../src/grantor/binding.js";
 import { createHash } from "node:crypto";
+import { canonicalizeRFC8785 } from "../src/crypto/canonicalize.js";
 
 const te = new TextEncoder();
 const RP_ID = "humanos.tech";
@@ -206,7 +207,7 @@ describe("§17 grantor binding (M5)", () => {
 });
 
 describe("§17.4 — a step-up over a tool call co-signs the agent's own callDigest", () => {
-  it("the terms digest of { mandate, action, params } IS the PoP callDigest for the same call", async () => {
+  it("the terms digest of { mandate, tool, params } IS the PoP callDigest for the same call", async () => {
     const { callDigest } = await import("../src/agent/pop.js");
     const params = { tool: "slack_send_message", channel_id: "C0BVB1KBPG8", message: "ship it" };
     const digest = grantorTermsDigest({ purpose: "stepup", mandate: "urn:via:credential:m", tool: "slack_send_message", params });
@@ -260,5 +261,15 @@ describe("mandateBodyTermsDigest (§17.3)", () => {
     approved.credentialSubject.mandate.grantor = "did:web:humanos.tech:person:p";
     approved.credentialSubject.mandate.grantorBinding = { method: "passkey" };
     expect(mandateBodyTermsDigest(approved)).toBe(base);
+  });
+
+  // 3.9 (decided 2026-12-21, E2): the input has the names of the agent's proof, `mandate` and `tool`, not v0.3's.
+  it("is over JCS({ mandate: \"grant:<id>\", tool: \"grant\", params }), never v0.3's mandateId and action", () => {
+    const b = body();
+    const { grantor: _g, ...terms } = b.credentialSubject.mandate;
+    const params = { subject: b.credentialSubject.id, mandate: terms, validFrom: b.validFrom, validUntil: b.validUntil };
+    const sri = (o: unknown) => `sha256-${createHash("sha256").update(canonicalizeRFC8785(o)).digest("base64")}`;
+    expect(mandateBodyTermsDigest(b)).toBe(sri({ mandate: `grant:${b.id}`, tool: "grant", params }));
+    expect(mandateBodyTermsDigest(b)).not.toBe(sri({ mandateId: `grant:${b.id}`, action: "grant", params }));
   });
 });

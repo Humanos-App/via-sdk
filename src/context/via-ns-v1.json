@@ -29,6 +29,7 @@
     "review": { "@id": "via:review", "@type": "@json" },
     "client": { "@id": "via:client", "@type": "@json" },
     "popNonceRef": { "@id": "via:popNonceRef" },
+    "affiliationRef": { "@id": "via:affiliationRef" },
     "actorType": { "@id": "via:actorType" },
     "keyId": { "@id": "via:keyId", "@type": "@id" },
     "publicKeyJwk": { "@id": "via:publicKeyJwk", "@type": "@json" },

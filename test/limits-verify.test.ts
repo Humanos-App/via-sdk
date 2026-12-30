@@ -113,6 +113,26 @@ const underMandate = async (params: Record<string, unknown>, over: Partial<Limit
 };
 const reviewer = (verdict: SemanticReviewVerdict["verdict"]) => async () => ({ verdict, reviewer: { id: "reys", version: "5" } });
 
+// @invariant 7.4 (decided 2026-12-21, Q7): the proof is checked before the policy. Nothing is evaluated for a caller not
+// yet proven, and no refusal tells it what the policy holds: a tool it does not name, one under `mandate` and one it
+// allows all answer `pop_invalid`, never `tool_not_covered` against `mandate_required`.
+describe("the proof before the policy (7.4)", () => {
+  it("refuses a call whose proof fails with the same code, whatever the policy holds for the tool", async () => {
+    const forged = async (tool: string, params: Record<string, unknown>, digest: string) =>
+      verifyLimitsCall({ agentDid: SUPPORT, policy: POLICY_URN, pop: await popFor(limitsCallDigest({ policy: POLICY_URN }, tool, { ...params, tampered: true }, digest)), tool, params, toolDigest: digest }, deps());
+    const answers = await Promise.all([
+      forged(TOOL, { amount: 10 }, held(TOOL)), // under `mandate`
+      forged("stripe/list_refunds", { limit: 5 }, held("stripe/list_refunds")), // allowed
+      forged("crm/delete_everything", {}, "sha256-unnamed"), // not named: the policy's default
+    ]);
+    for (const a of answers) {
+      expect(a).toMatchObject({ decision: "deny" });
+      expect(a.reason).not.toMatch(/tool_not_covered|mandate_required|tool_denied|tool_changed/);
+    }
+    expect(new Set(answers.map((a) => a.reason)).size).toBe(1);
+  });
+});
+
 describe("a v0.4 mandate (§15.2, §15.7)", () => {
   it("is marked 0.4, lists its tools, and carries no action and no enforcement", () => {
     expect(mandate.specVersion).toBe("0.4");
@@ -207,10 +227,25 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     const denying = { ...policyOf(), tools: { ...policyOf().tools, "slack/*": { effect: "deny" as const } } };
     expect(await callOf("slack/post", denying)).toMatchObject({ result: { decision: "deny", reason: "tool_denied", tool: "slack/post" }, looked: 0 });
     expect(await callOf("crm/update", policyOf())).toMatchObject({ result: { decision: "deny", reason: "tool_not_covered", unset: true }, looked: 0 });
-    expect(await callOf("crm/update", { ...policyOf(), default: "mandate" })).toMatchObject({ result: { decision: "deny", reason: "tool_not_covered", unset: true }, looked: 0 });
+    // 5.2, 3.4 (Q24): under `mandate` the definition on record is read, since a mandate pins the one the person was
+    // shown. With none on record, no person can have been shown it: the agent declares its tools again.
+    expect(await callOf("crm/update", { ...policyOf(), default: "mandate", defaultApprovers: [ANA] })).toMatchObject({ result: { decision: "deny", reason: "tool_changed", unset: true }, looked: 1 });
     const open = await callOf("crm/update", { ...policyOf(), default: "allow" });
     expect(open).toMatchObject({ result: { decision: "allow", unset: true, policy: POLICY_URN, agentDid: SUPPORT }, looked: 0 });
     expect(open.result.evaluations).toEqual([]);
+  });
+
+  // @invariant 5.2 (decided 2026-12-21, Q24): under `default: "mandate"` a mandate from a default approver opens a
+  // tool the policy does not name; its own rules still run, and the record carries `unset: true`.
+  it("opens a tool the policy does not name under `default: mandate`, by a mandate from a default approver", async () => {
+    const unnamed = (approvers: string[]): LimitsPolicy => ({ ...policyOf(), default: "mandate", defaultApprovers: approvers, tools: { "stripe/list_refunds": policyOf().tools["stripe/list_refunds"]! } });
+    const over = { policy: versionOf(unnamed([ANA])) };
+    expect(await underPolicy(TOOL, { amount: 10 }, over)).toMatchObject({ decision: "deny", reason: "mandate_required", unset: true, tool: TOOL, approvers: [ANA] });
+    expect(await underMandate({ amount: 10 }, over)).toMatchObject({ decision: "allow", unset: true, credentialId: mandate.id });
+    // The mandate's own limit (up to 120) still holds.
+    expect(await underMandate({ amount: 500 }, over)).toMatchObject({ decision: "deny", reason: "rule_failed" });
+    // A mandate from someone the policy does not name as a default approver opens nothing.
+    expect(await underMandate({ amount: 10 }, { policy: versionOf(unnamed(["did:web:humanos.tech:user:someone-else"])) })).toMatchObject({ decision: "deny", reason: "grantor_not_allowed" });
   });
 
   // @refusal a proof bound to another policy than the organization's proves nothing here; no `policy_denied` is answered.
@@ -241,16 +276,38 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     expect(await underMandate({ amount: 100 }, {}, sign(hollow))).toMatchObject({ decision: "deny", reason: "consent_invalid" });
   });
 
-  // @refusal §15.2: nothing reads the earlier `scope` label and `context` box.
-  it("refuses a mandate signed with the `context` box as `consent_invalid`", async () => {
-    const before = structuredClone(mandate);
-    delete (before as { proof?: unknown }).proof;
-    const m = before.credentialSubject.mandate as unknown as Record<string, unknown>;
-    m.scope = "humanos.agent.tools";
+  // A mandate a pre-release build signed keeps the `context` box, and is read as it was written.
+  // @refusal 3.3 (decided 2026-12-21, Q18.3): a mandate that still carries `scope` or the `context` box is refused,
+  // as a policy refuses a field it does not know: a limit where no verifier reads it would be skipped in silence.
+  it("refuses a mandate signed with `scope` or the `context` box", async () => {
+    const boxed = structuredClone(mandate);
+    delete (boxed as { proof?: unknown }).proof;
+    const m = boxed.credentialSubject.mandate as unknown as Record<string, unknown>;
     m.context = { authorizedDids: m.authorizedDids, authorizedAgents: m.authorizedAgents };
     delete m.authorizedDids;
     delete m.authorizedAgents;
-    expect(await underMandate({ amount: 100 }, {}, sign(before))).toMatchObject({ decision: "deny", reason: "consent_invalid" });
+    expect(await underMandate({ amount: 100 }, {}, sign(boxed))).toMatchObject({ decision: "deny", reason: "consent_invalid" });
+    const scoped = structuredClone(mandate);
+    delete (scoped as { proof?: unknown }).proof;
+    (scoped.credentialSubject.mandate as unknown as Record<string, unknown>).scope = "humanos.agent.tools";
+    expect(await underMandate({ amount: 100 }, {}, sign(scoped))).toMatchObject({ decision: "deny", reason: "consent_invalid" });
+  });
+
+  // @refusal 3.6 (decided 2026-12-21, Q14): the reviewer's verdict at issue is in the signed body, required on a
+  // mandate for an agent; `unavailable` when no reviewer answered is a verdict, and is read.
+  it("refuses a mandate for an agent that carries no review verdict", async () => {
+    const unreviewed = structuredClone(mandate);
+    delete (unreviewed as { proof?: unknown }).proof;
+    delete (unreviewed.credentialSubject.mandate as { review?: unknown }).review;
+    expect(await underMandate({ amount: 100 }, {}, sign(unreviewed))).toMatchObject({ decision: "deny", reason: "consent_invalid" });
+    const unknown = structuredClone(mandate);
+    delete (unknown as { proof?: unknown }).proof;
+    (unknown.credentialSubject.mandate as { review?: unknown }).review = { verdict: "maybe" };
+    expect(await underMandate({ amount: 100 }, {}, sign(unknown))).toMatchObject({ decision: "deny", reason: "consent_invalid" });
+    const down = structuredClone(mandate);
+    delete (down as { proof?: unknown }).proof;
+    (down.credentialSubject.mandate as { review?: unknown }).review = { verdict: "unavailable" };
+    expect(await underMandate({ amount: 100 }, {}, sign(down))).toMatchObject({ decision: "allow" });
   });
 
   // The tool's own inputs are the params: one named `action` is an input, not v0.3's discriminator.
@@ -435,6 +492,12 @@ describe("the decision's signed event (§15.8)", () => {
     expect((await verifyEvent(ev, async () => HUMANOS.publicKey)).valid).toBe(true);
     expect(ev.credentialSubject.agent).toEqual({ keyId: `${SUPPORT}#key-1`, assurance: "device", binding: "self", verifiedAt: new Date(now.getTime() - 1000).toISOString() });
     expect(ev.credentialSubject.accreditation).toEqual({ level: "verified", method: "kyb_registry", registrar: "did:web:registrar.example" });
+    // 7.5 (decided 2026-12-21, Q15): `verifiedAt` is recorded too, as text, so a rule on it can be run again from the record.
+    const dated = buildLimitsVerificationEvent(
+      { result, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), params: { limit: 5 }, issuer: VERIFIER, popNonceRef: "n-1", accreditation: { level: "verified", method: "kyb_registry", verifiedAt: Date.parse("2026-07-08T11:00:00.000Z") } },
+      signer(),
+    );
+    expect(dated.credentialSubject.accreditation).toEqual({ level: "verified", method: "kyb_registry", verifiedAt: "2026-07-08T11:00:00.000Z" });
     // A key with a root names it; nothing is written `null` for one without.
     const rooted = buildLimitsVerificationEvent(
       { result: { ...result, agent: { ...result.agent!, assurance: "hardware", binding: "attested", root: "aws_nitro" } }, tool: "stripe/list_refunds", toolDigest: held("stripe/list_refunds"), issuer: VERIFIER, popNonceRef: "n-1" },
@@ -561,8 +624,8 @@ describe("the reviewer before a mandate is issued (§15.2)", () => {
 describe("a tool Humanos routes, asked for first (§13.0)", () => {
   const LIST_TOOL = "stripe/list_refunds";
   const params = { limit: 5 };
-  const gateway = { mode: "router" as const, proposed: false, filled: {}, route: "gateway" as const };
-  const asked = { mode: "none" as const, proposed: false, filled: {}, route: "agent" as const };
+  const gateway = { mode: "router" as const, modelProposed: false, filled: {}, route: "gateway" as const };
+  const asked = { mode: "none" as const, modelProposed: false, filled: {}, route: "agent" as const };
   const selfCalling = (): LimitsPolicy => ({ ...policyOf(), tools: { ...policyOf().tools, [LIST_TOOL]: { effect: "allow", digest: toolDefinitionDigest(LIST), selfCall: true } } });
 
   // @refusal

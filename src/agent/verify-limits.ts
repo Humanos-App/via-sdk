@@ -8,6 +8,9 @@ import { unsupportedCriticalExtension, verifyStamp } from "../mandate/build.js";
 import { decideLimits, type LimitsDecision } from "../limits/decide.js";
 import { limitsPolicyAgentRuleIssues, limitsPolicyUnknownFields } from "../limits/policy.js";
 import { agentRefsOf, authorizedDidsOf, isLimitsMandate, limitsOf } from "../limits/mandate.js";
+import { carriesRemovedBox } from "../limits/consent.js";
+import { asRuleTime } from "../limits/format.js";
+import { PARAMS_MAX_BYTES, PARAMS_TOO_LARGE, paramsTooLarge } from "../limits/size.js";
 import { settleReview } from "../limits/review.js";
 import type { LimitEvaluation, LimitsPolicy, Review, ToolDefinition } from "../limits/types.js";
 import { NO_LAYER_CONTEXT, type CallLayerContext } from "../datalayer/policy.js";
@@ -123,6 +126,21 @@ export function effectiveRung(
 }
 
 /**
+ * §15.11 — `agent.*` as a v0.4 rule reads it: a key's runtime as the record writes it, `agent.runtime.class` and
+ * `agent.runtime.at`. The flat pair a v0.3 projection gives (`runtime` a class, `runtimeAt` beside it) is rewritten.
+ */
+export function limitsAgentEnv(agent: Record<string, unknown>): Record<string, unknown> {
+  const { runtime, runtimeAt, ...given } = agent;
+  // 6.4 (decided 2026-12-21, Q19): every time a rule reads is RFC 3339 text in UTC with milliseconds, never a number.
+  const rest = given.verifiedAt !== undefined ? { ...given, verifiedAt: asRuleTime(given.verifiedAt) } : given;
+  if (typeof runtime === "string") return { ...rest, runtime: { class: runtime, ...(runtimeAt !== undefined ? { at: asRuleTime(runtimeAt) } : {}) } };
+  if (runtime && typeof runtime === "object" && (runtime as { at?: unknown }).at !== undefined) {
+    return { ...rest, runtime: { ...(runtime as object), at: asRuleTime((runtime as { at: unknown }).at) } };
+  }
+  return runtime !== undefined ? { ...rest, runtime } : rest;
+}
+
+/**
  * What {@link verifyLimitsCall} answers. It carries no `enforcement`: a §15.2 mandate has one kind (§15.8). Every
  * result names its chain: `credentialId` for a decision taken on a mandate, else the policy lane.
  */
@@ -191,6 +209,10 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
     policyDigest,
     ...extra,
   });
+  // §15.8, check 0 (decided 2026-12-30, R1-5) — a call over 100,000 bytes of JCS is refused before any other check, the
+  // proof included: no record, of an allowed call or a refused one, holds inputs over the limit, and the refusal's
+  // record carries no `params`. Nothing was proven, so it claims no rung.
+  if (paramsTooLarge(req.params)) return onLane("deny", { reason: PARAMS_TOO_LARGE, detail: `the call's inputs are over ${PARAMS_MAX_BYTES} bytes` });
   // §15.7.3 — a version carrying a field this verifier does not know decides no call: a limit it cannot read is not skipped.
   const unknown = limitsPolicyUnknownFields(policy)[0];
   if (unknown) return onLane("deny", { reason: "policy_invalid", detail: `the policy carries a field this verifier does not know: ${unknown}` });
@@ -225,11 +247,15 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   // §15.8 — a tool the policy denies or does not name pins no definition: none is looked up for it.
   const entry = policyToolFor(policy, req.tool)?.entry;
   const pinned = !!entry && entry.effect !== "deny";
+  // 5.2, 3.4 (decided 2026-12-21, Q24) — a tool no entry names, under `default: "mandate"`: the mandate that opens it
+  // pins the definition the person was shown, so the one on record is read. A capability's version is not: it is
+  // named in a policy's entry, so an unnamed one meets a stand-in and is refused `tool_changed`.
+  const byDefault = !entry && policy.default === "mandate";
   const versions = pinned && isCapabilityName(req.tool) ? ((await deps.capabilityVersions?.(req.tool)) ?? []) : [];
   const approved = versions.find((v) => v.version === entry?.version);
   const subject = approved
     ? { capability: { approved, published: versions.map(capabilityDigest) } }
-    : { definition: (!pinned || isCapabilityName(req.tool) ? null : await deps.toolDefinition(req.tool)) ?? { name: req.tool } };
+    : { definition: (!(pinned || byDefault) || isCapabilityName(req.tool) ? null : await deps.toolDefinition(req.tool)) ?? { name: req.tool } };
   let revocationReason: AccreditationRevocationReason | undefined;
   const loadAccreditation = deps.loadAccreditation
     ? async () => {
@@ -245,7 +271,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   const decide = (agent: AgentEnv, mandate?: Parameters<typeof decideLimits>[2]) =>
     decideLimits(
       policy,
-      { tool: req.tool, params: req.params, ...subject, agent: { ..._celAgent(deps.agentEnvExtras, agent), did: req.agentDid }, madeFrom: req.toolDigest, ...(unproven ? { unproven: true as const } : {}) },
+      { tool: req.tool, params: req.params, ...subject, agent: limitsAgentEnv({ ..._celAgent(deps.agentEnvExtras, agent), did: req.agentDid }), madeFrom: req.toolDigest, ...(unproven ? { unproven: true as const } : {}) },
       mandate,
       { ...(loadAccreditation ? { loadAccreditation } : {}), ...(deps.context ? { context: deps.context } : {}), ...(deps.checks ? { checks: deps.checks } : {}), ...(deps.routed ? { routed: true } : {}), ...(deps.isMember ? { isMember: deps.isMember } : {}), ...(deps.madeFor ? { madeFor: { ...(deps.madeFor.session ? { session: deps.madeFor.session } : {}), ...(deps.madeFor.person ? { person: deps.madeFor.person } : {}) } } : {}) },
     );
@@ -295,6 +321,8 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   if (!(await verifyStamp(mandate, deps.resolvePublicKey)).valid) return refuse("credential_stamp_invalid");
   // §15.7 — only a mandate of §15.2's shape opens a tool; one of any other version is refused (v0.4 §11.2).
   if (!isLimitsMandate(mandate)) return refuse("spec_version_unsupported");
+  // 3.3 (decided 2026-12-21, Q18.3): a mandate that still carries `scope` or a `context` box.
+  if (carriesRemovedBox(m)) return refuse("consent_invalid");
   const limits = limitsOf(mandate);
   // §15.8 — a mandate for an agent that lacks what §15.2 requires.
   if (!limits || typeof m.grantor !== "string") return refuse("consent_invalid");

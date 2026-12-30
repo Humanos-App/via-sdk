@@ -507,17 +507,24 @@ export function actorSummaryFloor(
  * (§11.2): an event of another version is refused, `spec_version_unsupported`, and an accreditation or an
  * affiliation naming its lapse `expiresAt` is refused, `accreditation_invalid` / `affiliation_invalid`, and `EXPIRE`,
  * `STEP_UP_APPROVED`, `STEP_UP_DECLINED` and `ACTOR_VERSION_SET` are no longer kinds, `event_type_unknown` — a record
- * an older fold wrote from such a chain is not a seed; 24 = v0.4's final names (§15.11): every pointer to an event
- * is `…Digest`, `operator` is `{ organization, validUntil, affiliationEventDigest }`, an accreditation's
- * `withdrawal`; an affiliation on a person's chain is refused, `affiliation_invalid`; an alias of `ALIAS_ADDED` is
- * always a channel's; a recovery rotates a key already revoked (§2.3, #588).
+ * an older fold wrote from such a chain is not a seed; 24 = an `ACTOR_AFFILIATED` on a person's chain is refused,
+ * `affiliation_invalid`, where it folded nothing (2.5, 2026-12-21, Q20), and an `ASSURANCE_UPDATED` without `keyId`
+ * is refused, `key_unknown`, where it was checked against the summary (2.7, 2026-12-21, E7); 25 = the 2026-12-18
+ * renames (v0.4 §15.11): a digest pointer is `eventDigest` (a key's `attestation`, `anchoredBy`, `policy`, `apps`,
+ * `assignedApps`), the operator is `operator.organization` with `affiliationEventDigest`, a person's `actorType` is
+ * `person`, an accreditation's `withdrawal`, the checkpoint's `genesisEventDigest` / `headEventDigest`, and the
+ * fold's codes take the `<subject>_<state>` form (`key_duplicated`, `chain_empty`, `transition_not_allowed`, …);
+ * 26 = the two release-1 lines merged (`goncalo/v04-r1` wrote its own 24 for its renames): an `ACTOR_AFFILIATED`
+ * on an organization's chain is refused too, `affiliation_invalid` — it is accepted on an agent's chain only (v0.4
+ * §15.11, 2026-12-30), and its claim names its `organization`; an `ALIAS_ADDED` is always a channel's, and the
+ * operator carries no `relation` (§15.11); an operator's recovery may rotate a key already revoked (§5, §16.5, #588).
  *
  * A stored record (a checkpoint) is only as current as the fold that wrote it. Seeding a fold from
  * one written by an older version would silently omit whatever the newer fold adds, so a
  * checkpointed read MUST seed only from a record written by this version and replay the whole
  * chain otherwise.
  */
-export const ACTOR_FOLD_VERSION = 24;
+export const ACTOR_FOLD_VERSION = 26;
 
 /** v0.4 §13.2 — an app as an organization's record holds it: the manifest version installed, and who took it. */
 export interface InstalledApp {
@@ -761,33 +768,25 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         break;
       }
       case "ASSURANCE_UPDATED": {
-        // With `keyId` (v0.3 §5 / §9.1bis): re-grade THAT key's own rung and leave the summary
-        // alone. This is the per-key downgrade path — a root that becomes distrusted lowers the
-        // key graded under it, and authorization reads the key, not the summary.
-        if (detail.keyId) {
-          const k = key(detail.keyId);
-          if (!k) return fail("key_unknown", i);
-          if (k.status === "revoked") return fail("key_already_revoked", i);
-          // DOWN only, on every field (§5): a rung is earned by evidence, and this event carries
-          // none. Lower or equal assurance and binding; the root kept or dropped, never named anew.
-          if (!regradeLowers(k, detail)) return fail("regrade_raised", i);
-          if (detail.assurance) k.assurance = detail.assurance as Assurance;
-          if (detail.binding) k.binding = detail.binding as Binding;
-          if (detail.root) k.root = String(detail.root);
-          else delete k.root;
-          k.verifiedAt = (detail.verifiedAt as string) ?? e.validFrom;
-          deriveSummary(subject); // the floor follows the re-graded key (§9.1bis rule 5)
-          break;
-        }
-        // Without `keyId` (v0.3 §9.1bis rule 6): a writer no longer emits it — the summary is derived
-        // from the keys, and a signed restatement of that derivation proves nothing. Chains written
-        // before carry it, and it is still checked: its values must be the floor (`summary_mismatch`),
-        // and the anchor is history, who let the actor in (§9.5) — naming another is refused. It
-        // changes nothing: with no usable key carrying a rung there is no floor, and no rung to set.
+        // It always names its key (2.7, 4.6; decided 2026-12-21, E7): it re-grades THAT key's own rung, and the
+        // summary follows from the keys. One without `keyId`, a signed restatement of the summary, is refused; the
+        // cut's rewrite (2026-12-18) leaves no chain with one. A root that becomes distrusted lowers the key graded
+        // under it, and authorization reads the key, not the summary.
+        if (typeof detail.keyId !== "string" || detail.keyId === "") return fail("key_unknown", i);
+        // The anchor is history, who let the actor in (§9.5): naming another is refused.
         if (detail.bootstrapAnchor !== undefined && detail.bootstrapAnchor !== subject.bootstrapAnchor) return fail("anchor_immutable", i);
-        const floor = actorSummaryFloor(subject.keys);
-        if (floor && (detail.assurance !== floor.assurance || detail.binding !== floor.binding)) return fail("summary_mismatch", i);
-        deriveSummary(subject);
+        const k = key(detail.keyId);
+        if (!k) return fail("key_unknown", i);
+        if (k.status === "revoked") return fail("key_already_revoked", i);
+        // DOWN only, on every field (§5): a rung is earned by evidence, and this event carries
+        // none. Lower or equal assurance and binding; the root kept or dropped, never named anew.
+        if (!regradeLowers(k, detail)) return fail("regrade_raised", i);
+        if (detail.assurance) k.assurance = detail.assurance as Assurance;
+        if (detail.binding) k.binding = detail.binding as Binding;
+        if (detail.root) k.root = String(detail.root);
+        else delete k.root;
+        k.verifiedAt = (detail.verifiedAt as string) ?? e.validFrom;
+        deriveSummary(subject); // the floor follows the re-graded key (§9.1bis rule 5)
         break;
       }
       case "RUNTIME_ATTESTED": {
@@ -906,7 +905,7 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         // v0.4 §13.2 — only an agent is given an app, and only by the organization it acts for.
         if (subject.actorType !== "agent") return fail("app_misplaced", i);
         const d = detail as Record<string, unknown>;
-        if (!isInstallationUrn(d.installation) || !isAppUrn(d.app) || !subject.operator || e.issuer !== subject.operator.organization) return fail("app_invalid", i);
+        if (!isInstallationUrn(d.installation) || !isAppUrn(d.app) || !subject.operator?.organization || e.issuer !== subject.operator.organization) return fail("app_invalid", i);
         // An agent is given one installation: the test one is never read as the production one.
         const assigned = subject.assignedApps?.[d.installation];
         if (kind === "APP_ASSIGNED") {
@@ -920,9 +919,11 @@ export function foldActorChain(events: ViaEvent[], seed?: FoldSeed): ActorFoldRe
         break;
       }
       case "ACTOR_AFFILIATED": {
-        // §2.5 — an organization claims an agent, never a person: the record would read the organization's standing
-        // as the person's own.
-        if (subject.actorType === "person") return fail("affiliation_invalid", i);
+        // v0.4 §15.11 (decided 2026-12-30; Q20 for a person, 2026-12-21) — accepted on an agent's chain only. On a
+        // person's the record would read the organization's standing as the person's own; on an organization's,
+        // v0.3's `vouches` and `sandbox_of` passed no standing, and without `relation` it would pass one. A person's
+        // affiliation is parked (§P.12), not dropped.
+        if (subject.actorType !== "agent") return fail("affiliation_invalid", i);
         const op = (cs.operator ?? {}) as { organization?: unknown; validUntil?: unknown };
         // A lapse under its old name, `expiresAt`, is refused — never read as no lapse.
         if (claimHasLegacyLapse(op) || claimHasLegacyLapse(detail)) return fail("affiliation_invalid", i);
@@ -1277,8 +1278,9 @@ export function resolvePinnedKeysAcrossMerge(
  * not. An actor with no `existedSince` (a record computed before the fold always set it) sorts as
  * younger: never silently win on missing data.
  *
- * The one exception is an organization that changes domain (§2.2, #113): a new domain is a new `did:web`, so a new
- * actor, and it survives whatever its age. `changedDomainTo` names it, once the organization proved the new domain.
+ * The one exception is an organization that changes domain (v0.4 §15.12, #113): a new domain is a new `did:web`, so
+ * a new actor, and it survives whatever its age. `changedDomainTo` names it, once the organization proved the new
+ * domain; the merge's events carry `reason: "domain_changed"` (§15.12), which the caller writes.
  */
 export function chooseSurvivor(
   a: ViaActorSubject,
@@ -1288,7 +1290,7 @@ export function chooseSurvivor(
   if (opts.changedDomainTo !== undefined) {
     const moved = [a, b].find((s) => s.id === opts.changedDomainTo);
     if (!moved || a.actorType !== "organization" || b.actorType !== "organization") {
-      throw new TypeError("VIA: only an organization changes domain, and `changedDomainTo` is one of the two actors (v0.4 §2.2)");
+      throw new TypeError("VIA: only an organization changes domain, and `changedDomainTo` is one of the two actors (v0.4 §15.12)");
     }
     return { survivor: moved, absorbed: moved === a ? b : a };
   }

@@ -125,9 +125,10 @@ export function appOfferIssues(app: ViaApp): string[] {
     const within = app.offers?.[capabilityFamily(String(entry.capability))]?.regions ?? [];
     if (entry.regions && !entry.regions.every((r) => within.includes(r))) issues.push(`${entry.capability}: its \`regions\` narrow its family's, never widen them`);
   }
-  // Whose account a call runs on is the provider's to allow: every app Humanos calls says so, a model app too.
+  // 8.4 (decided 2026-12-21, Q9, as a start): an app that uses an account at the provider states `service.credentials`
+  // with its `holders`, the modes the provider allows, and an install's mode is checked against them. One that uses
+  // no account (a public data API, a check) carries none, and its APP_INSTALLED no `credentials`.
   const credentials = app.service?.credentials;
-  if (app.service?.transport && credentials === undefined) issues.push("`service.credentials` says whose account its calls may run on");
   if (credentials !== undefined) {
     if (!listOf(credentials.holders, (h) => APP_CREDENTIAL_MODES.includes(h as AppCredentialMode))) issues.push("`service.credentials.holders` names humanos, customer or both");
     if (credentials.per !== "organization" && credentials.per !== "agent") issues.push("`service.credentials.per` is organization or agent");

@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildRule,
+  unscannedOf,
   coversKind,
   decideLimits,
   escapeTokenBrackets,
@@ -149,14 +150,24 @@ describe("`token_unfilled`, and a call's context (§14.5, §14.8)", () => {
   // @invariant §14.8: a rule reads the call's context, which is always present: with no layer, `mode: none`.
   it("gives a rule the call's context to read, a call with no layer included", async () => {
     const p = policy();
-    p.tools["crm/send_receipt"]!.rules = [buildRule([{ left: "context.mode", op: "==", value: "hosted" }], SEND.inputSchema), buildRule([{ left: "context.proposed", op: "==", value: true }], SEND.inputSchema)];
+    p.tools["crm/send_receipt"]!.rules = [buildRule([{ left: "context.mode", op: "==", value: "hosted" }], SEND.inputSchema), buildRule([{ left: "context.modelProposed", op: "==", value: true }], SEND.inputSchema)];
     expect(limitsPolicyPublishIssues(p, ctx)).toEqual([]);
-    const send = (context?: { context: { mode: "hosted" | "router" | "agent" | "none"; proposed: boolean; filled: Record<string, string[]> } }) =>
+    const send = (context?: { context: { mode: "hosted" | "router" | "agent" | "none"; modelProposed: boolean; filled: Record<string, string[]> } }) =>
       decideLimits(p, { tool: "crm/send_receipt", params: { to: "maria@x.pt" }, definition: SEND, agent, madeFrom: toolDefinitionDigest(SEND) }, undefined, context);
-    expect(await send({ context: { mode: "hosted", proposed: true, filled: { to: ["person.email"] } } })).toMatchObject({ outcome: "allow" });
-    expect(await send({ context: { mode: "router", proposed: false, filled: {} } })).toMatchObject({ outcome: "deny", reason: "rule_failed" });
+    expect(await send({ context: { mode: "hosted", modelProposed: true, filled: { to: ["person.email"] } } })).toMatchObject({ outcome: "allow" });
+    expect(await send({ context: { mode: "router", modelProposed: false, filled: {} } })).toMatchObject({ outcome: "deny", reason: "rule_failed" });
     const none = await send();
     expect(none).toMatchObject({ outcome: "deny", reason: "rule_failed" });
     expect(none.evaluations.map((e) => [e.passed, e.reason])).toEqual([[false, undefined], [false, undefined]]); // a value was there to read: no error
+  });
+});
+
+// 9.2 (decided 2026-12-21, Q18.1): a policy that does not say `unscanned` sends an unscannable part.
+describe("unscanned", () => {
+  it("is `send` when the policy says nothing, and the policy's own setting otherwise", () => {
+    expect(unscannedOf(undefined)).toBe("send");
+    expect(unscannedOf({})).toBe("send");
+    expect(unscannedOf({ unscanned: "refuse" })).toBe("refuse");
+    expect(unscannedOf({ unscanned: "send" })).toBe("send");
   });
 });

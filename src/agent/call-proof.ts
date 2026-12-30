@@ -55,6 +55,7 @@ export interface CallProofClaims {
 
 /** The call a proof covers: its tool or operation, and its arguments. */
 export interface CallProofCall {
+  /** The tool's key as the call names it, or a capability's name (v0.4 §15.3; v0.3's `action`). */
   tool: string;
   params: Record<string, unknown>;
   /**
@@ -85,6 +86,8 @@ export interface RecordAccreditation {
   level: AccreditationLevel;
   method?: AccreditationMethod;
   registrar?: string;
+  /** v0.4 §15.8 (2026-12-21, Q15): a rule may read it, so the record, and this token with it, keeps it. */
+  verifiedAt?: string;
 }
 
 /** The record token's claims (§16.16): `sub`, `aud`, `jti` are the decision token's own. */
@@ -156,7 +159,8 @@ export function buildCallProof(
   }
   // v0.4 §15.8 — a call proof covers a call decided under a v0.4 policy, and names the event that recorded it.
   if (!input.call.toolDigest && input.call.toolUnproven !== true) throw new Error("a call proof covers a call that names its tool's digest, or is unproven (v0.4 §15.3)");
-  if (!input.viaEvent) throw new Error("a call proof names the event that recorded its decision, `viaEvent` (v0.4 §7.7)");
+  if (!input.viaEvent || "decision" in input) throw new Error("a call proof names `viaEvent`, and no `decision` (v0.4 §15.8)");
+  const recorded = input.viaEvent;
   const iat = input.iat ?? Math.floor(Date.now() / 1000);
   const claims: CallProofClaims = {
     iss: input.iss,
@@ -164,7 +168,7 @@ export function buildCallProof(
     sub: input.sub,
     aud: input.aud,
     ...(input.mandate !== undefined ? { mandate: input.mandate } : { policy: input.policy, policyDigest: input.policyDigest }),
-    viaEvent: input.viaEvent,
+    viaEvent: recorded,
     callDigest: _callDigest(input, input.call),
     iat,
     exp: iat + ttl,
@@ -192,7 +196,14 @@ export function buildAgentRecord(decisionToken: string, agent: AgentRecordSummar
     exp,
     agent: _summaryOf(agent),
     ...(accreditation
-      ? { accreditation: { level: accreditation.level, ...(accreditation.method !== undefined ? { method: accreditation.method } : {}), ...(accreditation.registrar !== undefined ? { registrar: accreditation.registrar } : {}) } }
+      ? {
+          accreditation: {
+            level: accreditation.level,
+            ...(accreditation.method !== undefined ? { method: accreditation.method } : {}),
+            ...(accreditation.registrar !== undefined ? { registrar: accreditation.registrar } : {}),
+            ...(accreditation.verifiedAt !== undefined ? { verifiedAt: accreditation.verifiedAt } : {}),
+          },
+        }
       : {}),
   };
   return _sign(AGENT_RECORD_TYP, claims, signer);
@@ -243,8 +254,9 @@ export async function verifyCallProof(
   const skew = opts.skewSeconds ?? 30;
   if (!_live(claims, now, skew)) return { ok: false, reason: "call_proof_expired" };
 
-  // §7.7 — a proof covers a call that names its tool's digest, or is unproven; no other is read.
-  if ((!opts.call.toolDigest && opts.call.toolUnproven !== true) || claims.viaEvent === undefined) return { ok: false, reason: "call_proof_invalid" };
+  // v0.4 §15.8 — a proof names `viaEvent` for a call that names its tool's digest or is unproven; any other
+  // proof, one that names `decision` among them, is not read.
+  if ((!opts.call.toolDigest && opts.call.toolUnproven !== true) || claims.viaEvent === undefined || "decision" in claims) return { ok: false, reason: "call_proof_invalid" };
   if (claims.callDigest !== _callDigest(claims, opts.call)) return { ok: false, reason: "call_digest_mismatch" };
 
   if (!(await opts.consumeJti(claims.jti, claims.exp))) return { ok: false, reason: "call_proof_replayed" };
@@ -381,5 +393,5 @@ function _isSummary(a: unknown): a is AgentRecordSummary {
 function _isAccreditation(a: unknown): a is RecordAccreditation {
   if (!a || typeof a !== "object") return false;
   const s = a as Record<string, unknown>;
-  return oneOf(s.level, LEVELS) && oneOf(s.method, METHODS, true) && textOrNone(s.registrar);
+  return oneOf(s.level, LEVELS) && oneOf(s.method, METHODS, true) && textOrNone(s.registrar) && textOrNone(s.verifiedAt);
 }

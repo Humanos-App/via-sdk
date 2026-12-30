@@ -101,6 +101,11 @@ export interface EventFields {
   toolUnproven?: true;
   /** §7.5 — the challenge's nonce the proof answered. */
   popNonceRef?: string;
+  /**
+   * v0.3 §18.7 — the affiliation the operator's standing came through. v0.4 §15.8 (2026-12-30) names it
+   * `operator { organization, affiliationEventDigest }`; this field is written until that is built.
+   */
+  affiliationRef?: string;
   // ── about an actor ──
   actorType?: string;
   keyId?: string;
@@ -188,21 +193,60 @@ export interface BuildEventInput extends EventFields {
 /** Fields no event carries: its signer is its `issuer` (4.1). A builder refuses them rather than write them. */
 const NOT_EVENT_FIELDS = ["actor", "role"] as const;
 
-/** §4.6 — why a mandate ended early: its signer chose it, the approver left, or was taken off the tool. */
+/** v0.4 §15.8.1 — why a mandate ended early: its signer chose it, the approver left, or was taken off the tool. */
 export const REVOKE_REASONS = ["withdrawn", "grantor_removed", "grantor_dropped"] as const;
-/** §4.6 — the one reason of a `CANCEL`: nobody decided the draft in time. The issuer signs it. */
-export const DRAFT_LAPSED = "credential_expired";
+/**
+ * v0.4 §15.8.1 (decided 2026-12-30, R1-4) — the reason of the issuer's `CANCEL`: nobody decided the draft within the
+ * time the issuer publishes. Its own code: `credential_expired` keeps its one meaning, past `validUntil`.
+ */
+export const DRAFT_LAPSED = "draft_lapsed";
+/** v0.4 §15.8.1 — a `CANCEL`'s reasons: the issuer's {@link DRAFT_LAPSED}, or the organization's `withdrawn`. */
+export const CANCEL_REASONS = [DRAFT_LAPSED, "withdrawn"] as const;
 
-/** §4.6 — what an event about a mandate must say: who approved and how, or why it ended. */
-function refuseUnexplained(event: EventType, fields: EventFields): void {
-  if (event === "ACCEPT" && !fields.grantorBinding) throw new Error("an ACCEPT carries its `grantorBinding`: who approved, and how (v0.4 §3.9)");
+/**
+ * v0.4 §15.8.1 — a writer writes only a listed code: a `REVOKE`'s from {@link REVOKE_REASONS}, a `CANCEL`'s from
+ * {@link CANCEL_REASONS} (decided 2026-12-30: "a `CANCEL` without a reason is refused"). A reader shows a code it
+ * does not know and decides nothing from it, so only the writer holds to the list. What a kind requires is
+ * {@link eventFieldsIssue}'s, checked first; it does not yet refuse a `CANCEL` signed without a reason.
+ */
+function refuseUnlisted(event: EventType, fields: EventFields): void {
   if (event === "REVOKE" && !(REVOKE_REASONS as readonly string[]).includes(fields.reason ?? "")) {
-    throw new Error(`a REVOKE says why: \`reason\` is one of ${REVOKE_REASONS.join(", ")} (v0.4 §4.6)`);
+    throw new Error(`a REVOKE says why: \`reason\` is one of ${REVOKE_REASONS.join(", ")} (v0.4 §15.8.1)`);
   }
-  if (event === "CANCEL" && fields.reason !== undefined && fields.reason !== DRAFT_LAPSED) {
-    throw new Error(`a CANCEL's only \`reason\` is ${DRAFT_LAPSED}: nobody decided the draft in time (v0.4 §4.6)`);
+  if (event === "CANCEL" && !(CANCEL_REASONS as readonly string[]).includes(fields.reason ?? "")) {
+    throw new Error(`a CANCEL says why: \`reason\` is one of ${CANCEL_REASONS.join(", ")} (v0.4 §15.8.1)`);
   }
 }
+
+/**
+ * A field a kind requires, missing: the code, or `null`. A writer refuses to build such an event and a reader refuses
+ * it (`verifyEvent`).
+ *  - `REVOKE` names why the mandate ended early, as a code (4.6; decided 2026-12-21, Q22). A code the reader does
+ *    not know is still a reason: it is shown, not refused (4.5).
+ *  - `ACCEPT` carries the grantor's binding, with how and when the person authenticated (3.9; decided 2026-12-21,
+ *    Q21): on a session the person signed in to earlier too, as that sign-in's `method` and `verifiedAt`. One dated
+ *    before {@link SIGN_IN_RECORDED_FROM} may carry `method: "otp"` and no `verifiedAt` (decided 2026-12-23).
+ */
+export function eventFieldsIssue(
+  cs: { event?: string; reason?: unknown; grantorBinding?: unknown },
+  validFrom?: string,
+): string | null {
+  if (cs.event === "REVOKE" && (typeof cs.reason !== "string" || cs.reason === "")) return "reason_required";
+  if (cs.event === "ACCEPT") {
+    const b = cs.grantorBinding as { method?: unknown; verifiedAt?: unknown } | undefined;
+    if (!b || typeof b !== "object" || typeof b.method !== "string") return "grantor_binding_required";
+    if (typeof b.verifiedAt !== "string" && !(b.method === "otp" && _beforeSignInsRecorded(validFrom))) {
+      return "grantor_binding_required";
+    }
+  }
+  return null;
+}
+
+/**
+ * The day the issuer began recording how and when a person signed in (3.9; decided 2026-12-23). An `ACCEPT` from
+ * before it, rewritten as v0.4, carries `method: "otp"` and no `verifiedAt`: every decision then rested on a code.
+ */
+export const SIGN_IN_RECORDED_FROM = "2026-09-01T00:00:00.000Z";
 
 /** A credential to content-bind against — a mandate, an event, or any VC-shaped object. */
 export type BindableCredential = Record<string, unknown> | object;
@@ -225,9 +269,11 @@ export function buildEvent(input: BuildEventInput): ViaEvent {
   for (const name of NOT_EVENT_FIELDS) {
     if (name in fields) throw new Error(`an event carries no \`${name}\`: its signer is its issuer`);
   }
-  refuseUnexplained(event, fields);
   // Never defaulted: an event that says Humanos and is signed by someone else is refused by a verifier.
   if (!issuer) throw new Error("an event states its issuer — the DID that signs it");
+  const missing = eventFieldsIssue({ event, ...fields }, validFrom);
+  if (missing) throw new Error(`${event} refused: ${missing}`);
+  refuseUnlisted(event, fields);
   const credentialDigest = given ?? (credential ? credentialDigestOf(credential) : undefined);
   // The kind's own fields, directly in credentialSubject (§2.0); an absent or empty value is left out.
   const detail = Object.fromEntries(
@@ -284,11 +330,14 @@ export async function verifyEvent(
   resolvePublicKey: (vmId: string) => Uint8Array | Promise<Uint8Array>,
   opts?: { credential?: BindableCredential },
 ): Promise<{ valid: boolean; reason?: string }> {
-  if (!event.proof) return { valid: false, reason: "event has no proof" };
+  // 1.8 (decided 2026-12-21, E6): `proof` is required; an event without one is refused as one whose signature does not verify.
+  if (!event.proof) return { valid: false, reason: "signature_invalid" };
   // 11.2 — an event of another version is refused before its signature is read.
   if (!isSupportedSpecVersion(event.specVersion)) return { valid: false, reason: "spec_version_unsupported" };
   // What was signed, not only who signed it: a correctly signed artifact of another kind is not an event.
   if (!Array.isArray(event.type) || !event.type.includes(TYPE_VIA_EVENT)) return { valid: false, reason: "type_invalid" };
+  const missing = eventFieldsIssue(event.credentialSubject as never, event.validFrom);
+  if (missing) return { valid: false, reason: missing };
   let sigValid: boolean;
   try {
     const key = await resolvePublicKey(event.proof.verificationMethod);
@@ -313,7 +362,7 @@ export async function verifyEvent(
 export async function walkEventChain(events: ViaEvent[]): Promise<{ ok: boolean; reason?: string }> {
   for (let i = 1; i < events.length; i++) {
     const expected = eventChainLink(events[i - 1]!);
-    if (events[i]!.credentialSubject.previousEventDigest !== expected) {
+    if (previousEventLink(events[i]!) !== expected) {
       return { ok: false, reason: `previousEvent_mismatch_at_${i}` };
     }
   }
@@ -323,6 +372,17 @@ export async function walkEventChain(events: ViaEvent[]): Promise<{ ok: boolean;
 /** Who signed an event (v0.3 §2): its `issuer`. */
 export function signerOf(e: ViaEvent): string {
   return e.issuer ?? (e.proof ? didFromUrl(e.proof.verificationMethod) : "");
+}
+
+/**
+ * v0.4 §15.11 — the link an event names to the one before it: its `previousEventDigest`, or the `previousEvent` of an
+ * event signed before the renames of 2026-12-18, read as signed until the rewrite renames it (§15.7). `null` when it
+ * names none; `undefined`, which no link equals, when it names both.
+ */
+export function previousEventLink(e: ViaEvent): string | null | undefined {
+  const cs = e.credentialSubject as { previousEventDigest?: string | null; previousEvent?: string | null };
+  if (cs.previousEventDigest !== undefined && cs.previousEvent !== undefined) return undefined;
+  return cs.previousEventDigest ?? cs.previousEvent ?? null;
 }
 
 /** The next event's `previousEventDigest` — `SRI(JCS(the whole prior signed event))` (spec §0.5.4). */
@@ -374,7 +434,7 @@ export async function auditEventChain(
   for (let i = 0; i < events.length; i++) {
     const e = events[i]!;
     const cs = e.credentialSubject;
-    const prevLink = cs.previousEventDigest ?? null;
+    const prevLink = previousEventLink(e);
     const chainLinkValid = i === 0 ? prevLink === null : prevLink === eventChainLink(events[i - 1]!);
 
     let signatureValid = false;
@@ -473,8 +533,8 @@ export interface IssuanceInput {
   /** The proofless wire mandate (its `id` is the credential URN). */
   mandate: ViaMandateCredential;
   issuer: IssuanceParty;
-  /** Each grantor's decision, in order. */
-  grantors: (IssuanceParty & ({ accepted: true; grantorBinding: GrantorBinding } | { accepted: false }))[];
+  /** Each grantor's decision, in order. An `ACCEPT` carries the grantor's binding (3.9; decided 2026-12-21, Q21). */
+  grantors: (IssuanceParty & { accepted: boolean; grantorBinding?: GrantorBinding })[];
   stamp: { verificationMethod: string; privateKey: Uint8Array; at?: string };
 }
 
@@ -519,7 +579,7 @@ export function buildIssuanceEvents(input: IssuanceInput): IssuanceResult {
       subject: urn,
       event: g.accepted ? "ACCEPT" : "REJECT",
       issuer: g.actor,
-      ...(g.accepted ? { grantorBinding: g.grantorBinding } : {}),
+      ...(g.accepted && g.grantorBinding ? { grantorBinding: g.grantorBinding } : {}),
       credential: input.mandate as unknown as Record<string, unknown>,
       previous: prev,
       validFrom: g.at,
@@ -540,4 +600,9 @@ export function buildIssuanceEvents(input: IssuanceInput): IssuanceResult {
       }).proof as unknown as Record<string, unknown>);
 
   return { events, stampProof, status };
+}
+
+function _beforeSignInsRecorded(validFrom: string | undefined): boolean {
+  const at = validFrom === undefined ? NaN : Date.parse(validFrom);
+  return at < Date.parse(SIGN_IN_RECORDED_FROM);
 }

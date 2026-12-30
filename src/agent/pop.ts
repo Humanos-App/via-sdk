@@ -82,11 +82,12 @@ export function limitsUnprovenCallDigest(authority: LimitsAuthority, tool: strin
 /**
  * v0.4 §15.8 — `callDigest` for a signed call that names no tool definition by design: an outcome report
  * (`report_outcome`, its params {@link limitsOutcomeParams}'s). Its input is
- * `JCS({ mandate | policy, tool, params, noTool: true })`: the mandate the reported call was made under, by its
- * URN, or with none the policy.
+ * `JCS({ mandate | policy, tool, params, noTool: true })`, with `tool` `report_outcome`: the mandate the reported call
+ * was made under, by its URN, or with none the policy.
  *
- * `noTool: true` keeps a report's input apart from a call's. The inputs have different key sets (a call: `toolDigest`;
- * an unproven call: `toolUnproven`; this: `noTool`), so a proof made for one is never read as another's.
+ * `noTool: true` keeps a report's input apart from a call's (v0.4 §15.3, R5). The inputs have different key sets (a
+ * call: `toolDigest`; an unproven call: `toolUnproven`; this: `noTool`), so a proof made for one is never read as
+ * another's.
  */
 export function limitsOutcomeCallDigest(authority: LimitsAuthority, tool: string, params: Record<string, unknown>): string {
   return computeSRI(canonicalizeRFC8785({ ...authorityOf(authority), tool, params, noTool: true }));

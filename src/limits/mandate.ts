@@ -145,5 +145,9 @@ export function limitsOf(credential: ViaMandateCredential): MandateLimits | null
   if (!isLimitsMandate(credential) || !m.description || !Number.isInteger(m.maxCalls) || !m.tools || typeof m.tools !== "object") return null;
   const removed = m as unknown as Record<string, unknown>;
   if (removed.action !== undefined || removed.enforcement !== undefined || removed.userParams !== undefined || removed.stepUp !== undefined || removed.scope !== undefined || removed.context !== undefined) return null;
+  // 3.6 (decided 2026-12-21, Q14): the reviewer's verdict at issue is in the signed body, required on a mandate for
+  // an agent (`unavailable` when no reviewer answered). One without it lacks what it must carry.
+  const review = removed.review as { verdict?: unknown } | undefined;
+  if (!review || typeof review !== "object" || !REVIEW_VERDICTS.includes(review.verdict as never)) return null;
   return { description: m.description, maxCalls: m.maxCalls!, ...(m.rules ? { rules: m.rules } : {}), tools: m.tools };
 }

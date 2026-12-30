@@ -110,10 +110,18 @@ export interface LimitsPolicy {
   type: "VIAPolicy";
   version: number;
   /**
-   * §15.1 — a tool `tools` does not name. Required. `allow`: the call is allowed with no pinned definition and no
-   * limit on its inputs, and its record says so (`unset: true`); `deny` and `mandate`: refused `tool_not_covered`.
+   * 5.2 — a tool `tools` does not name. Required. `allow`: the call is allowed with no pinned definition and no
+   * limit on its inputs, and its record says so (`unset: true`). `mandate` (decided 2026-12-21, Q24): the call needs
+   * a person's mandate that lists the tool, granted as `defaultConsent` or `defaultApprovers` say; with none, it is
+   * refused `mandate_required`, and its record carries `unset: true`. `deny`: refused `tool_not_covered`.
    */
   default: "allow" | "deny" | "mandate";
+  /**
+   * 5.2 (decided 2026-12-21, Q24) — who approves a tool `tools` does not name, under `default: "mandate"`, with the
+   * meanings a tool's `consent` and `approvers` have. Exactly one of the two under `mandate`; neither otherwise.
+   */
+  defaultConsent?: "session" | "person";
+  defaultApprovers?: string[];
   /** Every call: the agent's record and its accreditation. */
   rules?: LimitRule[];
   tools: Record<string, PolicyTool>;

@@ -34,6 +34,7 @@ import {
   type P256KeyPair,
   type ToolDefinition,
 } from "../src/index.js";
+import { carriesRemovedBox } from "../src/limits/consent.js";
 
 const ORG = "did:web:acme.example";
 const ANA = "did:web:humanos.tech:user:ana";
@@ -101,6 +102,27 @@ describe("a mandate for an agent (§15.2)", () => {
     const m = mandateFor({ maxAttestationStaleness: 600, authorizedAgents: [{ ...resolved(), maxAttestationStaleness: 60 }] });
     expect(agentRefsOf(m)).toEqual([{ did: AGENT, keyId: `${AGENT}#key-1` }]);
     expect(JSON.stringify(m)).not.toContain("maxAttestationStaleness");
+  });
+
+  // A mandate a pre-release build signed with the `context` box is refused before anything reads it (3.3, decided
+  // 2026-12-21, Q18.3), so the box names nobody; and its window is gone (§15.11).
+  it("reads nothing from the `context` box a pre-release build signed: the mandate is refused", () => {
+    const m = mandateFor();
+    const body = m.credentialSubject.mandate;
+    const before = { ...m, credentialSubject: { ...m.credentialSubject, mandate: { ...body, authorizedDids: undefined, authorizedAgents: undefined, scope: "humanos.agent.tools", context: { authorizedDids: [ORG], authorizedAgents: [{ did: AGENT, keyId: `${AGENT}#key-1`, maxAttestationStaleness: 600 }] } } } };
+    expect(carriesRemovedBox(before.credentialSubject.mandate)).toBe(true);
+    expect(agentRefsOf(before as never)).toEqual([]);
+    expect(authorizedDidsOf(before as never)).toEqual([]);
+  });
+
+  // @refusal the top-level lists are v0.4's: on a document marked 0.3 `authorizedDids` is no field, and authorizes
+  // nobody. Its agents are still read, so it reads as binding them, never as binding none: a path that refuses an
+  // agent's mandate still refuses it.
+  it("reads who may use it only on a document marked 0.4, and its agents on any", () => {
+    const m = mandateFor();
+    const marked03 = { ...m, specVersion: "0.3" };
+    expect(authorizedDidsOf(marked03 as never)).toEqual([]);
+    expect(agentRefsOf(marked03 as never)).toEqual([{ did: AGENT, keyId: `${AGENT}#key-1` }]);
   });
 
   it("carries no grantorBinding and no credentialStatus, whatever its request holds", () => {
@@ -268,14 +290,19 @@ describe("a person's consent under v0.4 (§15)", () => {
     expect(consent({ description: { text: "Share my ID card", lang: "en", author: "agent", proposedBy: AGENT } }).credentialSubject.mandate.description).toMatchObject({ proposedBy: AGENT });
   });
 
-  // One a pre-release build signed keeps its `scope` and its `context` box, and is still verified.
-  // @refusal
-  it("is refused when signed with the earlier `scope` and `context` box", async () => {
+  // @refusal 3.3 (decided 2026-12-21, Q18.3): `scope` or the `context` box is refused, not read.
+  it("is refused when it carries a `scope` or the `context` box", async () => {
     const c = consent();
-    const before = { ...c, proof: undefined, credentialSubject: { ...c.credentialSubject, mandate: { grantor: ANA, scope: "humanos.credential.request", context: { authorizedDids: [FIDELIDADE, ORG] } } } };
-    const restamped = stampMandate(before as never, { privateKey: HUMANOS.privateKey, verificationMethod: VM });
-    expect(consentIssues(restamped)).not.toEqual([]);
-    expect(await verify({ presentation: present(restamped) }, deps())).toMatchObject({ decision: "deny", reason: "consent_invalid" });
+    const shapes = [
+      { grantor: ANA, scope: "humanos.credential.request", context: { authorizedDids: [FIDELIDADE, ORG] } },
+      { grantor: ANA, authorizedDids: [FIDELIDADE, ORG], scope: "humanos.credential.request" },
+      { grantor: ANA, context: { authorizedDids: [FIDELIDADE, ORG] } },
+    ];
+    for (const mandate of shapes) {
+      const boxed = stampMandate({ ...c, proof: undefined, credentialSubject: { ...c.credentialSubject, mandate } } as never, { privateKey: HUMANOS.privateKey, verificationMethod: VM });
+      expect(consentIssues(boxed).length).toBeGreaterThan(0);
+      expect(await verify({ presentation: present(boxed) }, deps())).toMatchObject({ decision: "deny", reason: "consent_invalid" });
+    }
   });
 
   it("is verified at a presentation with nothing to evaluate, and reports no enforcement", async () => {
@@ -321,6 +348,10 @@ describe("a person's consent under v0.4 (§15)", () => {
     // Another consent's ACCEPT, or terms that moved since, bind nothing.
     expect(acceptedBinding(accept, consent({ credentialId: "urn:via:credential:consent-2" }))).toBeNull();
     expect(acceptedBinding(accept, { ...c, validUntil: "2030-01-01T00:00:00.000Z" })).toBeNull();
+    // @refusal 3.9 (decided 2026-12-21, Q21): a binding that does not say when the person authenticated binds nothing.
+    const { verifiedAt: _t, ...undated } = binding as unknown as Record<string, unknown>;
+    const undatedAccept = { ...accept, credentialSubject: { ...accept.credentialSubject, grantorBinding: undated } } as unknown as typeof accept;
+    expect(acceptedBinding(undatedAccept, c)).toBeNull();
   });
 
   // Decided 2026-12-11 (Artur): several people may sign the one consent, as v0.3 has it.

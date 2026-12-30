@@ -71,7 +71,8 @@ const GOLDEN: Record<string, ViaEvent[]> = {
   organization: chain(ORG, HUMANOS, [
     ["ACTOR_REGISTERED", { actorType: "organization", keyId: `${ORG}#key-1`, publicKeyMultibase: "z6MkGolden", assurance: "pop", binding: "custodial", bootstrapAnchor: "manual", verifiedAt: "2025-05-01T00:00:00.000Z", existedSince: "2024-03-01T00:00:00.000Z" }],
     ["ACTOR_ACCREDITED", { accreditation: { level: "verified", method: "kyb_registry", registrar: HUMANOS, verifiedAt: "2026-01-02T00:00:00.000Z", validUntil: "2028-01-02T00:00:00.000Z" } }],
-    ["ACTOR_AFFILIATED", { operator: { organization: "did:web:golden-prod.example" } }, "did:web:golden-prod.example"],
+    // No ACTOR_AFFILIATED: one is accepted on an agent's chain only (v0.4 §15.11, 2026-12-30), and the cut lists, never
+    // rewrites, one on an organization's (graduation's `sandbox_of`, written on dev and stage until 2026-10-15).
     ["ACTOR_SUSPENDED", { reason: "review" }],
     ["ACTOR_RESUMED", { reason: "cleared" }],
     // §21.2 — a version of the organization's policy, signed by the organization, accepted by a member.
@@ -105,6 +106,7 @@ const GOLDEN: Record<string, ViaEvent[]> = {
     ["KEY_ADDED", { keyId: `${PERSON}#key-2`, publicKeyJwk: JWK("pk"), assurance: "device", binding: "self", webauthId: "wa-golden" }],
     ["KEY_ADDED", { keyId: `${PERSON}#key-3`, publicKeyMultibase: "z6MkChannel", assurance: "pop", binding: "custodial", carriedFrom: `${CHANNEL}#key-1` }],
     ["ALIAS_ADDED", { alias: CHANNEL }],
+    // No ACTOR_AFFILIATED: a person carries none, and one is refused (2.5, 2026-12-21).
   ]),
   // Its only key revoked: no usable key carries a rung, so the actor has none (§9.1bis rule 5).
   noUsableKey: chain("did:web:humanos.tech:agent:golden-revoked", HUMANOS, [

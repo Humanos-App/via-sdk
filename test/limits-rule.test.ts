@@ -404,7 +404,7 @@ describe("what stops a rule being signed (§15.4)", () => {
   });
 
   // @invariant Only the DID names one agent: a property of agents (its rung, how it was bound) is a class by design.
-  it.each(["agent.binding", "agent.op.org", "params.agent.did"])("leaves `%s != …` beside other conditions as it was", (left) => {
+  it.each(["agent.binding", "agent.operator.organization", "params.agent.did"])("leaves `%s != …` beside other conditions as it was", (left) => {
     const place: RulePlace = left.startsWith("params.") ? { document: "policy", root: false, inputs: { type: "object", properties: { amount: { type: "number" }, agent: { type: "object", properties: { did: { type: "string" } } } } } } : tool;
     expect(issues([{ left, op: "!=", value: "x" }, OTHER], place)).toEqual([]);
   });

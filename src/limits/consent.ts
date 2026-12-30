@@ -10,6 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { validateDescription } from "../mandate/description.js";
 import { mandateBodyTermsDigest, type GrantorBinding } from "../grantor/binding.js";
+import { eventFieldsIssue } from "../event/build.js";
 import { VIA_PLATFORM_DID } from "../did/web.js";
 import { TYPE_VC, TYPE_VIA_MANDATE, VIA_CONTEXTS, type BitstringStatusListEntry, type EvidenceEntry, type Mandate, type MandateDescription, type MandateInitiator, type ViaEvent, type ViaMandateCredential } from "../types.js";
 import { authorizedDidsOf, v04DescriptionIssues } from "./mandate.js";
@@ -90,8 +91,17 @@ export function consentGrantors(grantor: unknown): string[] | null {
   return grantor as string[];
 }
 
+/**
+ * 3.3 (decided 2026-12-21, Q18.3) — a mandate, a consent or one for an agent, that still carries `scope` or a
+ * `context` box: refused `consent_invalid`, as a policy refuses a field it does not know. A limit written where no
+ * verifier reads it would be skipped in silence.
+ */
+export function carriesRemovedBox(mandate: unknown): boolean {
+  return !!mandate && typeof mandate === "object" && ("scope" in mandate || "context" in mandate);
+}
+
 /** What a v0.4 consent never carries: each is another kind of document, or a field v0.4 removed. */
-const NEVER = ["action", "userParams", "enforcement", "stepUp", "grantorBinding", "rules", "tools", "review", "reviewed", "criticalExtensions", "scope", "context"] as const;
+const NEVER = ["scope", "context", "action", "userParams", "enforcement", "stepUp", "grantorBinding", "rules", "tools", "review", "reviewed", "criticalExtensions"] as const;
 
 /**
  * §15 — why a credential marked `0.4` is not a consent a verifier may accept as one; empty when it is. A mandate
@@ -123,8 +133,9 @@ export function isConsentMandate(credential: ViaMandateCredential): boolean {
 export function acceptedBinding(accept: ViaEvent, credential: ViaMandateCredential): GrantorBinding | null {
   const cs = accept?.credentialSubject as unknown as { id?: string; event?: string; grantorBinding?: GrantorBinding & { grantor?: string } } | undefined;
   if (!cs || cs.event !== "ACCEPT" || cs.id !== credential.id) return null;
-  const binding = cs.grantorBinding;
-  if (!binding || typeof binding !== "object") return null;
+  // Every `ACCEPT` carries a binding with its `method` and `verifiedAt` (3.9; decided 2026-12-21, Q21).
+  if (eventFieldsIssue(cs, accept.validFrom)) return null;
+  const binding = cs.grantorBinding!;
   // One grantor: a binding that names one must name that one. Several: each `ACCEPT` binds one of them, and says which.
   const grantors = consentGrantors(credential.credentialSubject.mandate.grantor) ?? [];
   if (binding.grantor === undefined ? grantors.length !== 1 : !grantors.includes(binding.grantor)) return null;

@@ -12,7 +12,7 @@ export type { LimitsCall, PresentedLimits, LimitsDeps, LimitsDecision } from "./
 export { adoptLimitsDescription, agentRefsOf, authorizedDidsOf, buildLimitsMandate, isLimitsMandate, limitsOf, v04DescriptionIssues } from "./mandate.js";
 export { parsePeriod, viaTime, isViaTime, nullFields, flagIssues } from "./format.js";
 export type { BuildLimitsMandateInput } from "./mandate.js";
-export { buildConsentMandate, consentGrantors, consentIssues, isConsentMandate, acceptedBinding } from "./consent.js";
+export { buildConsentMandate, carriesRemovedBox, consentGrantors, consentIssues, isConsentMandate, acceptedBinding } from "./consent.js";
 export type { BuildConsentMandateInput } from "./consent.js";
 export { settleReview, reviewMandateRequest, reviewerRequiredFor } from "./review.js";
 export type { ReviewAnswer, LimitsReviewInput, ReviewOutcome, IssueReviewDeps } from "./review.js";

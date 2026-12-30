@@ -9,6 +9,7 @@
  */
 import { DECIMAL_PATTERN, evaluateCel, lowerTrim } from "../cel/evaluate.js";
 import { inputAt, parseInputPath, type InputKind } from "./tool.js";
+import { isViaTime } from "./format.js";
 import type { JsonSchema, LimitCondition, LimitEvaluation, LimitOperator, LimitRule } from "./types.js";
 
 /** What a rule's condition may read besides the tool's inputs (§15.4). An input is written bare. */
@@ -57,6 +58,13 @@ export const OPERATORS_BY_KIND: Record<InputKind, readonly LimitOperator[]> = {
   object: [],
   unknown: [],
 };
+/**
+ * 6.4 (decided 2026-12-21, Q19) — the times a rule reads besides its inputs. Each, and every time a rule is compared
+ * with, is RFC 3339 text in UTC with milliseconds, so the same text compares in order and a rule runs again on the
+ * record as it ran on the call. A condition that compares one with a number is refused at publish or issue.
+ */
+export const RULE_TIMES: readonly string[] = ["agent.verifiedAt", "agent.runtime.at", "accreditation.verifiedAt"];
+
 /** What `agent.*`, `accreditation.*`, `context.*` and `checks.*` take: their kinds are not declared to a rule. */
 const SCOPED_OPERATORS: readonly LimitOperator[] = [...COMPARISONS, "in", "not_in"];
 
@@ -70,9 +78,8 @@ export const LADDERS: Readonly<Record<string, { levels: readonly string[]; rank:
   "accreditation.level": { levels: ["unverified", "domain", "verified"], rank: "accreditationRank" },
 };
 
-/** §6.4 — the times a rule reads besides an input: text, compared by instant with a date written in the rule. */
-const SCOPED_TIMES: readonly string[] = ["agent.verifiedAt", "agent.runtime.at", "accreditation.verifiedAt"];
-const isScopedTime = (operand: LeftOperand) => SCOPED_TIMES.includes(`${operand.scope}.${operand.path}`);
+/** One of `RULE_TIMES`: text, compared by instant with a date written in the rule. */
+const isScopedTime = (operand: LeftOperand) => RULE_TIMES.includes(`${operand.scope}.${operand.path}`);
 
 /** §15.11 — what a ladder takes: an equality, or an order. Never `!=`, `in` or `not_in`: a rung added later between two would pass `>=` and fail the list. */
 const LADDER_OPERATORS: readonly LimitOperator[] = ["==", "<", "<=", ">", ">="];
@@ -282,8 +289,12 @@ function onAgentDid(condition: LimitCondition): boolean {
   return operand?.scope === "agent" && operand.path === "did";
 }
 
-/** A condition written `in` or `not_in` with exactly one value, which §15.11 signs as `==` or `!=`. */
-function oneValueList(condition: LimitCondition): boolean {
+/**
+ * A condition written `in` or `not_in` with exactly one value, which §15.11 signs as `==` or `!=`. A condition on
+ * `agent.did` beside others is the exception (R1, confirmed 2026-12-21): there it is an exception naming the agents
+ * that get it, and only `in` may say so. Alone in its rule, it is rewritten as any other.
+ */
+function oneValueList(condition: LimitCondition, conditions: number): boolean {
   return (
     !!condition &&
     (condition.op === "in" || condition.op === "not_in") &&
@@ -291,17 +302,17 @@ function oneValueList(condition: LimitCondition): boolean {
     condition.measure === undefined &&
     Array.isArray(condition.value) &&
     condition.value.length === 1 &&
-    !onAgentDid(condition)
+    !(onAgentDid(condition) && conditions > 1)
   );
 }
 
 /**
  * §15.11 — conditions as the issuer signs them: `in` with exactly one value is written `==`, and `not_in` as `!=`,
- * so one meaning signs one rule. A condition on `agent.did` is the exception and keeps `in` with one DID: §15.4
- * allows an exception no other form. Anything else is returned as it came.
+ * so one meaning signs one rule. A condition on `agent.did` beside other conditions is the exception and keeps `in`
+ * with one DID: §15.4 allows an exception no other form (6.5, R1). Anything else is returned as it came.
  */
 export function signedConditions(conditions: LimitCondition[]): LimitCondition[] {
-  return conditions.map((c) => (oneValueList(c) ? { ...c, op: c.op === "in" ? ("==" as const) : ("!=" as const), value: (c.value as unknown[])[0] } : c));
+  return conditions.map((c) => (oneValueList(c, conditions.length) ? { ...c, op: c.op === "in" ? ("==" as const) : ("!=" as const), value: (c.value as unknown[])[0] } : c));
 }
 
 /**
@@ -342,7 +353,7 @@ function valueIssue(condition: LimitCondition, kind: InputKind, items: InputKind
     of === "number" || of === "integer" ? typeof v === "number" && Number.isFinite(v) && (of === "number" || Number.isInteger(v))
     : of === "boolean" ? typeof v === "boolean"
     : of === "text" ? typeof v === "string"
-    : of === "datetime" ? typeof v === "string" && !Number.isNaN(Date.parse(v))
+    : of === "datetime" ? isViaTime(v)
     : of === "decimal" ? typeof v === "string" && DECIMAL_PATTERN.test(v)
     : isScalar(v);
   if (condition.measure) return Number.isInteger(value) && (value as number) >= 0 ? null : "a length or a count is compared with a whole number";
@@ -436,7 +447,7 @@ export function ruleIssues(rule: LimitRule, place: RulePlace): string[] {
       continue;
     }
     // §15.11 — one meaning signs one rule.
-    if (oneValueList(c)) {
+    if (oneValueList(c, rule.conditions.length)) {
       issues.push(`${at}: \`${c.op}\` with one value is written \`${c.op === "in" ? "==" : "!="}\``);
       continue;
     }

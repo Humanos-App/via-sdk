@@ -108,7 +108,7 @@ describe("validateCustody (§16.5 · custodial)", () => {
 });
 
 describe("validateCoseAttestation (§16.5 · attested / Nitro)", () => {
-  it("valid quote chained to the pinned root → hardware/attested/aws-nitro, cnf round-trips", async () => {
+  it("valid quote chained to the pinned root → hardware/attested/aws_nitro, cnf round-trips", async () => {
     const ca = await mintNitroCa();
     const key = await generateP256Key();
     const doc = await buildCoseAttestation(ca, { publicKeyJwk: key.publicJwk, nonceB64: toBase64Url(te.encode("nonce-1")) });
@@ -118,6 +118,8 @@ describe("validateCoseAttestation (§16.5 · attested / Nitro)", () => {
       expect(res.assurance).toBe("hardware");
       expect(res.binding).toBe("attested");
       expect(res.root).toBe("aws_nitro");
+      // There is no re-attest window (v0.4 §15.11): registration sets none.
+      expect(res).not.toHaveProperty("maxAttestationStaleness");
       expect(jwkThumbprint(res.cnf.jwk)).toBe(jwkThumbprint(key.publicJwk));
     }
   });
@@ -547,7 +549,7 @@ describe("registerChallenge / registerAgentKey (§16.5)", () => {
     if (!res.ok) expect(res.reason).toBe("pop_invalid");
   });
 
-  it("evidence 'device-self' with the key's proof → pop/self — a claim is not evidence", async () => {
+  it("evidence 'device_self' with the key's proof → pop/self — a claim is not evidence", async () => {
     const key = await generateP256Key();
     const store = createRegChallengeStore();
     const { regNonce } = await registerChallenge({ store });

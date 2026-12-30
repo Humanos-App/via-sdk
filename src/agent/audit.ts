@@ -8,6 +8,7 @@ import { buildEvent, signEvent, type EventFields, type EventSigner } from "../ev
 import type { ViaEvent } from "../types.js";
 import type { LimitsCallResult } from "./verify-limits.js";
 import { PARAMS_TOO_LARGE } from "../limits/size.js";
+import { viaTime } from "../limits/format.js";
 
 /**
  * v0.4 §15.8 — the signed `VERIFICATION_APPROVED` / `VERIFICATION_DENIED` of a call decided under a v0.4 policy,
@@ -49,12 +50,15 @@ export function buildLimitsVerificationEvent(
     digestSRI?: string;
     /** The id of the key that made the call, where the result's own `agent.keyId` does not carry it. */
     keyId?: string;
-    /** §15.8 — the operator's accreditation as the decision read it. Written only where the proof held. */
-    accreditation?: { level: string; method?: string; registrar?: string; verifiedAt?: string };
-  } & Pick<EventFields, "client">,
+    /**
+     * §15.8 — the operator's accreditation as the decision read it. Written only where the proof held. `verifiedAt` is
+     * recorded too, as RFC 3339 text, since a rule may read it (7.5; decided 2026-12-21, Q15).
+     */
+    accreditation?: { level: string; method?: string; registrar?: string; verifiedAt?: string | number };
+  } & Pick<EventFields, "client" | "affiliationRef">,
   signer: EventSigner,
 ): ViaEvent {
-  const { result, tool, toolDigest, params, popNonceRef, previousEventDigest, keyId, accreditation, ...rest } = input;
+  const { result, tool, toolDigest, params, popNonceRef, previousEventDigest, keyId, accreditation, affiliationRef, ...rest } = input;
   const agent = result.agent;
   if (!agent && result.decision !== "deny") {
     throw new TypeError("VIA: an approval's event records the rung that acted; this result names none (v0.3 §16.9)");
@@ -73,8 +77,16 @@ export function buildLimitsVerificationEvent(
           ...(agent.verifiedAt ? { verifiedAt: agent.verifiedAt } : {}),
         },
         ...(accreditation
-          ? { accreditation: { level: accreditation.level, ...(accreditation.method ? { method: accreditation.method } : {}), ...(accreditation.registrar ? { registrar: accreditation.registrar } : {}), ...(accreditation.verifiedAt ? { verifiedAt: accreditation.verifiedAt } : {}) } }
+          ? {
+              accreditation: {
+                level: accreditation.level,
+                ...(accreditation.method ? { method: accreditation.method } : {}),
+                ...(accreditation.registrar ? { registrar: accreditation.registrar } : {}),
+                ...(accreditation.verifiedAt !== undefined ? { verifiedAt: viaTime(accreditation.verifiedAt) } : {}),
+              },
+            }
           : {}),
+        ...(affiliationRef ? { affiliationRef } : {}),
         ...(result.callDigest ? { callDigest: result.callDigest } : {}),
       }
     : { callerUnproven: true as const };
@@ -89,14 +101,15 @@ export function buildLimitsVerificationEvent(
     evaluations: result.evaluations,
     tool,
     ...(toolDigest ? { toolDigest } : {}),
-    // §6.2 — a call refused for its size is recorded by its digest alone.
+    // §15.8 — a call refused for its size is recorded without its inputs: no record holds inputs over the limit.
     ...(params && result.reason !== PARAMS_TOO_LARGE ? { params } : {}),
     policyDigest: result.policyDigest,
     ...(result.unset ? { unset: true } : {}),
     ...(review ? { review: { ...(review.id ? { id: review.id } : {}), ...(review.version ? { version: review.version } : {}), verdict: review.verdict } } : {}),
     ...(result.consent ? { consent: result.consent } : {}),
     ...(result.approvers !== undefined ? { approvers: result.approvers } : {}),
-    ...(result.input ? { input: result.input } : {}),
+    // §15.8 (decided 2026-12-30, R1-3) — an input's name can itself be personal data: left out with `params`.
+    ...(result.input && params ? { input: result.input } : {}),
     ...(result.detail ? { detail: result.detail } : {}),
     ...(result.context ? { context: { ...result.context } } : {}),
     ...(result.madeFor ? { madeFor: { ...result.madeFor } } : {}),
@@ -115,7 +128,8 @@ export type AgentOutcomeKind = "completed" | "failed";
  * v0.4 §15.8 — the params of a `report_outcome` for a call decided under a v0.4 policy, as the agent's PoP binds
  * them and the gateway rebuilds them: `{ viaEvent, outcome, error? }`. `viaEvent` is the URN of the event
  * that recorded the decision. A wire contract.
- * The proof is over `limitsOutcomeCallDigest`, which names the mandate or the policy and no definition of a tool.
+ * The proof is over `limitsOutcomeCallDigest`, which names the mandate as `mandate`, or the policy, and no definition
+ * of a tool.
  */
 export function limitsOutcomeParams(viaEvent: string, outcome: AgentOutcomeKind, error?: string): Record<string, unknown> {
   return { viaEvent, outcome, ...(error ? { error } : {}) };

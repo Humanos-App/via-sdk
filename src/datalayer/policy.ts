@@ -15,7 +15,7 @@ export interface PolicyContext {
   kinds?: Record<string, { pattern: string }>;
   /** Kinds removed before the model: never kept, never filled. Absent, `["secret.*"]`. */
   remove?: string[];
-  /** An image or a file the layer cannot read. */
+  /** An image or a file the layer cannot read. Absent, `send` (9.2; decided 2026-12-21, Q18.1): {@link unscannedOf}. */
   unscanned?: "send" | "refuse";
   /** How long each kept value is kept after it was added: a period, ISO 8601 with days, hours, minutes and seconds only (§15.11). */
   retention?: string;
@@ -28,6 +28,15 @@ export type ToolFill = Record<string, string | string[]>;
 
 /** §14.3 — the kinds removed when the policy says nothing. */
 export const DEFAULT_REMOVE: readonly string[] = ["secret.*"];
+
+/**
+ * 9.2 (decided 2026-12-21, Q18.1) — what is done with a part the layer cannot scan, an image or a file. Absent, it is
+ * `send`: nothing is blocked for want of a detector that is not built yet. Sent, the part goes unscanned and the entry
+ * counts it.
+ */
+export function unscannedOf(context: Pick<PolicyContext, "unscanned"> | undefined): "send" | "refuse" {
+  return context?.unscanned ?? "send";
+}
 
 const PATTERN_MAX_LENGTH = 200;
 
@@ -101,8 +110,8 @@ export function mayFill(fill: ToolFill | undefined, param: string, kind: string)
 export interface CallLayerContext {
   /** `hosted` and `router` only where Humanos ran the layer; an agent's own gives `agent`, whatever it reports. */
   mode: "hosted" | "router" | "agent" | "none";
-  /** True only in `hosted`, where Humanos saw both the model's proposal and the call. */
-  proposed: boolean;
+  /** True only in `hosted`, where Humanos saw both the model's proposal and the call (v0.4 §14.8, 2026-12-21: `modelProposed`). */
+  modelProposed: boolean;
   /** The arguments filled from tokens, by kind: never the values. */
   filled: Record<string, string[]>;
   /**
@@ -113,7 +122,7 @@ export interface CallLayerContext {
 }
 
 /** §14.8 — what a call with no layer carries: a rule over `context` always has a value to read. */
-export const NO_LAYER_CONTEXT: CallLayerContext = { mode: "none", proposed: false, filled: {} };
+export const NO_LAYER_CONTEXT: CallLayerContext = { mode: "none", modelProposed: false, filled: {} };
 
 /** §14.5 — a token left in a call's arguments, with what the model is told about it. */
 export interface UnfilledToken extends TokenFound {

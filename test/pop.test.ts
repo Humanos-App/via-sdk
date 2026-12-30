@@ -52,17 +52,17 @@ describe("callDigest (§16.6 / §0.5.3)", () => {
 });
 
 // v0.4 §15.3, §15.8 (2026-12-18) — what a proof under a v0.4 policy is made over, written in the names a rule reads.
-describe("the v0.4 action hash (v0.4 §15.3)", () => {
+describe("the v0.4 call digest (v0.4 §15.3)", () => {
   const sri = (input: unknown) => "sha256-" + createHash("sha256").update(Buffer.from(canonicalizeRFC8785(input), "utf8")).digest("base64");
   const params = { amount: 10 };
 
-  it("is over `{ mandate, action, params, toolDigest }` under a mandate", () => {
+  it("is over `{ mandate, tool, params, toolDigest }` under a mandate", () => {
     expect(limitsCallDigest({ mandate: "urn:via:credential:m1" }, "stripe/create_refund", params, "sha256-def")).toBe(
       sri({ mandate: "urn:via:credential:m1", tool: "stripe/create_refund", params, toolDigest: "sha256-def" }),
     );
   });
 
-  it("is over `{ policy, action, params, toolDigest }` with no mandate", () => {
+  it("is over `{ policy, tool, params, toolDigest }` with no mandate", () => {
     expect(limitsCallDigest({ policy: "urn:via:policy:p1" }, "wallet.send", params, "sha256-def")).toBe(sri({ policy: "urn:via:policy:p1", tool: "wallet.send", params, toolDigest: "sha256-def" }));
   });
 
@@ -183,7 +183,7 @@ describe("§16.6 — the KEY decides the algorithm", () => {
 });
 
 // v0.4 §15.8 (2026-12-18) — an outcome report names no tool definition by design: its proof has its own input.
-describe("the v0.4 action hash of an outcome report (v0.4 §15.8)", () => {
+describe("the v0.4 call digest of an outcome report (v0.4 §15.8)", () => {
   const sri = (input: unknown) => "sha256-" + createHash("sha256").update(Buffer.from(canonicalizeRFC8785(input), "utf8")).digest("base64");
   const MANDATE = "urn:via:credential:m1";
   const POLICY = "urn:via:policy:p1";
@@ -195,7 +195,7 @@ describe("the v0.4 action hash of an outcome report (v0.4 §15.8)", () => {
   const check = async (hash: string, as: Partial<PopCheckInput>) =>
     verifyAgentBinding({ authorizedAgents: bound(), pop: await popOver(hash), verifier: VERIFIER, tool: ACTION, params, ...as }, { validateNonce: () => "ok" });
 
-  it("is over `{ mandate | policy, tool, params, noTool: true }`", () => {
+  it("is over `{ mandate | policy, tool, params, noTool: true }`: `mandate`, never `mandateId`", () => {
     expect(limitsOutcomeCallDigest({ mandate: MANDATE }, ACTION, params)).toBe(sri({ mandate: MANDATE, tool: ACTION, params, noTool: true }));
     expect(limitsOutcomeCallDigest({ policy: POLICY }, ACTION, params)).toBe(sri({ policy: POLICY, tool: ACTION, params, noTool: true }));
   });
