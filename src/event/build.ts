@@ -136,6 +136,12 @@ export interface EventFields {
   /** §15.2 — on `ACCEPT`: who approved and how, with a passkey's own assertion kept. Moved here from the mandate. */
   grantorBinding?: GrantorBinding;
   /**
+   * v0.4 §15.2 (decided 2026-12-14, placed 2026-12-30) — on `ACCEPT` only: the end of a mandate for an agent whose
+   * request named none, 24 hours after the person approves ({@link acceptedMandateEnd}), beside its binding and never
+   * written into the body. A `REJECT` carries none.
+   */
+  validUntil?: string;
+  /**
    * §13.2 — on `POLICY_PUBLISHED` and the `APP_` kinds: the member's passkey result. Only with a passkey. v0.4 §15.8
    * (decided 2026-12-30): on a recovery's `KEY_ROTATED` too, the admin's (`recoveredBy`).
    */
@@ -263,6 +269,22 @@ export function eventFieldsIssue(
   return null;
 }
 
+/** v0.4 §15.2 — how long a mandate for an agent whose request named no end lasts after the person approves it. */
+export const ACCEPTED_MANDATE_LIFETIME_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * v0.4 §15.2 (decided 2026-12-14, placed 2026-12-30) — the `validUntil` an `ACCEPT` carries: 24 hours after the
+ * approval, for a mandate that binds an agent and names no end of its own; `undefined` for any other, whose end (or
+ * none) is the body's.
+ */
+export function acceptedMandateEnd(mandate: { validUntil?: unknown; credentialSubject?: { mandate?: { authorizedAgents?: unknown } } }, acceptedAt: string | Date): string | undefined {
+  const agents = mandate.credentialSubject?.mandate?.authorizedAgents;
+  if (!Array.isArray(agents) || agents.length === 0 || mandate.validUntil !== undefined) return undefined;
+  const at = new Date(acceptedAt).getTime();
+  if (Number.isNaN(at)) throw new TypeError("VIA: the approval's time is a time (v0.4 §15.2)");
+  return new Date(at + ACCEPTED_MANDATE_LIFETIME_MS).toISOString();
+}
+
 /**
  * The day the issuer began recording how and when a person signed in (3.9; decided 2026-12-23). An `ACCEPT` from
  * before it, rewritten as v0.4, carries `method: "otp"` and no `verifiedAt`: every decision then rested on a code.
@@ -294,6 +316,12 @@ export function buildEvent(input: BuildEventInput): ViaEvent {
   if (!issuer) throw new Error("an event states its issuer — the DID that signs it");
   const missing = eventFieldsIssue({ event, ...fields }, validFrom);
   if (missing) throw new Error(`${event} refused: ${missing}`);
+  if (fields.validUntil !== undefined) {
+    if (event !== "ACCEPT") throw new Error(`${event} refused: only an ACCEPT carries a mandate's end, \`validUntil\` (v0.4 §15.2)`);
+    if (Number.isNaN(Date.parse(fields.validUntil))) throw new Error("ACCEPT refused: `validUntil` is a time (v0.4 §15.2)");
+    // A time is written in UTC with milliseconds, whatever form it was given in.
+    fields.validUntil = new Date(fields.validUntil).toISOString();
+  }
   refuseUnlisted(event, fields, issuer, credential);
   const credentialDigest = given ?? (credential ? credentialDigestOf(credential) : undefined);
   // The kind's own fields, directly in credentialSubject (§2.0); an absent or empty value is left out.
@@ -596,11 +624,14 @@ export function buildIssuanceEvents(input: IssuanceInput): IssuanceResult {
 
   let anyReject = false;
   for (const g of input.grantors) {
+    // v0.4 §15.2 — a mandate for an agent with no end of its own ends 24 hours after the approval, on the ACCEPT.
+    const end = g.accepted ? acceptedMandateEnd(input.mandate as never, g.at ?? new Date()) : undefined;
     const ev = buildChainedEvent({
       subject: urn,
       event: g.accepted ? "ACCEPT" : "REJECT",
       issuer: g.actor,
       ...(g.accepted && g.grantorBinding ? { grantorBinding: g.grantorBinding } : {}),
+      ...(end ? { validUntil: end } : {}),
       credential: input.mandate as unknown as Record<string, unknown>,
       previous: prev,
       validFrom: g.at,

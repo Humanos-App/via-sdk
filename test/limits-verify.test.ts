@@ -1,6 +1,7 @@
 /** v0.4 §15 — one agent tool call under a v0.4 policy: the proof, the policy's limits, a §15.2 mandate, the reviewer. */
 import { beforeAll, describe, expect, it } from "vitest";
 import {
+  acceptedMandateEnd,
   callDigest,
   buildLimitsMandate,
   buildLimitsVerificationEvent,
@@ -76,7 +77,7 @@ const sign = (body: ViaMandateCredential) => stampMandate(body, { privateKey: HU
 const issue = (over: Partial<Parameters<typeof buildLimitsMandate>[0]> = {}) =>
   sign(
     buildLimitsMandate(
-      { subjectOrg: ORG, grantor: ANA, authorizedDids: [VERIFIER], authorizedAgents: [keyOf(supportKey)], limits: limits(), review: { verdict: "unavailable" }, validFrom: "2026-01-01T00:00:00.000Z", ...over },
+      { subjectOrg: ORG, grantor: ANA, authorizedDids: [VERIFIER], authorizedAgents: [keyOf(supportKey)], limits: limits(), review: { verdict: "unavailable" }, validFrom: "2026-01-01T00:00:00.000Z", validUntil: "2027-01-01T00:00:00.000Z", ...over },
       { definition: (tool) => DEFS[tool] ?? null },
     ),
   );
@@ -284,6 +285,42 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     expect(await underMandate({ amount: 100 }, past)).toMatchObject({ decision: "deny", reason: "credential_expired", credentialId: mandate.id });
     const expired = { loadMandate: () => ({ mandate, record: { status: "EXPIRED" as const }, candidates: [keyOf(supportKey)] }) };
     expect(await underMandate({ amount: 100 }, expired)).toMatchObject({ decision: "deny", reason: "credential_expired" });
+  });
+
+  // §15.2 (decided 2026-12-14, placed 2026-12-30): a mandate for an agent whose request named no end ends 24 hours after
+  // the approval, on the ACCEPT entry. A verifier reads the body's end, else the ACCEPT's, and refuses one with neither.
+  describe("the end of a mandate for an agent (§15.2)", () => {
+    let endless: ViaMandateCredential;
+    beforeAll(() => {
+      endless = issue({ validUntil: undefined });
+    });
+    const loaded = (body: ViaMandateCredential, acceptValidUntil?: string) => ({
+      loadMandate: () => ({ mandate: body, record: { status: "ACTIVE" as const }, candidates: [keyOf(supportKey)], ...(acceptValidUntil ? { acceptValidUntil } : {}) }),
+    });
+
+    it("reads the ACCEPT's end when the body names none", async () => {
+      expect(endless).not.toHaveProperty("validUntil");
+      const until = acceptedMandateEnd(endless, "2026-11-20T08:00:00.000Z");
+      expect(until).toBe("2026-11-21T08:00:00.000Z");
+      expect(await underMandate({ amount: 100 }, loaded(endless, until), endless)).toMatchObject({ decision: "allow" });
+    });
+
+    // @refusal
+    it("refuses one past the ACCEPT's end as `credential_expired`", async () => {
+      expect(await underMandate({ amount: 100 }, loaded(endless, "2026-11-20T08:59:59.000Z"), endless)).toMatchObject({ decision: "deny", reason: "credential_expired" });
+    });
+
+    // @refusal
+    it("refuses one with no end in its body or on its ACCEPT as `consent_invalid`", async () => {
+      expect(await underMandate({ amount: 100 }, loaded(endless), endless)).toMatchObject({ decision: "deny", reason: "consent_invalid", detail: expect.stringMatching(/no end/) });
+    });
+
+    it("reads the body's end first", async () => {
+      expect(acceptedMandateEnd(mandate, "2026-11-20T08:00:00.000Z")).toBeUndefined();
+      expect(await underMandate({ amount: 100 }, loaded(mandate, "2026-11-20T08:59:59.000Z"))).toMatchObject({ decision: "allow" });
+      const ended = issue({ validUntil: "2026-11-20T08:59:59.000Z" });
+      expect(await underMandate({ amount: 100 }, loaded(ended, "2026-11-21T08:00:00.000Z"), ended)).toMatchObject({ decision: "deny", reason: "credential_expired" });
+    });
   });
 
   // @invariant §15.8 (decided 2026-12-30): `callerUnproven` only when the proof failed. A refusal on the mandate's own

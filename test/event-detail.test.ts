@@ -13,6 +13,7 @@ import {
   generateEd25519Key,
   buildEvent,
   buildChainedEvent,
+  buildIssuanceEvents,
   auditEventChain,
   walkEventChain,
   eventChainLink,
@@ -21,6 +22,8 @@ import {
   DRAFT_LAPSED,
   REVOKE_REASONS,
   ACTOR_SUSPENDED_REASONS,
+  acceptedMandateEnd,
+  ACCEPTED_MANDATE_LIFETIME_MS,
   signEvent,
   verifyEvent,
   type BuildEventInput,
@@ -258,6 +261,35 @@ describe("an event that ends or accepts a mandate says why, or who", () => {
     ["an ACTOR_SUSPENDED with a reason outside the list", "ACTOR_SUSPENDED", { reason: "review" }],
   ])("does not build %s", (_case, event, over) => {
     expect(() => buildEvent(input(event, over))).toThrow();
+  });
+
+  // v0.4 §15.2 (decided 2026-12-14, placed 2026-12-30): the end of a mandate for an agent with none of its own is on the ACCEPT.
+  it("writes a mandate's end on its ACCEPT only, in UTC with milliseconds", () => {
+    const accept = buildEvent({ ...input("ACCEPT", { grantorBinding: { grantor: "did:web:humanos.tech:user:ana", method: "passkey", verifiedAt: "2026-12-30T09:00:00.000Z" } }), validUntil: "2026-12-31T10:00:00+01:00" } as never);
+    expect(accept.credentialSubject).toMatchObject({ event: "ACCEPT", validUntil: "2026-12-31T09:00:00.000Z" });
+    expect(() => buildEvent(input("REJECT", { validUntil: "2026-12-31T09:00:00.000Z" }))).toThrow(/only an ACCEPT/);
+    expect(() => buildEvent(input("REVOKE", { reason: "requested", validUntil: "2026-12-31T09:00:00.000Z" }))).toThrow(/only an ACCEPT/);
+  });
+
+  it("ends a mandate for an agent with no end of its own 24 hours after the approval, and leaves any other alone", () => {
+    const forAgent = { credentialSubject: { mandate: { authorizedAgents: [{ did: "did:web:humanos.tech:agent:a", keyId: "did:web:humanos.tech:agent:a#key-1" }] } } };
+    expect(acceptedMandateEnd(forAgent, "2026-12-30T09:00:00.000Z")).toBe("2026-12-31T09:00:00.000Z");
+    expect(ACCEPTED_MANDATE_LIFETIME_MS).toBe(86_400_000);
+    expect(acceptedMandateEnd({ ...forAgent, validUntil: "2027-01-01T00:00:00.000Z" }, "2026-12-30T09:00:00.000Z")).toBeUndefined();
+    expect(acceptedMandateEnd({ credentialSubject: { mandate: {} } }, "2026-12-30T09:00:00.000Z")).toBeUndefined();
+  });
+
+  it("writes that end on the ACCEPT when it issues one, and none on a REJECT", () => {
+    const k = generateEd25519Key();
+    const party = (actor: string, at: string) => ({ actor, verificationMethod: `${actor}#key-1`, privateKey: k.privateKey, at });
+    const ana = "did:web:humanos.tech:user:ana";
+    const binding = { grantor: ana, method: "passkey", verifiedAt: "2026-12-30T09:00:00.000Z" } as never;
+    const mandate = { id: URN, credentialSubject: { id: "did:web:acme.example", mandate: { grantor: ana, authorizedAgents: [{ did: "did:web:humanos.tech:agent:a", keyId: "did:web:humanos.tech:agent:a#key-1" }] } } } as never;
+    const stamp = { verificationMethod: VM, privateKey: k.privateKey };
+    const accepted = buildIssuanceEvents({ mandate, issuer: party(SIGNER_DID, "2026-12-30T08:00:00.000Z"), grantors: [{ ...party(ana, "2026-12-30T09:00:00.000Z"), accepted: true, grantorBinding: binding }], stamp });
+    expect(accepted.events[1]!.credentialSubject).toMatchObject({ event: "ACCEPT", validUntil: "2026-12-31T09:00:00.000Z" });
+    const rejected = buildIssuanceEvents({ mandate, issuer: party(SIGNER_DID, "2026-12-30T08:00:00.000Z"), grantors: [{ ...party(ana, "2026-12-30T09:00:00.000Z"), accepted: false }], stamp });
+    expect(rejected.events[1]!.credentialSubject).not.toHaveProperty("validUntil");
   });
 
   // @refusal v0.4 §15.8 (decided 2026-12-30, #588): a recovery's KEY_ROTATED names who made it.

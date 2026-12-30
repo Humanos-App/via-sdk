@@ -142,6 +142,8 @@ export {
   auditEventChain,
   buildChainedEvent,
   buildIssuanceEvents,
+  acceptedMandateEnd,
+  ACCEPTED_MANDATE_LIFETIME_MS,
   credentialDigestOf,
   signerOf,
   DRAFT_LAPSED,

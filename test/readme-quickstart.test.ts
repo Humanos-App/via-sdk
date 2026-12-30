@@ -1,6 +1,6 @@
 import { it, expect } from "vitest";
 import {
-  buildLimitsMandate, buildPoP, buildRule, generateEd25519Key, generateP256Key, jwkThumbprint, limitsCallDigest,
+  acceptedMandateEnd, buildLimitsMandate, buildPoP, buildRule, generateEd25519Key, generateP256Key, jwkThumbprint, limitsCallDigest,
   policyDigest, stampMandate, toolDefinitionDigest, verifyLimitsCall, type BoundKey, type LimitsPolicy, type ToolDefinition,
 } from "../src/index.js";
 
@@ -43,6 +43,9 @@ it("the README's quickstart runs", async () => {
     { privateKey: humanos.privateKey, verificationMethod: "did:web:humanos.tech#key-1" },
   );
 
+  // It names no end of its own: it ends 24 hours after Ana approves, on her ACCEPT entry.
+  const acceptValidUntil = acceptedMandateEnd(mandate, new Date());
+
   // 3. The agent proves its key over this exact call.
   const params = { amount: 100 };
   const toolDigest = toolDefinitionDigest(REFUND);
@@ -65,7 +68,7 @@ it("the README's quickstart runs", async () => {
       toolDefinition: (tool) => (tool === TOOL ? REFUND : null),
       isMember: () => true,
       isSuspended: () => false, // is the person who granted it suspended, by their chain
-      loadMandate: (id) => (id === mandate.id ? { mandate, record: { status: "ACTIVE" }, candidates: [key] } : null),
+      loadMandate: (id) => (id === mandate.id ? { mandate, record: { status: "ACTIVE" }, candidates: [key], acceptValidUntil } : null),
     },
   );
   // result.decision === "allow"; over 120 it is "deny" with reason "rule_failed"
@@ -73,6 +76,6 @@ it("the README's quickstart runs", async () => {
   expect(result).toMatchObject({ decision: "allow" });
   const over = { amount: 150 };
   const pop2 = await buildPoP({ cnf: { jkt: jwkThumbprint(agentKey.publicJwk) }, aud: ORG, nonce: "n-2", iat: Math.floor(Date.now() / 1000), callDigest: limitsCallDigest({ mandate: mandate.id }, TOOL, over, toolDigest) }, agentKey.privateJwk);
-  const denied = await verifyLimitsCall({ agentDid: AGENT, mandate: mandate.id, pop: pop2, tool: TOOL, params: over, toolDigest }, { verifier: { did: ORG }, resolvePublicKey: () => humanos.publicKey, candidates: [key], operator: { organization: ORG, affiliationEventDigest: "sha256-…" }, policy: { content: policy, policyDigest: policyDigest(policy as never) }, validateNonce: () => "ok", toolDefinition: (t) => (t === TOOL ? REFUND : null), isMember: () => true, isSuspended: () => false, loadMandate: () => ({ mandate, record: { status: "ACTIVE" }, candidates: [key] }) });
+  const denied = await verifyLimitsCall({ agentDid: AGENT, mandate: mandate.id, pop: pop2, tool: TOOL, params: over, toolDigest }, { verifier: { did: ORG }, resolvePublicKey: () => humanos.publicKey, candidates: [key], operator: { organization: ORG, affiliationEventDigest: "sha256-…" }, policy: { content: policy, policyDigest: policyDigest(policy as never) }, validateNonce: () => "ok", toolDefinition: (t) => (t === TOOL ? REFUND : null), isMember: () => true, isSuspended: () => false, loadMandate: () => ({ mandate, record: { status: "ACTIVE" }, candidates: [key], acceptValidUntil }) });
   expect(denied).toMatchObject({ decision: "deny", reason: "rule_failed" });
 });

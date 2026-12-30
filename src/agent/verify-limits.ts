@@ -372,6 +372,11 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   if (record.validFrom && new Date(record.validFrom) > now) return refuse("credential_not_yet_valid");
   // §15.11 — one code for a mandate past its signed `validUntil`: no event records it.
   if (record.validUntil && new Date(record.validUntil) < now) return refuse("credential_expired");
+  // §15.2 (decided 2026-12-14, placed 2026-12-30) — a mandate for an agent ends: the body's `validUntil`, else the
+  // `ACCEPT`'s, 24 hours after the approval. One with neither is refused; one past either end has expired.
+  const end = typeof mandate.validUntil === "string" ? mandate.validUntil : held.acceptValidUntil;
+  if (typeof end !== "string" || Number.isNaN(Date.parse(end))) return refuse("consent_invalid", { detail: "a mandate for an agent names no end, in its body or on its ACCEPT (v0.4 §15.2)" });
+  if (new Date(end) < now) return refuse("credential_expired");
   if (!(record.authorizedDids ?? authorizedDidsOf(mandate)).includes(deps.verifier.did)) return refuse("verifier_not_authorized");
 
   // v0.3 §16.7 A2 — the key that proved is one the mandate binds.

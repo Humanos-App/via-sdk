@@ -253,6 +253,12 @@ export interface HeldMandate {
   candidates?: BoundKey[];
   /** A refusal the verifier reached on its own record of the mandate before the SDK reads it (a cancelled request). */
   denied?: string;
+  /**
+   * v0.4 §15.2 (decided 2026-12-14, placed 2026-12-30) — the `validUntil` on the mandate's `ACCEPT` entry: the end of a
+   * mandate for an agent whose body names none. A verifier reads the body's `validUntil`, else this, and refuses a
+   * mandate for an agent that has neither (`consent_invalid`).
+   */
+  acceptValidUntil?: string;
 }
 
 /**
