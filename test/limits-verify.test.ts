@@ -280,6 +280,12 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     expect(r).not.toHaveProperty("agent");
   });
 
+  // @refusal §15.11 (decided 2026-12-30): a mandate whose `validFrom` is still ahead is `credential_not_yet_valid`.
+  it("refuses a mandate not yet valid as `credential_not_yet_valid`", async () => {
+    const early = { loadMandate: () => ({ mandate, record: { status: "ACTIVE" as const, validFrom: "2026-11-21T00:00:00.000Z" }, candidates: [keyOf(supportKey)] }) };
+    expect(await underMandate({ amount: 100 }, early)).toMatchObject({ decision: "deny", reason: "credential_not_yet_valid", credentialId: mandate.id });
+  });
+
   // @refusal §15.11: one code for a mandate past `validUntil`, with or without an `EXPIRE` on its chain.
   it("refuses a mandate past its `validUntil` as `credential_expired`", async () => {
     const past = { loadMandate: () => ({ mandate, record: { status: "ACTIVE" as const, validUntil: "2026-06-01T00:00:00.000Z" }, candidates: [keyOf(supportKey)] }) };

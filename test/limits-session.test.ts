@@ -6,6 +6,7 @@ import {
   SESSION_TYP,
   buildSession,
   generateEd25519Key,
+  signRaw,
   looksLikeSession,
   verifySession,
 } from "../src/index.js";
@@ -194,6 +195,12 @@ describe("the session's token (§15.5.2)", () => {
   const open = (over: Partial<Parameters<typeof buildSession>[0]> = {}) => buildSession({ iss: ISS, agent: AGENT, person: MARIA, iat: IAT, jti: SESSION, ...over }, signer);
   const check = (token: unknown, now = at(60), over: Partial<Parameters<typeof verifySession>[1]> = {}) =>
     verifySession(token, { trustedIssuers: [ISS], resolvePublicKey, now, ...over });
+  /** The same claims, signed again by the issuer's own key under another `typ`. */
+  const retyped = (token: string, typ: string) => {
+    const [h, c] = token.split(".");
+    const header = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(h!, "base64url").toString("utf8")), typ })).toString("base64url");
+    return `${header}.${c}.${Buffer.from(signRaw(new TextEncoder().encode(`${header}.${c}`), key.privateKey)).toString("base64url")}`;
+  };
 
   it("names the session, the person, the agent acting for them, and when it ends", async () => {
     expect(await check(open())).toEqual({
@@ -239,6 +246,9 @@ describe("the session's token (§15.5.2)", () => {
     ["from an issuer the verifier does not trust", () => check(open(), at(60), { trustedIssuers: ["did:web:other.example"] }), "session_untrusted"],
     ["whose claims were changed after it was signed", () => check(open().replace(/\.[^.]+\./, `.${Buffer.from(JSON.stringify({ iss: ISS, jti: SESSION, sub: PEDRO, act: { sub: AGENT }, iat: IAT, exp: IAT + 900 })).toString("base64url")}.`)), "session_signature_invalid"],
     ["that is not a session at all", () => check("not.a.token"), "session_malformed"],
+    // v0.4 §15.11 (decided 2026-12-30): a reader checks a token's `typ`. Humanos signs several kinds under one DID; a
+    // validly signed token of another type is no session.
+    ["of another type, validly signed by the issuer", () => check(retyped(open(), "via-call-proof+jwt")), "session_malformed"],
   ])("refuses a session %s", async (_case, run, reason) => {
     expect(await run()).toEqual({ ok: false, reason });
   });
