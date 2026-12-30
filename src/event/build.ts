@@ -195,27 +195,45 @@ export const REVOKE_REASONS = ["withdrawn", "grantor_removed", "grantor_dropped"
 export const DRAFT_LAPSED = "draft_lapsed";
 /** v0.4 §15.8.1 — a `CANCEL`'s reasons: the issuer's {@link DRAFT_LAPSED}, or the organization's `withdrawn`. */
 export const CANCEL_REASONS = [DRAFT_LAPSED, "withdrawn"] as const;
+/**
+ * v0.4 §15.8.1, chapter 4 (decided 2026-12-30) — why a person, an organization or an agent was suspended: a cause
+ * found (`fraud_suspected`), a legal hold, a key compromised, the actor's own request, and the suspension a merge
+ * writes on its survivor when the absorbed actor was suspended (`absorbed_suspended`).
+ */
+export const ACTOR_SUSPENDED_REASONS = ["fraud_suspected", "legal_hold", "key_compromised", "requested", "absorbed_suspended"] as const;
 
 /**
  * v0.4 §15.8.1 — a writer writes only a listed code: a `REVOKE`'s from {@link REVOKE_REASONS}, a `CANCEL`'s from
- * {@link CANCEL_REASONS} (decided 2026-12-30: "a `CANCEL` without a reason is refused"). A reader shows a code it
- * does not know and decides nothing from it, so only the writer holds to the list. What a kind requires is
- * {@link eventFieldsIssue}'s, checked first; it does not yet refuse a `CANCEL` signed without a reason.
+ * {@link CANCEL_REASONS}, an `ACTOR_SUSPENDED`'s from {@link ACTOR_SUSPENDED_REASONS}. A reader shows a code it does
+ * not know and decides nothing from it, so only the writer holds to the list; what a kind requires is
+ * {@link eventFieldsIssue}'s, checked first. `draft_lapsed` is the issuer's alone: the only `CANCEL` the mandate's
+ * issuer signs, and never an organization's (decided 2026-12-30), checked where the credential is given.
  */
-function refuseUnlisted(event: EventType, fields: EventFields): void {
+function refuseUnlisted(event: EventType, fields: EventFields, issuer: string, credential?: BindableCredential): void {
   if (event === "REVOKE" && !(REVOKE_REASONS as readonly string[]).includes(fields.reason ?? "")) {
     throw new Error(`a REVOKE says why: \`reason\` is one of ${REVOKE_REASONS.join(", ")} (v0.4 §15.8.1)`);
   }
   if (event === "CANCEL" && !(CANCEL_REASONS as readonly string[]).includes(fields.reason ?? "")) {
     throw new Error(`a CANCEL says why: \`reason\` is one of ${CANCEL_REASONS.join(", ")} (v0.4 §15.8.1)`);
   }
+  if (event === "CANCEL" && credential) {
+    const by = (credential as { issuer?: unknown }).issuer;
+    const credentialIssuer = typeof by === "string" ? by : (by as { id?: unknown } | undefined)?.id;
+    if (typeof credentialIssuer === "string" && (fields.reason === DRAFT_LAPSED) !== (issuer === credentialIssuer)) {
+      throw new Error(`a CANCEL by the mandate's issuer says \`${DRAFT_LAPSED}\`, and only the issuer's does (v0.4 §15.8.1)`);
+    }
+  }
+  if (event === "ACTOR_SUSPENDED" && !(ACTOR_SUSPENDED_REASONS as readonly string[]).includes(fields.reason ?? "")) {
+    throw new Error(`an ACTOR_SUSPENDED says why: \`reason\` is one of ${ACTOR_SUSPENDED_REASONS.join(", ")} (v0.4 §15.8.1)`);
+  }
 }
 
 /**
  * A field a kind requires, missing: the code, or `null`. A writer refuses to build such an event and a reader refuses
  * it (`verifyEvent`).
- *  - `REVOKE` names why the mandate ended early, as a code (4.6; decided 2026-12-21, Q22). A code the reader does
- *    not know is still a reason: it is shown, not refused (4.5).
+ *  - `REVOKE` names why the mandate ended early, as a code (4.6; decided 2026-12-21, Q22), and so does a `CANCEL`
+ *    (v0.4 §15.8.1, decided 2026-12-30: "a `CANCEL` without a reason is refused"). A code the reader does not know is
+ *    still a reason: it is shown, not refused (4.5).
  *  - `ACCEPT` carries the grantor's binding, with how and when the person authenticated (3.9; decided 2026-12-21,
  *    Q21): on a session the person signed in to earlier too, as that sign-in's `method` and `verifiedAt`. One dated
  *    before {@link SIGN_IN_RECORDED_FROM} may carry `method: "otp"` and no `verifiedAt` (decided 2026-12-23).
@@ -224,7 +242,7 @@ export function eventFieldsIssue(
   cs: { event?: string; reason?: unknown; grantorBinding?: unknown },
   validFrom?: string,
 ): string | null {
-  if (cs.event === "REVOKE" && (typeof cs.reason !== "string" || cs.reason === "")) return "reason_required";
+  if ((cs.event === "REVOKE" || cs.event === "CANCEL") && (typeof cs.reason !== "string" || cs.reason === "")) return "reason_required";
   if (cs.event === "ACCEPT") {
     const b = cs.grantorBinding as { method?: unknown; verifiedAt?: unknown } | undefined;
     if (!b || typeof b !== "object" || typeof b.method !== "string") return "grantor_binding_required";
@@ -266,7 +284,7 @@ export function buildEvent(input: BuildEventInput): ViaEvent {
   if (!issuer) throw new Error("an event states its issuer — the DID that signs it");
   const missing = eventFieldsIssue({ event, ...fields }, validFrom);
   if (missing) throw new Error(`${event} refused: ${missing}`);
-  refuseUnlisted(event, fields);
+  refuseUnlisted(event, fields, issuer, credential);
   const credentialDigest = given ?? (credential ? credentialDigestOf(credential) : undefined);
   // The kind's own fields, directly in credentialSubject (§2.0); an absent or empty value is left out.
   const detail = Object.fromEntries(

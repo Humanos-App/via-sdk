@@ -146,6 +146,8 @@ export {
   credentialDigestOf,
   signerOf,
   DRAFT_LAPSED,
+  CANCEL_REASONS,
+  ACTOR_SUSPENDED_REASONS,
   REVOKE_REASONS,
   type BuildEventInput,
   type EventFields,

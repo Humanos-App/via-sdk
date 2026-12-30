@@ -20,6 +20,7 @@ import {
   buildOtpGrantorBinding,
   DRAFT_LAPSED,
   REVOKE_REASONS,
+  ACTOR_SUSPENDED_REASONS,
   signEvent,
   verifyEvent,
   type BuildEventInput,
@@ -253,8 +254,27 @@ describe("an event that ends or accepts a mandate says why, or who", () => {
     ["a CANCEL with no reason", "CANCEL", {}],
     ["a CANCEL with a reason outside the list", "CANCEL", { reason: "credential_expired" }],
     ["an ACCEPT with no grantorBinding", "ACCEPT", {}],
+    ["an ACTOR_SUSPENDED with no reason", "ACTOR_SUSPENDED", {}],
+    ["an ACTOR_SUSPENDED with a reason outside the list", "ACTOR_SUSPENDED", { reason: "review" }],
   ])("does not build %s", (_case, event, over) => {
     expect(() => buildEvent(input(event, over))).toThrow();
+  });
+
+  // v0.4 §15.8.1 (decided 2026-12-30): each `ACTOR_SUSPENDED` carries one of its kind's codes.
+  it("builds an ACTOR_SUSPENDED with each listed reason", () => {
+    expect([...ACTOR_SUSPENDED_REASONS]).toEqual(["fraud_suspected", "legal_hold", "key_compromised", "requested", "absorbed_suspended"]);
+    for (const reason of ACTOR_SUSPENDED_REASONS) expect(buildEvent(input("ACTOR_SUSPENDED", { reason })).credentialSubject.reason).toBe(reason);
+  });
+
+  // @refusal v0.4 §15.8.1 (decided 2026-12-30): `draft_lapsed` is the only CANCEL the mandate's issuer signs, and
+  // an organization's never says it.
+  it("writes `draft_lapsed` only on the issuer's CANCEL, and no other CANCEL by the issuer", () => {
+    const mandate = { id: URN, issuer: SIGNER_DID, credentialSubject: { id: "did:web:acme.example" } };
+    const ORG = "did:web:acme.example";
+    expect(buildEvent(input("CANCEL", { reason: DRAFT_LAPSED, credential: mandate })).credentialSubject.reason).toBe("draft_lapsed");
+    expect(buildEvent(input("CANCEL", { issuer: ORG, reason: "withdrawn", credential: mandate })).credentialSubject.reason).toBe("withdrawn");
+    expect(() => buildEvent(input("CANCEL", { issuer: ORG, reason: DRAFT_LAPSED, credential: mandate }))).toThrow(/only the issuer's/);
+    expect(() => buildEvent(input("CANCEL", { reason: "withdrawn", credential: mandate }))).toThrow(/only the issuer's/);
   });
 });
 
@@ -281,6 +301,15 @@ describe("a kind's required fields", () => {
     const later = { ...revoke, credentialSubject: { ...revoke.credentialSubject, reason: "a_later_code" } } as ReturnType<typeof buildEvent>;
     expect(await verifyEvent(signEvent(later, signer()), key)).toEqual({ valid: true });
     expect(await verifyEvent(signedWithout(revoke, "reason"), key)).toEqual({ valid: false, reason: "reason_required" });
+  });
+
+  // @refusal v0.4 §15.8.1 (decided 2026-12-30): "a `CANCEL` without a reason is refused", as a REVOKE's is.
+  it("refuses a CANCEL signed without a reason, and reads a code it does not know", async () => {
+    const cancel = buildEvent({ subject: URN, event: "CANCEL", issuer: SIGNER_DID, previousEventDigest: null, reason: "withdrawn" } as unknown as BuildEventInput);
+    expect(await verifyEvent(signEvent(cancel, signer()), key)).toEqual({ valid: true });
+    expect(await verifyEvent(signedWithout(cancel, "reason"), key)).toEqual({ valid: false, reason: "reason_required" });
+    const later = { ...cancel, credentialSubject: { ...cancel.credentialSubject, reason: "a_later_code" } } as ReturnType<typeof buildEvent>;
+    expect(await verifyEvent(signEvent(later, signer()), key)).toEqual({ valid: true });
   });
 
   // @refusal 1.8 (decided 2026-12-21, E6): an event without `proof` is refused as one whose signature does not verify.
