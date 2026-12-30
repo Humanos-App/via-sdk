@@ -203,9 +203,11 @@ describe("a request under the policy (§15.2, §15.5, §15.6)", () => {
     expect(ask({ maxCalls: 1 }, ANA, p)).toEqual([]);
   });
 
+  // @refusal §15.5 (decided 2026-12-30): a mandate is issued only for what the policy leaves to a person; an `allow`
+  // tool with no rule written `otherwise: "mandate"` is `mandate_not_needed`, no longer `tool_not_covered`.
   it("refuses a tool the policy never reads a mandate for, and another definition", () => {
     const tools = { "stripe/list_refunds": { digest: toolDefinitionDigest(LIST), rules: [] } };
-    expect(ask({ tools })).toEqual(["tool_not_covered"]);
+    expect(ask({ tools })).toEqual(["mandate_not_needed"]);
     expect(ask({ tools: { "crm/update": { digest: "x", rules: [] } } })).toEqual(["tool_not_covered"]); // `default: deny`
     expect(ask({ tools: { "stripe/create_refund": { digest: "sha256-old", rules: [] } } })).toEqual(["tool_changed"]);
   });
@@ -301,9 +303,10 @@ describe("a call decided (§15.4–§15.8)", () => {
       expect(await unnamed({}, {}, { routed: true, context: { route: "gateway" } })).toMatchObject({ outcome: "allow", unset: true });
     });
 
-    it("lets a mandate ask for nothing it does not need: a request for an unnamed tool is not covered", () => {
+    // §15.5 (decided 2026-12-30): under `default: allow` an unnamed tool is called under the policy: no mandate is needed.
+    it("lets a mandate ask for nothing it does not need: a request for an unnamed tool is `mandate_not_needed`", () => {
       const held = limits({ tools: { "crm/update": { digest: "sha256-x", rules: [] } } });
-      expect(mandateRequestRefusals(open, { grantor: ANA, limits: held }).map((r) => r.reason)).toEqual(["tool_not_covered"]);
+      expect(mandateRequestRefusals(open, { grantor: ANA, limits: held }).map((r) => r.reason)).toEqual(["mandate_not_needed"]);
     });
   });
 

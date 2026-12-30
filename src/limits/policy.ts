@@ -359,7 +359,7 @@ export function limitsFromRequest(request: MandateLimitsRequest, ctx: Pick<Manda
 /** One reason a request is refused under the policy, with §15.8's code. */
 export interface RequestRefusal {
   tool: string;
-  reason: "tool_not_covered" | "tool_denied" | "tool_changed" | "grantor_not_allowed" | "session_required" | "person_required" | "one_call_required" | ReturnType<typeof ruleFailureCode>;
+  reason: "tool_not_covered" | "tool_denied" | "mandate_not_needed" | "tool_changed" | "grantor_not_allowed" | "session_required" | "person_required" | "one_call_required" | ReturnType<typeof ruleFailureCode>;
   detail: string;
 }
 
@@ -413,10 +413,14 @@ export function mandateRequestRefusals(policy: LimitsPolicy, request: { grantor:
     }
     // 5.2 (decided 2026-12-21, Q24) — under `default: "mandate"` a request for a tool `tools` does not name is
     // accepted, granted as the policy's `defaultConsent` or `defaultApprovers` say. Under `deny` a member names it
-    // first; under `allow` its call is allowed without one, so no mandate for it is ever read.
+    // first (`tool_not_covered`). §15.5 (decided 2026-12-30): a tool whose call is allowed with no rule written
+    // `otherwise: "mandate"` — its entry's `allow`, or `default: "allow"` — has no mandate read for it: the agent
+    // calls it under the policy, and the request is refused `mandate_not_needed`.
     const byDefault = !entry && policy.default === "mandate";
     if (!byDefault && (!entry || !leavesToAPerson(entry))) {
-      refusals.push({ tool, reason: "tool_not_covered", detail: entry ? "the policy never reads a mandate for this tool" : "the policy does not name this tool" });
+      const allowed = entry ? entry.effect === "allow" : policy.default === "allow";
+      if (allowed) refusals.push({ tool, reason: "mandate_not_needed", detail: "the policy allows this tool without a mandate: the agent calls it under the policy" });
+      else refusals.push({ tool, reason: "tool_not_covered", detail: entry ? "the policy never reads a mandate for this tool" : "the policy does not name this tool" });
       continue;
     }
     // §15.7.2 — a policy's tool pins one definition: a mandate names that one.
