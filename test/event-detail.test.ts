@@ -337,6 +337,7 @@ describe("a kind's required fields", () => {
   };
 
   // @refusal 4.6 (decided 2026-12-21, Q22): every early end of a mandate says why.
+  // @refusal v0.4 §15.8.1, §15.8 (decided 2026-12-31): the code is `reason_required`, from the writer and the reader.
   it("refuses a REVOKE without a reason, and reads a code it does not know", async () => {
     const base = { subject: URN, event: "REVOKE", issuer: SIGNER_DID, previousEventDigest: null } as unknown as BuildEventInput;
     expect(() => buildEvent(base)).toThrow(/reason_required/);
@@ -351,9 +352,12 @@ describe("a kind's required fields", () => {
     expect(await verifyEvent(signedWithout(revoke, "reason"), key)).toEqual({ valid: false, reason: "reason_required" });
   });
 
-  // @refusal v0.4 §15.8.1 (decided 2026-12-30): "a `CANCEL` without a reason is refused", as a REVOKE's is.
+  // @refusal v0.4 §15.8.1 (decided 2026-12-30): "a `CANCEL` without a reason is refused", as a REVOKE's is;
+  // `reason_required` (decided 2026-12-31).
   it("refuses a CANCEL signed without a reason, and reads a code it does not know", async () => {
-    const cancel = buildEvent({ subject: URN, event: "CANCEL", issuer: SIGNER_DID, previousEventDigest: null, reason: "withdrawn" } as unknown as BuildEventInput);
+    const base = { subject: URN, event: "CANCEL", issuer: SIGNER_DID, previousEventDigest: null } as unknown as BuildEventInput;
+    expect(() => buildEvent(base)).toThrow(/reason_required/);
+    const cancel = buildEvent({ ...base, reason: "withdrawn" });
     expect(await verifyEvent(signEvent(cancel, signer()), key)).toEqual({ valid: true });
     expect(await verifyEvent(signedWithout(cancel, "reason"), key)).toEqual({ valid: false, reason: "reason_required" });
     const later = { ...cancel, credentialSubject: { ...cancel.credentialSubject, reason: "a_later_code" } } as ReturnType<typeof buildEvent>;

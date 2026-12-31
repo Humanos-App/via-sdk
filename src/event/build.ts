@@ -249,8 +249,9 @@ function refuseUnlisted(event: EventType, fields: EventFields, issuer: string, c
  * A field a kind requires, missing: the code, or `null`. A writer refuses to build such an event and a reader refuses
  * it (`verifyEvent`).
  *  - `REVOKE` names why the mandate ended early, as a code (4.6; decided 2026-12-21, Q22), and so does a `CANCEL`
- *    (v0.4 §15.8.1, decided 2026-12-30: "a `CANCEL` without a reason is refused"). A code the reader does not know is
- *    still a reason: it is shown, not refused (4.5).
+ *    (v0.4 §15.8.1, decided 2026-12-30: "a `CANCEL` without a reason is refused"). Either without one is refused
+ *    `reason_required` (v0.4 §15.8.1 and §15.8's list of codes, decided 2026-12-31). A code the reader does not know
+ *    is still a reason: it is shown, not refused (4.5).
  *  - `ACCEPT` carries the grantor's binding, with how and when the person authenticated (3.9; decided 2026-12-21,
  *    Q21): on a session the person signed in to earlier too, as that sign-in's `method` and `verifiedAt`. One dated
  *    before {@link SIGN_IN_RECORDED_FROM} may carry `method: "otp"` and no `verifiedAt` (decided 2026-12-23).
