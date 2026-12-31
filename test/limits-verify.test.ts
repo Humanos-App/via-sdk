@@ -1103,6 +1103,30 @@ describe("a tool's key, spelled one way on every call (§15.3)", () => {
       expect(ev.credentialSubject).not.toHaveProperty("toolAsCalled");
     });
 
+    // §15.8 (decided 2026-12-31): a call refused before its tool was keyed has no decided key. Its record's `tool` is the
+    // name as the call gave it, here spelled otherwise than its key (`Stripe/…`) or with no server, and `toolAsCalled`
+    // is left out.
+    const SPELLED = "Stripe/create_refund";
+    const presenting = async (tool: string, digest: string, over: Partial<LimitsCallDeps> = {}, p: Record<string, unknown> = params) =>
+      verifyLimitsCall({ agentDid: SUPPORT, mandate: mandate.id, pop: await popFor(digest), tool, params: p, toolDigest: held(TOOL) }, deps(over));
+    it.each([
+      ["params_too_large", SPELLED, () => underMandate({ ...params, note: "x".repeat(100_001) }, {}, mandate, SPELLED, held(TOOL))],
+      ["policy_invalid", SPELLED, () => underMandate(params, { policy: versionOf({ ...policyOf(), ceiling: 5 } as never) }, mandate, SPELLED, held(TOOL))],
+      ["affiliation_invalid", SPELLED, () => underMandate(params, { operator: null }, mandate, SPELLED, held(TOOL))],
+      ["call_digest_mismatch", SPELLED, () => presenting(SPELLED, limitsCallDigest({ mandate: mandate.id }, SPELLED, { amount: 999 }, held(TOOL)))],
+      ["tool_changed", SPELLED, async () => verifyLimitsCall({ agentDid: SUPPORT, mandate: mandate.id, pop: await popFor(callDigest(mandate.id, SPELLED, params)), tool: SPELLED, params } as never, deps())],
+      ["tool_ambiguous", "create_refund", () => underMandate(params, { declaredServers: () => ["stripe", "Acme Billing"] }, mandate, "create_refund", held(TOOL))],
+    ])("records `tool` as the call gave it, and no `toolAsCalled`, on a refusal before keying: %s", async (reason, asCalled, call) => {
+      const result = await call();
+      expect(result).toMatchObject({ decision: "deny", reason });
+      expect(result).not.toHaveProperty("tool");
+      expect(result).not.toHaveProperty("toolAsCalled");
+      const ev = buildLimitsVerificationEvent({ result, tool: asCalled, toolDigest: held(TOOL), params, issuer: VERIFIER, ...(result.agent ? { pop: "eyJ.pop" } : {}) }, signer);
+      expect(ev.credentialSubject).toMatchObject({ reason, tool: asCalled });
+      expect(ev.credentialSubject).not.toHaveProperty("toolAsCalled");
+      expect(await verifyEvent(ev, () => HUMANOS.publicKey)).toEqual({ valid: true });
+    });
+
     // @refusal
     it("refuses to record a tool that is neither the key decided nor the name called", async () => {
       const { result } = await decidedAs("create_refund");
