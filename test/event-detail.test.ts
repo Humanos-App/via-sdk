@@ -22,6 +22,11 @@ import {
   DRAFT_LAPSED,
   REVOKE_REASONS,
   ACTOR_SUSPENDED_REASONS,
+  KEY_REVOKED_REASONS,
+  ACTOR_RETIRED_REASONS,
+  ACTOR_ACCREDITED_REASONS,
+  keyRevocationCascades,
+  buildAccreditation,
   acceptedMandateEnd,
   ACCEPTED_MANDATE_LIFETIME_MS,
   signEvent,
@@ -314,6 +319,49 @@ describe("an event that ends or accepts a mandate says why, or who", () => {
     for (const reason of ACTOR_SUSPENDED_REASONS) expect(buildEvent(input("ACTOR_SUSPENDED", { reason })).credentialSubject.reason).toBe(reason);
   });
 
+  // v0.4 §15.8.1 (decided 2026-12-31): a `KEY_REVOKED` says why, as a code; an `ACTOR_RETIRED` and an
+  // `ACTOR_ACCREDITED` may, and only with a listed one.
+  it("builds a KEY_REVOKED with each listed reason, and a retirement and an accreditation with or without one", () => {
+    expect([...KEY_REVOKED_REASONS]).toEqual(["key_compromised", "fork_detected", "rotation_ended", "passkey_deactivated", "actor_merged", "withdrawn"]);
+    for (const reason of KEY_REVOKED_REASONS) expect(buildEvent(input("KEY_REVOKED", { keyId: "k1", reason })).credentialSubject.reason).toBe(reason);
+    expect([...ACTOR_RETIRED_REASONS]).toEqual(["domain_changed", "requested"]);
+    expect(buildEvent(input("ACTOR_RETIRED", { reason: "requested" })).credentialSubject.reason).toBe("requested");
+    expect(buildEvent(input("ACTOR_RETIRED", { reason: "domain_changed", succeededBy: "did:web:acme-group.example" })).credentialSubject).toMatchObject({ reason: "domain_changed", succeededBy: "did:web:acme-group.example" });
+    // A merge's retirement carries none: its `succeededBy` says why.
+    expect(buildEvent(input("ACTOR_RETIRED", { succeededBy: "did:web:humanos.tech:user:ana", keySuccession: { k1: "k3" } })).credentialSubject).not.toHaveProperty("reason");
+    expect(buildEvent(input("ACTOR_RETIRED")).credentialSubject).not.toHaveProperty("reason");
+    expect([...ACTOR_ACCREDITED_REASONS]).toEqual(["renewed", "graduated", "domain_replaced", "domain_record_missing"]);
+    const claim = { accreditation: { level: "domain", method: "dns", verifiedAt: "2026-12-31T09:00:00.000Z", validUntil: "2027-12-31T09:00:00.000Z" } };
+    for (const reason of ACTOR_ACCREDITED_REASONS) expect(buildEvent(input("ACTOR_ACCREDITED", { ...claim, reason })).credentialSubject.reason).toBe(reason);
+    expect(buildEvent(input("ACTOR_ACCREDITED", claim)).credentialSubject).not.toHaveProperty("reason");
+  });
+
+  // @refusal v0.4 §15.8.1 (decided 2026-12-31): a writer writes only a listed code, and a KEY_REVOKED always one.
+  it.each([
+    ["a KEY_REVOKED with no reason", "KEY_REVOKED", { keyId: "k1" }, /reason_required/],
+    ["a KEY_REVOKED with free text", "KEY_REVOKED", { keyId: "k1", reason: "compromised: authorized by k0" }, /key_compromised/],
+    ["an ACTOR_RETIRED with a reason outside the list", "ACTOR_RETIRED", { reason: "retired from the dashboard" }, /domain_changed, requested/],
+    ["a merge's ACTOR_RETIRED that says `requested`", "ACTOR_RETIRED", { reason: "requested", succeededBy: "did:web:humanos.tech:user:ana" }, /succeededBy/],
+    ["an ACTOR_ACCREDITED with a reason outside the list", "ACTOR_ACCREDITED", { reason: "renewal" }, /renewed, graduated/],
+  ])("does not build %s", (_case, event, over, message) => {
+    expect(() => buildEvent(input(event, over))).toThrow(message);
+  });
+
+  // v0.4 §15.8.1, v0.3 §16.5 (decided 2026-12-31): the cascade is read from the code, never from words.
+  it("revokes what a key authorized only for `key_compromised` and `fork_detected`", () => {
+    expect(KEY_REVOKED_REASONS.filter(keyRevocationCascades)).toEqual(["key_compromised", "fork_detected"]);
+    for (const reason of [undefined, "", "compromised: authorized by k0", "fork_evidence: …", "a_later_code", 1]) expect(keyRevocationCascades(reason)).toBe(false);
+  });
+
+  it("writes an accreditation's reason through its builder, and refuses one outside the list", () => {
+    const registrar = generateEd25519Key();
+    const signer = { privateKey: registrar.privateKey, verificationMethod: `${SIGNER_DID}#key-1` };
+    const at = { subject: "did:web:acme.example", level: "domain" as const, method: "dns", validUntil: "2027-12-31T09:00:00.000Z", registrarDid: SIGNER_DID };
+    expect(buildAccreditation({ ...at, reason: "renewed" }, signer).credentialSubject.reason).toBe("renewed");
+    expect(buildAccreditation(at, signer).credentialSubject).not.toHaveProperty("reason");
+    expect(() => buildAccreditation({ ...at, reason: "renewal" as never }, signer)).toThrow(/renewed, graduated/);
+  });
+
   // @refusal v0.4 §15.8.1 (decided 2026-12-30): `draft_lapsed` is the only CANCEL the mandate's issuer signs, and
   // an organization's never says it.
   it("writes `draft_lapsed` only on the issuer's CANCEL, and no other CANCEL by the issuer", () => {
@@ -362,6 +410,27 @@ describe("a kind's required fields", () => {
     expect(await verifyEvent(signedWithout(cancel, "reason"), key)).toEqual({ valid: false, reason: "reason_required" });
     const later = { ...cancel, credentialSubject: { ...cancel.credentialSubject, reason: "a_later_code" } } as ReturnType<typeof buildEvent>;
     expect(await verifyEvent(signEvent(later, signer()), key)).toEqual({ valid: true });
+  });
+
+  // @refusal v0.4 §15.8.1, §15.8 (decided 2026-12-31): "a `KEY_REVOKED` without one is refused `reason_required`".
+  it("refuses a KEY_REVOKED signed without a reason, and reads a code it does not know", async () => {
+    const base = { subject: "did:web:humanos.tech:agent:a", event: "KEY_REVOKED", issuer: SIGNER_DID, previousEventDigest: null, keyId: "did:web:humanos.tech:agent:a#key-1" } as unknown as BuildEventInput;
+    expect(() => buildEvent(base)).toThrow(/reason_required/);
+    const revoked = buildEvent({ ...base, reason: "rotation_ended" });
+    expect(await verifyEvent(signEvent(revoked, signer()), key)).toEqual({ valid: true });
+    expect(await verifyEvent(signedWithout(revoked, "reason"), key)).toEqual({ valid: false, reason: "reason_required" });
+    const later = { ...revoked, credentialSubject: { ...revoked.credentialSubject, reason: "a_later_code" } } as ReturnType<typeof buildEvent>;
+    expect(await verifyEvent(signEvent(later, signer()), key)).toEqual({ valid: true });
+  });
+
+  // v0.4 §15.8.1 — a reader shows a code it does not know and decides nothing from it: a retirement or an
+  // accreditation signed with one still verifies.
+  it("reads a retirement and an accreditation signed with a code it does not know", async () => {
+    const retired = buildEvent({ subject: "did:web:acme.example", event: "ACTOR_RETIRED", issuer: SIGNER_DID, previousEventDigest: null, reason: "requested" } as unknown as BuildEventInput);
+    const later = { ...retired, credentialSubject: { ...retired.credentialSubject, reason: "a_later_code" } } as ReturnType<typeof buildEvent>;
+    expect(await verifyEvent(signEvent(later, signer()), key)).toEqual({ valid: true });
+    const { reason: _r, ...none } = retired.credentialSubject as unknown as Record<string, unknown>;
+    expect(await verifyEvent(signEvent({ ...retired, credentialSubject: none } as unknown as ReturnType<typeof buildEvent>, signer()), key)).toEqual({ valid: true });
   });
 
   // @refusal 1.8 (decided 2026-12-21, E6): an event without `proof` is refused as one whose signature does not verify.

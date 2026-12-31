@@ -6,7 +6,7 @@
 // KYB-verified", and the ORG says "agent X operates for us". Without the org's own
 // signature any agent could write `operator: acme` and inherit the green check — so
 // the link must be unforgeable, not merely asserted.
-import { buildEvent, signEvent, verifyEvent } from "../event/build.js";
+import { buildEvent, signEvent, verifyEvent, type ACTOR_ACCREDITED_REASONS } from "../event/build.js";
 import { didFromUrl, parseDidWeb } from "../did/web.js";
 import type { ViaEvent } from "../types.js";
 import { isSupportedSpecVersion } from "../version.js";
@@ -96,6 +96,11 @@ export interface BuildAccreditationInput {
    * reason. (A published `status` entry is no longer written: actor status lists are parked in v0.4.)
    */
   withdrawal?: { reason: AccreditationRevocationReason };
+  /**
+   * v0.4 §15.8.1 (decided 2026-12-31) — why the registrar wrote it, when it says: one of `ACTOR_ACCREDITED_REASONS`.
+   * The event's own `reason`, beside the claim. The copy a merge carries onto the survivor carries none.
+   */
+  reason?: (typeof ACTOR_ACCREDITED_REASONS)[number];
   previousEventDigest?: string | null;
   validFrom?: string;
 }
@@ -147,6 +152,7 @@ export function buildAccreditation(
     issuer: input.registrarDid,
     previousEventDigest: input.previousEventDigest ?? null,
     validFrom: at,
+    ...(input.reason !== undefined ? { reason: input.reason } : {}),
     accreditation: {
       level: input.level,
       ...(input.method ? { method: input.method } : {}),

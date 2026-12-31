@@ -281,6 +281,20 @@ describe("foldActorChain — key lifecycle", () => {
     expect(r.subject.keys.find((k) => k.id === "k2")!.status).toBe("active");
   });
 
+  // v0.4 §15.8.1 (decided 2026-12-31): "a reader that meets a code it does not know shows it and decides nothing".
+  // Only a writer holds to a kind's list: the fold flips the key whatever code it names, and walks no cascade.
+  it("KEY_REVOKED folds whatever code it names, and revokes that key alone", () => {
+    for (const reason of ["key_compromised", "rotation_ended", "a_later_code"]) {
+      const c = chain(
+        (p) => ev("KEY_ADDED", { keyId: "k2", publicKeyJwk: JWK }, { prev: p }),
+        (p) => ev("KEY_REVOKED", { keyId: "k1", reason }, { prev: p }),
+      );
+      const r = foldActorChain(c);
+      if (!r.ok) throw new Error(r.reason);
+      expect(r.subject.keys.map((k) => k.status)).toEqual(["revoked", "active"]);
+    }
+  });
+
   it("KEY_REVOKED refuses an unknown key and a double revoke", () => {
     const unknown = chain((p) => ev("KEY_REVOKED", { keyId: "nope" }, { prev: p }));
     expect(foldActorChain(unknown)).toMatchObject({ ok: false, reason: "key_unknown" });
@@ -1198,6 +1212,17 @@ describe("projectAgentContext (§9 / KYA A.3) — the agent.* CEL namespace", ()
       const merged = foldActorChain([g, evNamed("ACTOR_MERGED", { reason: "domain_changed", merge: { absorbed: OLD, aliases: [], keys: [] } }, g)]);
       if (!merged.ok) throw new Error(merged.reason);
       expect(merged.subject.aliases).toEqual([{ did: OLD, reason: "merge" }]);
+    });
+
+    // v0.4 §15.8.1 (decided 2026-12-31): `requested` is a retirement's other code; one the fold does not know is read.
+    it("retires an organization that asked, and reads a code it does not know", () => {
+      for (const reason of ["requested", "a_later_code"]) {
+        const g = orgGenesis();
+        const r = foldActorChain([g, evNamed("ACTOR_RETIRED", { reason }, g)]);
+        if (!r.ok) throw new Error(r.reason);
+        expect(r.subject.status).toBe("retired");
+        expect(r.subject).not.toHaveProperty("succeededBy");
+      }
     });
 
     // @refusal

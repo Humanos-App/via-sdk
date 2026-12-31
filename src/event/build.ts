@@ -27,7 +27,10 @@ import {
  * before 2026-10-11) and no `role` (never written).
  */
 export interface EventFields {
-  /** Why the event was recorded, for the audit — any kind MAY carry it. */
+  /**
+   * Why the event was recorded, for the audit — any kind MAY carry it, as a code of its kind's list and never free
+   * text (v0.4 §15.8.1). Required on a `REVOKE`, a `CANCEL`, an `ACTOR_SUSPENDED` and a `KEY_REVOKED`.
+   */
   reason?: string;
   // ── about a mandate ──
   /**
@@ -154,7 +157,11 @@ export interface EventFields {
    * (decided 2026-12-30): on a recovery's `KEY_ROTATED` too, the admin's (`recoveredBy`).
    */
   confirmation?: Confirmation;
-  /** §15.8 — on a decision: the agent's `via-pop+jwt` as the call carried it, whenever one was received. */
+  /**
+   * §15.8 — on a decision: the proof the decision checked, the `via-pop+jwt` as the call carried it, whenever one was
+   * received. It shows which key made the call: for an agent whose key Humanos holds (§16.14), the one Humanos made
+   * with that key (decided 2026-12-31).
+   */
   pop?: string;
   /** §13.3 — on an outcome Humanos recorded: the provider's reference for the transaction. */
   providerRef?: string;
@@ -221,10 +228,53 @@ export const CANCEL_REASONS = [DRAFT_LAPSED, "withdrawn"] as const;
  * writes on its survivor when the absorbed actor was suspended (`absorbed_suspended`).
  */
 export const ACTOR_SUSPENDED_REASONS = ["fraud_suspected", "legal_hold", "key_compromised", "requested", "absorbed_suspended"] as const;
+/**
+ * v0.4 §15.8.1 (decided 2026-12-31) — why a key was revoked; required. The key, or its private half, is known or
+ * feared to be in other hands (`key_compromised`); two keys claim one succession (`fork_detected`, v0.3 §4); the key
+ * a rotation replaced, once its overlap closed, an organization's key included (`rotation_ended`); a person turned
+ * the passkey off (`passkey_deactivated`); the actor merged into another, a channel into a person included
+ * (`actor_merged`, v0.3 §3.6c); its holder or the organization ended it, with no cause above (`withdrawn`). A
+ * recovery (v0.3 §16.5) revokes the key it replaces as `key_compromised`. Whether one revokes what the key
+ * authorized is {@link keyRevocationCascades}'s.
+ */
+export const KEY_REVOKED_REASONS = ["key_compromised", "fork_detected", "rotation_ended", "passkey_deactivated", "actor_merged", "withdrawn"] as const;
+/**
+ * v0.4 §15.8.1 (decided 2026-12-31), §15.12 — why an actor was retired, when it says: its organization changed its
+ * domain (`domain_changed`), or the organization asked, from its dashboard or its API (`requested`). Optional: a
+ * merge's retirement carries none, its `succeededBy` already saying why.
+ */
+export const ACTOR_RETIRED_REASONS = ["domain_changed", "requested"] as const;
+/**
+ * v0.4 §15.8.1 (decided 2026-12-31) — why a registrar wrote an accreditation, when it says: a check made again found
+ * the same (`renewed`), the actor moved to a higher level (`graduated`), the organization proved another domain
+ * (`domain_replaced`), or the domain's record is gone, on a withdrawal (`domain_record_missing`). Optional: the copy
+ * a merge carries onto the survivor carries none.
+ */
+export const ACTOR_ACCREDITED_REASONS = ["renewed", "graduated", "domain_replaced", "domain_record_missing"] as const;
+
+/** The `KEY_REVOKED` codes that also revoke what the revoked key authorized (v0.4 §15.8.1, v0.3 §16.5). */
+const CASCADING_KEY_REVOKED_REASONS: readonly string[] = ["key_compromised", "fork_detected"];
+
+/**
+ * v0.4 §15.8.1, v0.3 §16.5 (decided 2026-12-31) — does a `KEY_REVOKED` with this `reason` also revoke, transitively,
+ * every live key the revoked key authorized by self-service, each with its own `KEY_REVOKED` carrying
+ * `key_compromised`? `true` for `key_compromised` and `fork_detected`; `false` for every other listed code, which
+ * revokes that key alone. Read from the code, never from words: a code this SDK does not know, and no reason, give
+ * `false` (a reader decides nothing from a code it does not know). Keys the organization authorized are never
+ * revoked by it, a recovery's new key included. The actor fold does not walk the cascade: each key it reaches has its
+ * own `KEY_REVOKED` on the chain.
+ */
+export function keyRevocationCascades(reason: unknown): boolean {
+  return typeof reason === "string" && CASCADING_KEY_REVOKED_REASONS.includes(reason);
+}
+
+const given = (reason: string | undefined): reason is string => reason !== undefined && reason !== null && reason !== "";
 
 /**
  * v0.4 §15.8.1 — a writer writes only a listed code: a `REVOKE`'s from {@link REVOKE_REASONS}, a `CANCEL`'s from
- * {@link CANCEL_REASONS}, an `ACTOR_SUSPENDED`'s from {@link ACTOR_SUSPENDED_REASONS}. A reader shows a code it does
+ * {@link CANCEL_REASONS}, an `ACTOR_SUSPENDED`'s from {@link ACTOR_SUSPENDED_REASONS}, a `KEY_REVOKED`'s from
+ * {@link KEY_REVOKED_REASONS}; an `ACTOR_RETIRED` or an `ACTOR_ACCREDITED` that names one, from
+ * {@link ACTOR_RETIRED_REASONS} or {@link ACTOR_ACCREDITED_REASONS} (decided 2026-12-31). A reader shows a code it does
  * not know and decides nothing from it, so only the writer holds to the list; what a kind requires is
  * {@link eventFieldsIssue}'s, checked first. `draft_lapsed` is the issuer's alone: the only `CANCEL` the mandate's
  * issuer signs, and never an organization's (decided 2026-12-30), checked where the credential is given.
@@ -251,6 +301,21 @@ function refuseUnlisted(event: EventType, fields: EventFields, issuer: string, c
   if (event === "ACTOR_SUSPENDED" && !(ACTOR_SUSPENDED_REASONS as readonly string[]).includes(fields.reason ?? "")) {
     throw new Error(`an ACTOR_SUSPENDED says why: \`reason\` is one of ${ACTOR_SUSPENDED_REASONS.join(", ")} (v0.4 §15.8.1)`);
   }
+  if (event === "KEY_REVOKED" && !(KEY_REVOKED_REASONS as readonly string[]).includes(fields.reason ?? "")) {
+    throw new Error(`a KEY_REVOKED says why: \`reason\` is one of ${KEY_REVOKED_REASONS.join(", ")} (v0.4 §15.8.1)`);
+  }
+  if (event === "ACTOR_RETIRED" && given(fields.reason)) {
+    if (!(ACTOR_RETIRED_REASONS as readonly string[]).includes(fields.reason)) {
+      throw new Error(`an ACTOR_RETIRED's \`reason\`, when it names one, is one of ${ACTOR_RETIRED_REASONS.join(", ")} (v0.4 §15.8.1)`);
+    }
+    // §15.8.1 — a merge's retirement carries no reason: its `succeededBy` says why. A domain change's is the one with both.
+    if (fields.reason !== "domain_changed" && fields.succeededBy !== undefined) {
+      throw new Error("a merge's ACTOR_RETIRED carries no `reason`: its `succeededBy` says why (v0.4 §15.8.1)");
+    }
+  }
+  if (event === "ACTOR_ACCREDITED" && given(fields.reason) && !(ACTOR_ACCREDITED_REASONS as readonly string[]).includes(fields.reason)) {
+    throw new Error(`an ACTOR_ACCREDITED's \`reason\`, when it names one, is one of ${ACTOR_ACCREDITED_REASONS.join(", ")} (v0.4 §15.8.1)`);
+  }
 }
 
 /**
@@ -258,8 +323,8 @@ function refuseUnlisted(event: EventType, fields: EventFields, issuer: string, c
  * it (`verifyEvent`).
  *  - `REVOKE` names why the mandate ended early, as a code (4.6; decided 2026-12-21, Q22), and so does a `CANCEL`
  *    (v0.4 §15.8.1, decided 2026-12-30: "a `CANCEL` without a reason is refused"). Either without one is refused
- *    `reason_required` (v0.4 §15.8.1 and §15.8's list of codes, decided 2026-12-31). A code the reader does not know
- *    is still a reason: it is shown, not refused (4.5).
+ *    `reason_required` (v0.4 §15.8.1 and §15.8's list of codes, decided 2026-12-31). So is a `KEY_REVOKED` without one
+ *    (v0.4 §15.8.1, decided 2026-12-31). A code the reader does not know is still a reason: it is shown, not refused (4.5).
  *  - `ACCEPT` carries the grantor's binding, with how and when the person authenticated (3.9; decided 2026-12-21,
  *    Q21): on a session the person signed in to earlier too, as that sign-in's `method` and `verifiedAt`. One dated
  *    before {@link SIGN_IN_RECORDED_FROM} may carry `method: "otp"` and no `verifiedAt` (decided 2026-12-23).
@@ -268,7 +333,7 @@ export function eventFieldsIssue(
   cs: { event?: string; reason?: unknown; grantorBinding?: unknown },
   validFrom?: string,
 ): string | null {
-  if ((cs.event === "REVOKE" || cs.event === "CANCEL") && (typeof cs.reason !== "string" || cs.reason === "")) return "reason_required";
+  if ((cs.event === "REVOKE" || cs.event === "CANCEL" || cs.event === "KEY_REVOKED") && (typeof cs.reason !== "string" || cs.reason === "")) return "reason_required";
   if (cs.event === "ACCEPT") {
     const b = cs.grantorBinding as { method?: unknown; verifiedAt?: unknown } | undefined;
     if (!b || typeof b !== "object" || typeof b.method !== "string") return "grantor_binding_required";
