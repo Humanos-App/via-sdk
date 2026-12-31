@@ -326,8 +326,12 @@ function refuseUnlisted(event: EventType, fields: EventFields, issuer: string, c
  *    `reason_required` (v0.4 §15.8.1 and §15.8's list of codes, decided 2026-12-31). So is a `KEY_REVOKED` without one
  *    (v0.4 §15.8.1, decided 2026-12-31). A code the reader does not know is still a reason: it is shown, not refused (4.5).
  *  - `ACCEPT` carries the grantor's binding, with how and when the person authenticated (3.9; decided 2026-12-21,
- *    Q21): on a session the person signed in to earlier too, as that sign-in's `method` and `verifiedAt`. One dated
- *    before {@link SIGN_IN_RECORDED_FROM} may carry `method: "otp"` and no `verifiedAt` (decided 2026-12-23).
+ *    Q21): on a session the person signed in to earlier too, as that sign-in's `method` and `verifiedAt`. A binding
+ *    without `verifiedAt` is accepted only with `method: "otp"` on an `ACCEPT` whose `validFrom` is before
+ *    {@link RELEASE_1_FROM}, release 1's date (v0.4 §15.2, decided 2026-12-23 and 2026-12-31): one rewritten from
+ *    before {@link SIGN_IN_RECORDED_FROM}, or from after it with a sign-in nothing kept. Any other is refused
+ *    `grantor_binding_required`, and so is a `verifiedAt` that is not a time's text (a field with no value is absent,
+ *    §15.11).
  */
 export function eventFieldsIssue(
   cs: { event?: string; reason?: unknown; grantorBinding?: unknown },
@@ -337,9 +341,9 @@ export function eventFieldsIssue(
   if (cs.event === "ACCEPT") {
     const b = cs.grantorBinding as { method?: unknown; verifiedAt?: unknown } | undefined;
     if (!b || typeof b !== "object" || typeof b.method !== "string") return "grantor_binding_required";
-    if (typeof b.verifiedAt !== "string" && !(b.method === "otp" && _beforeSignInsRecorded(validFrom))) {
-      return "grantor_binding_required";
-    }
+    const dated = typeof b.verifiedAt === "string" && b.verifiedAt !== "";
+    const undatedCode = b.verifiedAt === undefined && b.method === "otp" && _beforeRelease1(validFrom);
+    if (!dated && !undatedCode) return "grantor_binding_required";
   }
   return null;
 }
@@ -363,8 +367,20 @@ export function acceptedMandateEnd(mandate: { validUntil?: unknown; credentialSu
 /**
  * The day the issuer began recording how and when a person signed in (3.9; decided 2026-12-23). An `ACCEPT` from
  * before it, rewritten as v0.4, carries `method: "otp"` and no `verifiedAt`: every decision then rested on a code.
+ * It is when the sign-in log began, no longer the bound of the check: a binding without `verifiedAt` is accepted until
+ * {@link RELEASE_1_FROM} (v0.4 §15.2, decided 2026-12-31).
  */
 export const SIGN_IN_RECORDED_FROM = "2026-09-01T00:00:00.000Z";
+
+/**
+ * Release 1's date (v0.4 §15.2, decided 2026-12-31). An `ACCEPT` whose `validFrom` is before it may carry
+ * `method: "otp"` with no `verifiedAt`: one from before {@link SIGN_IN_RECORDED_FROM}, or one from since whose sign-in
+ * neither the event, the consent's body nor the sign-in log kept. Every `ACCEPT` from it on carries its sign-in's time.
+ *
+ * **A placeholder until Artur fixes release 1's date**: the specification writes 2027-02-01 until then. Moving it
+ * changes which `ACCEPT`s verify, so it moves only with the specification.
+ */
+export const RELEASE_1_FROM = "2027-02-01T00:00:00.000Z";
 
 /** A credential to content-bind against — a mandate, an event, or any VC-shaped object. */
 export type BindableCredential = Record<string, unknown> | object;
@@ -729,7 +745,8 @@ export function buildIssuanceEvents(input: IssuanceInput): IssuanceResult {
   return { events, stampProof, status };
 }
 
-function _beforeSignInsRecorded(validFrom: string | undefined): boolean {
+/** Written to fail closed: an event with no readable time is not from before release 1. */
+function _beforeRelease1(validFrom: string | undefined): boolean {
   const at = validFrom === undefined ? NaN : Date.parse(validFrom);
-  return at < Date.parse(SIGN_IN_RECORDED_FROM);
+  return at < Date.parse(RELEASE_1_FROM);
 }

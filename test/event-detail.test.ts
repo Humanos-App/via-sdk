@@ -19,6 +19,9 @@ import {
   eventChainLink,
   buildLimitsOutcomeEvent,
   buildOtpGrantorBinding,
+  RELEASE_1_FROM,
+  SIGN_IN_RECORDED_FROM,
+  eventFieldsIssue,
   DRAFT_LAPSED,
   REVOKE_REASONS,
   ACTOR_SUSPENDED_REASONS,
@@ -456,27 +459,57 @@ describe("a kind's required fields", () => {
   });
 
   // 3.9 (decided 2026-12-23): before 2026-09-01 no sign-in was recorded, and every decision rested on a code.
-  it("reads a code with no verifiedAt on an ACCEPT from before 2026-09-01", async () => {
+  // v0.4 §15.2 (decided 2026-12-31, over a code at the answer's own time): one made since whose sign-in nothing kept is
+  // rewritten the same way, and such a binding is accepted until release 1's date.
+  it.each([
+    ["before 2026-09-01", "2026-06-12T10:02:00.000Z"],
+    ["since 2026-09-01, its sign-in kept nowhere", "2026-10-01T00:00:00.000Z"],
+    ["the instant before release 1's date", new Date(Date.parse(RELEASE_1_FROM) - 1).toISOString()],
+  ])("reads a code with no verifiedAt on an ACCEPT made %s", async (_case, validFrom) => {
     const code = { grantor: BINDING.grantor, method: "otp" };
     const base = { subject: URN, event: "ACCEPT", issuer: SIGNER_DID, previousEventDigest: null, grantorBinding: code } as unknown as BuildEventInput;
-    const june = buildEvent({ ...base, validFrom: "2026-06-12T10:02:00.000Z" });
-    expect(june.credentialSubject.grantorBinding).toEqual(code);
-    expect(await verifyEvent(signEvent(june, signer()), key)).toEqual({ valid: true });
+    const accept = buildEvent({ ...base, validFrom });
+    expect(accept.credentialSubject.grantorBinding).toEqual(code);
+    expect(eventFieldsIssue(accept.credentialSubject as never, validFrom)).toBeNull();
+    expect(await verifyEvent(signEvent(accept, signer()), key)).toEqual({ valid: true });
   });
 
-  // @refusal 3.9 (decided 2026-12-23): the exception is a code's, and only before the day sign-ins were recorded.
+  it("bounds the undated code by release 1's date, a placeholder, and keeps the day the sign-in log began", () => {
+    expect(RELEASE_1_FROM).toBe("2027-02-01T00:00:00.000Z");
+    expect(SIGN_IN_RECORDED_FROM).toBe("2026-09-01T00:00:00.000Z");
+  });
+
+  // @refusal v0.4 §15.2 (decided 2026-12-23 and 2026-12-31): the exception is a code's, and only before release 1's date.
   it.each([
     ["a passkey before 2026-09-01", "passkey", "2026-06-12T10:02:00.000Z"],
-    ["a code on 2026-09-01", "otp", "2026-09-01T00:00:00.000Z"],
-    ["a code after 2026-09-01", "otp", "2026-10-05T10:02:00.000Z"],
+    ["a passkey since 2026-09-01", "passkey", "2026-10-01T00:00:00.000Z"],
+    ["a passkey on release 1's date", "passkey", RELEASE_1_FROM],
+    ["a code on release 1's date", "otp", RELEASE_1_FROM],
+    ["a code after release 1's date", "otp", "2027-03-05T10:02:00.000Z"],
     ["a code on an event with no date", "otp", undefined],
   ])("refuses a binding with no verifiedAt — %s", async (_case, method, validFrom) => {
     const base = { subject: URN, event: "ACCEPT", issuer: SIGNER_DID, previousEventDigest: null, validFrom } as unknown as BuildEventInput;
     expect(() => buildEvent({ ...base, grantorBinding: { grantor: BINDING.grantor, method } } as unknown as BuildEventInput)).toThrow(/grantor_binding_required/);
-    const accept = buildEvent({ ...base, validFrom: validFrom ?? "2026-10-05T10:02:00.000Z", grantorBinding: BINDING } as unknown as BuildEventInput);
+    const accept = buildEvent({ ...base, validFrom: validFrom ?? "2027-03-05T10:02:00.000Z", grantorBinding: BINDING } as unknown as BuildEventInput);
     const { verifiedAt: _t, ...noTime } = BINDING;
     const tampered = { ...accept, ...(validFrom ? {} : { validFrom: undefined }), credentialSubject: { ...accept.credentialSubject, grantorBinding: { ...noTime, method } } };
     expect(await verifyEvent(signEvent(tampered as unknown as ReturnType<typeof buildEvent>, signer()), key)).toEqual({ valid: false, reason: "grantor_binding_required" });
+  });
+
+  // @refusal Written to fail closed: an event whose date is no time is not from before release 1.
+  it("refuses a code with no verifiedAt on an event whose date is no time", () => {
+    expect(eventFieldsIssue({ event: "ACCEPT", grantorBinding: { grantor: BINDING.grantor, method: "otp" } }, "the first of October")).toBe("grantor_binding_required");
+  });
+
+  // @refusal v0.4 §15.11: a field with no value is absent, so an empty or null `verifiedAt` is no time, and no absence.
+  it.each([
+    ["empty", ""],
+    ["null", null],
+  ])("refuses a binding whose verifiedAt is %s, on a code before release 1 too", (_case, verifiedAt) => {
+    const base = { subject: URN, event: "ACCEPT", issuer: SIGNER_DID, previousEventDigest: null, validFrom: "2026-10-01T00:00:00.000Z" } as unknown as BuildEventInput;
+    for (const method of ["otp", "passkey"]) {
+      expect(() => buildEvent({ ...base, grantorBinding: { grantor: BINDING.grantor, method, verifiedAt } } as unknown as BuildEventInput)).toThrow(/grantor_binding_required/);
+    }
   });
 
   // 3.9: a decision on a session the person signed in to earlier carries that sign-in, with no terms signed.

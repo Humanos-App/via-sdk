@@ -134,6 +134,7 @@ export {
   buildEvent,
   eventFieldsIssue,
   SIGN_IN_RECORDED_FROM,
+  RELEASE_1_FROM,
   signEvent,
   verifyEvent,
   walkEventChain,
