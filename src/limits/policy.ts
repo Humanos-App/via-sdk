@@ -9,7 +9,7 @@ import { policyContextIssues, toolFillIssues } from "../datalayer/policy.js";
 import { capabilityDefinition, capabilityDigest, capabilityFillIssues, isCapabilityName, type ViaCapability } from "../apps/capability.js";
 import { agentConditionIssue, onlyForIssue, ruleAppliesTo, ruleExpression, ruleFailureCode, ruleIssues, signedConditions } from "./rule.js";
 import { flagIssues, nullFields } from "./format.js";
-import { nameOnlyDigest, parseToolKey, spellToolKey, toolDefinitionDigest, toolEntryFor, wholeServerKey } from "./tool.js";
+import { nameOnlyDigest, parseToolKey, spellToolKey, toolDefinitionDigest, toolEntriesFor, toolKeysTwice, wholeServerKey } from "./tool.js";
 import { TOOL_EFFECTS, type LimitCondition, type LimitRule, type LimitsPolicy, type MandateLimits, type PolicyTool, type ToolDefinition } from "./types.js";
 
 /** The digest a `POLICY_PUBLISHED` names (chapter 5): the `digestSRI` of the version's JCS form. */
@@ -28,17 +28,31 @@ export function isLimitsPolicy(policy: unknown): policy is LimitsPolicy {
   return !!tools && typeof tools === "object" && !Array.isArray(tools) && !("entries" in policy);
 }
 
+/** The entry a policy is read as for a tool it names twice with no `deny` among them: no call is allowed by it. */
+const NAMED_TWICE: PolicyTool = Object.freeze({ effect: "deny" });
+
 /**
  * §15.1 — what the policy says of a tool: its own entry, else its server's `server/*`, else nothing, and the
  * policy's `default` decides. A tool's own entry wins over its server's: `deny` on the server, one tool allowed.
+ *
+ * §15.3 (decided 2026-12-31) — a stored version that names the tool twice, two keys that are one tool once their
+ * server is spelled the decided way, is never read by the order of its keys, for the tool's own key and a `server/*`
+ * key alike: a `deny` among them is the entry (`tool_denied`); with none, `twice` names the keys and the entry is a
+ * `deny` the policy did not write, so a caller that does not read `twice` allows nothing by it. `decideLimits`
+ * refuses such a call `policy_invalid`.
  */
-export function policyToolFor(policy: Pick<LimitsPolicy, "tools">, tool: string): { key: string; entry: PolicyTool } | null {
+export function policyToolFor(policy: Pick<LimitsPolicy, "tools">, tool: string): { key: string; entry: PolicyTool; twice?: string[] } | null {
   // §15.3 (decided 2026-12-30) — the call's tool and each key are compared with their server spelled the decided way:
   // a call to `Stripe/create_refund` meets a `deny` on `stripe/create_refund`.
-  const own = toolEntryFor(policy.tools, tool);
+  const named = (key: string) => {
+    const found = toolEntriesFor(policy.tools, key);
+    if (found.length <= 1) return found[0] ?? null;
+    return found.find((f) => f.entry?.effect === "deny") ?? { key: found[0]!.key, entry: NAMED_TWICE, twice: found.map((f) => f.key) };
+  };
+  const own = named(tool);
   if (own) return own;
   const server = wholeServerKey(spellToolKey(tool));
-  return server ? toolEntryFor(policy.tools, server) : null;
+  return server ? named(server) : null;
 }
 
 /** Does a tool's entry leave a call to a person: its effect, or a rule whose failure a person settles (§15.6)? */
@@ -100,13 +114,10 @@ export function limitsPolicyPublishIssues(policy: LimitsPolicy, ctx: LimitsPubli
   } else if (defaultConsent !== undefined || defaultApprovers !== undefined) {
     issues.push('`defaultConsent` and `defaultApprovers` are for `default: "mandate"`');
   }
-  // §15.3 (decided 2026-12-30) — two keys that are one tool once their server is spelled the decided way leave a call
-  // to it with two answers.
-  const spelled = new Map<string, string>();
-  for (const key of Object.keys(policy.tools ?? {})) {
-    const at = spelled.get(spellToolKey(key));
-    if (at !== undefined) issues.push(`\`${key}\` and \`${at}\` are one tool: a key's server is spelled one way (§15.3)`);
-    else spelled.set(spellToolKey(key), key);
+  // §15.3 (decided 2026-12-30, 2026-12-31) — two keys that are one tool once their server is spelled the decided way
+  // leave a call to it with two answers: refused where the policy is made, `policy_invalid`.
+  for (const [first, ...rest] of toolKeysTwice(policy.tools)) {
+    for (const key of rest) issues.push(`\`${key}\` and \`${first}\` are one tool: a key's server is spelled one way (§15.3)`);
   }
   // §15.11 — a field with no value is absent, never `null`.
   for (const at of nullFields(policy)) issues.push(`\`${at}\` is null: a field with no value is absent`);
@@ -443,7 +454,7 @@ export function limitsFromRequest(request: MandateLimitsRequest, ctx: Pick<Manda
  */
 export interface RequestRefusal {
   tool: string;
-  reason: "tool_not_covered" | "tool_denied" | "mandate_not_needed" | "tool_changed" | "grantor_not_allowed" | "session_required" | "person_required" | "one_call_required" | "decision_not_found" | "call_digest_mismatch" | ReturnType<typeof ruleFailureCode>;
+  reason: "tool_not_covered" | "tool_denied" | "mandate_not_needed" | "tool_changed" | "grantor_not_allowed" | "session_required" | "person_required" | "one_call_required" | "decision_not_found" | "call_digest_mismatch" | "consent_invalid" | "policy_invalid" | ReturnType<typeof ruleFailureCode>;
   detail: string;
 }
 
@@ -482,14 +493,25 @@ function looserThan(asked: { op: string; value?: unknown }, bound: { op: string;
  * sees it; empty when it is not. A tool the policy does not leave to a person, a definition the policy pins
  * differently, a grantor the policy does not allow, more than one call where one is required, and a limit looser
  * than the policy's where the two compare. The rest is left to verify, where the policy is read live.
+ *
+ * §15.3 (decided 2026-12-31) — a request that lists one tool twice, two keys that are one tool once their server is
+ * spelled the decided way, is refused `consent_invalid` for each key after the first, so a person is never shown two
+ * lines for one tool; and a tool a stored policy names twice with no `deny` among them, `policy_invalid`.
  */
 export function mandateRequestRefusals(policy: LimitsPolicy, request: { grantor: string; limits: MandateLimits; agents?: string[]; session?: boolean; person?: boolean }): RequestRefusal[] {
   const refusals: RequestRefusal[] = [];
   // §15.4 — a rule that names its agents (`onlyFor`) binds a request only for an agent it names: `agents` are the
   // ones the mandate would bind. A request that names none is bound by no such rule here; verify reads it live.
   const binds = (rule: LimitRule) => rule.onlyFor === undefined || (request.agents ?? []).some((did) => ruleAppliesTo(rule, did));
+  for (const [first, ...rest] of toolKeysTwice(request.limits.tools)) {
+    for (const tool of rest) refusals.push({ tool, reason: "consent_invalid", detail: `\`${tool}\` and \`${first}\` are one tool: the request lists it twice (§15.3)` });
+  }
   for (const [tool, asked] of Object.entries(request.limits.tools ?? {})) {
     const found = policyToolFor(policy, tool);
+    if (found?.twice) {
+      refusals.push({ tool, reason: "policy_invalid", detail: `the policy names this tool twice, ${found.twice.map((k) => `\`${k}\``).join(" and ")}, with no \`deny\` among them` });
+      continue;
+    }
     const entry = found?.entry;
     if (entry?.effect === "deny") {
       refusals.push({ tool, reason: "tool_denied", detail: "the policy denies this tool" });

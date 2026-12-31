@@ -1,6 +1,6 @@
 /** v0.4 §15 — limits per tool: the policy and the mandate without VIAAction. */
 export * from "./types.js";
-export { OWN_SERVER, parseToolKey, serverKey, spellToolKey, toolEntryFor, toolKey, wholeServerKey, toolDefinitionDigest, nameOnlyDigest, undeclaredInput, inputsWithDefaults, parseInputPath, inputAt, kindOf, resolveSchema, FOLDED_FORMATS } from "./tool.js";
+export { OWN_SERVER, parseToolKey, serverKey, spellToolKey, toolEntryFor, toolEntriesFor, toolKeysTwice, toolKey, wholeServerKey, toolDefinitionDigest, nameOnlyDigest, undeclaredInput, inputsWithDefaults, parseInputPath, inputAt, kindOf, resolveSchema, FOLDED_FORMATS } from "./tool.js";
 export type { ToolKey, InputKind, PathStep, FoldedFormat } from "./tool.js";
 export { ruleExpression, buildRule, ruleDigest, ruleIssues, agentConditionIssue, onlyForIssue, ruleAppliesTo, evaluateLimitRule, signedConditions, ruleFailureCode, LADDERS, parseOperand, OPERATORS_BY_KIND, RULE_SCOPES } from "./rule.js";
 export type { RulePlace, RuleEnv, RuleScope, LeftOperand } from "./rule.js";

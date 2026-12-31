@@ -119,8 +119,8 @@ const reads = (rules: LimitRule[] | undefined, word: string) => !!rules?.some((r
  * rules for the tool. Any failure denies, with the code of its cause whichever document held the rule
  * (`ruleFailureCode`, §15.8); `evaluations[].in` says which document that was. `policy_denied` is never answered.
  *
- * The order of refusals: a call over the size limit (`params_too_large`, §15.8), before anything else; the root
- * rules; a tool the policy denies, by its own entry or its server's (`tool_denied`);
+ * The order of refusals: a call over the size limit (`params_too_large`, §15.8), before anything else; a tool the
+ * policy names twice with no `deny` among them (`policy_invalid`, §15.3); the root rules; a tool the policy denies, by its own entry or its server's (`tool_denied`);
  * a tool no entry names under `default: deny` (`tool_not_covered`, on the policy) — both read before any
  * definition is compared, since neither pins one; a routed tool the agent asked for directly (`route_required`);
  * a definition that changed, on record or in the caller's hands (`tool_changed`); an input the tool does not declare
@@ -153,8 +153,12 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
   const entry = found?.entry;
   const unset = found ? {} : ({ unset: true } as const);
   const deny = (reason: string, on: LimitsDecision["on"] = "policy", extra: Partial<LimitsDecision> = {}): LimitsDecision => ({ outcome: "deny", reason, evaluations, on, ...unset, ...extra });
+  // §15.3 (decided 2026-12-31) — a stored version that names the tool twice with no `deny` among them decides none of
+  // its calls: the order of its keys never decides. Its other tools decide as before.
+  if (found?.twice) return deny("policy_invalid", "policy", { detail: `the policy names this tool twice, ${found.twice.map((k) => `\`${k}\``).join(" and ")}, with no \`deny\` among them` });
 
-  // §15.3 (decided 2026-12-30) — the mandate's keys are compared with their server spelled the decided way too.
+  // §15.3 (decided 2026-12-30) — the mandate's keys are compared with their server spelled the decided way too; one that
+  // names the tool twice names neither (decided 2026-12-31), and the call is decided as under one that does not name it.
   const mandateTool = toolEntryFor(mandate?.limits.tools, call.tool)?.entry;
   const every = [...(policy.rules ?? []), ...(entry?.rules ?? []), ...(mandate?.limits.rules ?? []), ...(mandateTool?.rules ?? [])];
   let accreditation: Record<string, unknown> | undefined;

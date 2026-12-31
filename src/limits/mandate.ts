@@ -9,6 +9,7 @@ import { TYPE_VC, TYPE_VIA_MANDATE, VIA_CONTEXTS, type AgentRef, type EvidenceEn
 import type { BoundKey } from "../agent/types.js";
 import { VIA_PLATFORM_DID } from "../did/web.js";
 import { limitsMandateUnknownFields, mandateEnvelopeUnknownFields, mandateLimitsIssues, type MandateLimitsContext } from "./policy.js";
+import { toolKeysTwice } from "./tool.js";
 import { viaTime } from "./format.js";
 import { LIMITS_SPEC_VERSION, REVIEW_VERDICTS, type MandateLimits, type Review } from "./types.js";
 
@@ -51,6 +52,9 @@ export function buildLimitsMandate(input: BuildLimitsMandateInput, ctx: MandateL
   if (typeof input.grantor !== "string" || !input.grantor) throw new Error("a v0.4 mandate has one grantor (v0.4 §15.5)");
   if (!input.review || !REVIEW_VERDICTS.includes(input.review.verdict)) throw new Error("a v0.4 mandate says what the reviewer did: `review { id, version, verdict }` (v0.4 §15.8)");
   if (input.review.verdict === "denied" || input.review.verdict === "unsettled") throw new Error("a request the reviewer refused is never built (v0.4 §15.2)");
+  // §15.3 (decided 2026-12-31) — refused where the mandate is made: a person is never shown two lines for one tool.
+  const twice = toolKeysTwice(input.limits.tools)[0];
+  if (twice) throw new Error(`consent_invalid: ${twice.map((k) => `\`${k}\``).join(" and ")} are one tool, listed twice (v0.4 §15.3)`);
   const issues = [...mandateLimitsIssues(input.limits, ctx), ...v04DescriptionIssues(input.limits.description)];
   if (issues.length) throw new Error(`mandate limits invalid: ${issues.join("; ")}`);
   const authorizedDids = input.authorizedDids.includes(input.subjectOrg) ? input.authorizedDids : [...input.authorizedDids, input.subjectOrg];

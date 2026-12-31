@@ -66,12 +66,33 @@ export function spellToolKey(key: string): string {
   return server ? `${server}/${parsed.name}` : key;
 }
 
-/** §15.3 — the entry of `tools` whose key, spelled the decided way, is the tool's; its key as written, or null. */
-export function toolEntryFor<T>(tools: Record<string, T> | undefined, tool: string): { key: string; entry: T } | null {
-  if (!tools) return null;
+/** §15.3 — every entry of `tools` whose key, spelled the decided way, is the tool's, each with its key as written. */
+export function toolEntriesFor<T>(tools: Record<string, T> | undefined, tool: string): { key: string; entry: T }[] {
+  if (!tools) return [];
   const want = spellToolKey(tool);
-  for (const [key, entry] of Object.entries(tools)) if (spellToolKey(key) === want) return { key, entry };
-  return null;
+  return Object.entries(tools).filter(([key]) => spellToolKey(key) === want).map(([key, entry]) => ({ key, entry }));
+}
+
+/**
+ * §15.3 — the entry of `tools` whose key, spelled the decided way, is the tool's; its key as written, or null. Null
+ * too when two keys are that tool (decided 2026-12-31: "never decided by the order of its keys"): a mandate stored so
+ * names neither, and its call is decided as under a mandate that does not name the tool. A policy's are read by
+ * `policyToolFor`.
+ */
+export function toolEntryFor<T>(tools: Record<string, T> | undefined, tool: string): { key: string; entry: T } | null {
+  const found = toolEntriesFor(tools, tool);
+  return found.length === 1 ? found[0]! : null;
+}
+
+/**
+ * §15.3 (decided 2026-12-31) — the keys of `tools` that are one tool once their server is spelled the decided way, each
+ * group in the order written; empty when every key is its own tool. Publishing a policy refuses them
+ * (`policy_invalid`), and so does a request whose mandate lists them (`consent_invalid`).
+ */
+export function toolKeysTwice(tools: Record<string, unknown> | undefined): string[][] {
+  const groups = new Map<string, string[]>();
+  for (const key of Object.keys(tools ?? {})) groups.set(spellToolKey(key), [...(groups.get(spellToolKey(key)) ?? []), key]);
+  return [...groups.values()].filter((keys) => keys.length > 1);
 }
 
 /** The key that covers a whole server's tools, for a tool's key; null for a capability, which has no server. */

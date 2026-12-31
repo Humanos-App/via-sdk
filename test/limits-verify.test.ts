@@ -1148,4 +1148,27 @@ describe("a tool's key, spelled one way on every call (§15.3)", () => {
     const twice = { ...policyOf(), tools: { ...policyOf().tools, "Stripe/list_refunds": { effect: "deny" as const } } };
     expect(limitsPolicyPublishIssues(twice, { definition: (t: string) => DEFS[spellToolKey(t)] ?? null, isMember: () => true } as never)).toEqual(expect.arrayContaining([expect.stringMatching(/are one tool/)]));
   });
+
+  // @invariant §15.3 (decided 2026-12-31): a stored mandate that lists the tool at €50 and at €500 never allows €400,
+  // whichever line its issuer wrote first. It names neither, as a mandate that does not name the tool.
+  it.each([["€500 first", 500, 50], ["€50 first", 50, 500]])("refuses €400 under a stored mandate listing the tool twice — %s", async (_case, first, second) => {
+    const edited = structuredClone(mandate);
+    delete (edited as { proof?: unknown }).proof;
+    const line = (value: number) => ({ digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: "amount", op: "<=", value }], REFUND.inputSchema)] });
+    edited.credentialSubject.mandate.tools = { [TOOL]: line(first), "Stripe/create_refund": line(second) } as never;
+    const signed = sign(edited);
+    const held = { loadMandate: () => ({ mandate: signed, record: { status: "ACTIVE" as const }, candidates: [keyOf(supportKey)] }) };
+    expect(await underMandate({ amount: 400 }, held, signed)).toMatchObject({ decision: "deny", reason: "tool_not_covered", tool: TOOL });
+    expect(await underMandate({ amount: 40 }, held, signed)).toMatchObject({ decision: "deny", reason: "tool_not_covered" });
+  });
+
+  // §15.3 (decided 2026-12-31): a stored policy naming the tool twice with no `deny` decides none of its calls, and
+  // its other tools as before; with a `deny` among them, the `deny`.
+  it("refuses `policy_invalid` a call to a tool a stored policy names twice with no `deny`, and `tool_denied` with one", async () => {
+    const twice = (entry: LimitsPolicy["tools"][string]) => versionOf({ ...policyOf(), tools: { ...policyOf().tools, "Stripe/create_refund": entry } });
+    const open = { policy: twice({ effect: "allow", digest: toolDefinitionDigest(REFUND) }) };
+    expect(await underPolicy(TOOL, { amount: 10 }, open)).toMatchObject({ decision: "deny", reason: "policy_invalid" });
+    expect(await underPolicy("stripe/list_refunds", { limit: 5 }, open)).toMatchObject({ decision: "allow" });
+    expect(await underPolicy(TOOL, { amount: 10 }, { policy: twice({ effect: "deny" }) })).toMatchObject({ decision: "deny", reason: "tool_denied" });
+  });
 });
