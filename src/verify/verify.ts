@@ -94,7 +94,8 @@ async function consentChecks(vp: VerifiablePresentation, deps: VerifyDeps): Prom
   if (carriesRemovedBox(mandate)) return denied("consent_invalid", urn);
   if (agentRefsOf(credential).length) return denied("pop_invalid", urn);
   // §15.8, §15.7.3 (decided 2026-12-31) — a consent that carries another document's field (`tools`, `rules`, `action`…)
-  // or one this verifier does not know is `consent_invalid`: a limit no verifier reads is never skipped.
+  // or one this verifier does not know is `consent_invalid`: a limit no verifier reads is never skipped. So is a field
+  // around its body this specification does not write (§15.2, 2026-12-31): the presented credential's, never the VP's own.
   if (consentUnknownFields(credential).length) return denied("consent_invalid", urn);
   if (consentIssues(credential).length) return denied("spec_version_unsupported", urn);
   const refused = await standingChecks(vp, deps);

@@ -20,6 +20,7 @@ import {
   jwkThumbprint,
   limitsCallDigest,
   limitsOf,
+  mandateEnvelopeUnknownFields,
   policyDigest,
   projectAccreditation,
   reviewMandateRequest,
@@ -399,6 +400,47 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     const { signed, held } = signedWith(edit);
     expect(limitsOf(signed)).toBeNull();
     expect(await underMandate({ amount: 100 }, held, signed)).toMatchObject({ decision: "deny", reason: "consent_invalid", detail: `the mandate carries a field this verifier does not know: ${path}` });
+  });
+
+  /** The mandate signed again after `edit` around its body, as an issuer writing a field the specification does not. */
+  const signedAround = (edit: (c: Record<string, any>) => void) => {
+    const edited = structuredClone(mandate);
+    delete (edited as { proof?: unknown }).proof;
+    edit(edited as unknown as Record<string, any>);
+    const signed = sign(edited);
+    return { signed, held: { loadMandate: () => ({ mandate: signed, record: { status: "ACTIVE" as const }, candidates: [keyOf(supportKey)] }) } };
+  };
+  const STATUS = { id: "https://humanos.tech/status/1#7", type: "BitstringStatusListEntry", statusPurpose: "revocation", statusListIndex: "7", statusListCredential: "https://humanos.tech/status/1" };
+
+  // @refusal §15.2, §15.8 (decided 2026-12-31): a mandate carries around its body only the fields the specification
+  // writes, and one for an agent no `credentialStatus`. Any other, W3C's `termsOfUse` included, is `consent_invalid`.
+  it.each([
+    ["W3C's `termsOfUse`", "termsOfUse", (c: Record<string, any>) => void (c.termsOfUse = [{ type: "HolderPolicy", prohibition: [{ action: ["archival"] }] }])],
+    ["an unknown top-level field", "renewal", (c: Record<string, any>) => void (c.renewal = { every: "P1M" })],
+    ["an unknown field in `credentialSubject`", "credentialSubject.role", (c: Record<string, any>) => void (c.credentialSubject.role = "refunds")],
+    ["`credentialStatus` on a mandate for an agent", "credentialStatus", (c: Record<string, any>) => void (c.credentialStatus = STATUS)],
+  ])("refuses a mandate carrying %s as `consent_invalid`", async (_case, path, edit) => {
+    const { signed, held } = signedAround(edit);
+    expect(mandateEnvelopeUnknownFields(signed)).toEqual([path]);
+    expect(limitsOf(signed)).toBeNull();
+    expect(await underMandate({ amount: 100 }, held, signed)).toMatchObject({ decision: "deny", reason: "consent_invalid", detail: `the mandate carries a field around its body this specification does not write: ${path}` });
+  });
+
+  // §15.2 — signed, the mandate carries `proof` beside the fields it was built with, and still decides.
+  it("reads a signed mandate carrying only the fields the specification writes around its body, and decides the call", async () => {
+    expect(Object.keys(mandate).sort()).toEqual(["@context", "credentialSubject", "id", "issuer", "proof", "specVersion", "type", "validFrom", "validUntil"]);
+    expect(Object.keys(mandate.credentialSubject).sort()).toEqual(["id", "mandate"]);
+    expect(mandateEnvelopeUnknownFields(mandate)).toEqual([]);
+    expect(await underMandate({ amount: 100 })).toMatchObject({ decision: "allow", credentialId: mandate.id });
+    expect(await underMandate({ amount: 200 })).toMatchObject({ decision: "deny", reason: "rule_failed" });
+  });
+
+  // @refusal §15.2 (decided 2026-12-31): the writer produces no field around the body the specification does not write.
+  it("is not built with a field around its body the specification does not write, whatever its request holds", () => {
+    const built = issue({ termsOfUse: [{ type: "HolderPolicy" }], renewal: { every: "P1M" }, credentialStatus: STATUS } as never);
+    expect(mandateEnvelopeUnknownFields(built)).toEqual([]);
+    expect(built).not.toHaveProperty("termsOfUse");
+    expect(built).not.toHaveProperty("credentialStatus");
   });
 
   // §15.7.3 — what describes keeps a field it does not know, ignored: the words and the reviewer's part decide nothing.

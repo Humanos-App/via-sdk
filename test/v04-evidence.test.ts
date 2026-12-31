@@ -10,6 +10,7 @@ import {
   buildConsentMandate,
   buildPresentation,
   consentIssues,
+  consentUnknownFields,
   isConsentMandate,
   acceptedBinding,
   verify,
@@ -336,6 +337,38 @@ describe("a person's consent under v0.4 (§15)", () => {
     expect(consentIssues(edited as never)).toEqual([`it carries \`${field}\``]);
     const restamped = stampMandate({ ...edited, proof: undefined } as never, { privateKey: HUMANOS.privateKey, verificationMethod: VM });
     expect(await verify({ presentation: present(restamped) }, deps())).toMatchObject({ decision: "deny", reason: "consent_invalid" });
+  });
+
+  // @refusal §15.2, §15.8 (decided 2026-12-31): around its body a consent carries only the fields the specification
+  // writes, and `credentialStatus`. W3C's `termsOfUse`, another top-level field, or a stranger in `credentialSubject`
+  // is `consent_invalid`. The VP's own wrapping (`holder`, its proof) is not the credential's, and is not read so.
+  it.each([
+    ["termsOfUse", (c: Record<string, any>) => ({ ...c, termsOfUse: [{ type: "HolderPolicy", prohibition: [{ action: ["archival"] }] }] })],
+    ["renewal", (c: Record<string, any>) => ({ ...c, renewal: { every: "P1M" } })],
+    ["credentialSubject.role", (c: Record<string, any>) => ({ ...c, credentialSubject: { ...c.credentialSubject, role: "insurer" } })],
+  ])("is refused when it carries `%s` around its body", async (path, edit) => {
+    const edited = edit(consent()) as never;
+    expect(consentUnknownFields(edited)).toEqual([path]);
+    expect(isConsentMandate(edited)).toBe(false);
+    const restamped = stampMandate({ ...(edited as object), proof: undefined } as never, { privateKey: HUMANOS.privateKey, verificationMethod: VM });
+    expect(await verify({ presentation: present(restamped) }, deps())).toMatchObject({ decision: "deny", reason: "consent_invalid" });
+  });
+
+  // §15.2: a consent keeps v0.3's optional `credentialStatus`, and is verified with it.
+  it("keeps `credentialStatus`, and is verified with it", async () => {
+    const status = { id: "https://humanos.tech/status/1#7", type: "BitstringStatusListEntry" as const, statusPurpose: "revocation" as const, statusListIndex: "7", statusListCredential: "https://humanos.tech/status/1" };
+    const c = consent({ credentialStatus: status });
+    expect(c.credentialStatus).toEqual(status);
+    expect(consentUnknownFields(c)).toEqual([]);
+    expect(isConsentMandate(c)).toBe(true);
+    expect(await verify({ presentation: present(c) }, deps())).toEqual({ decision: "allow", credentialId: c.id, evaluations: [], specVersion: "0.4" });
+  });
+
+  // §15.2 (decided 2026-12-31): the writer produces no field around the body the specification does not write.
+  it("is not built with a field around its body the specification does not write, whatever its request holds", () => {
+    const c = consent({ termsOfUse: [{ type: "HolderPolicy" }], renewal: { every: "P1M" } } as never);
+    expect(Object.keys(c).sort()).toEqual(["@context", "credentialSubject", "evidence", "id", "issuer", "proof", "specVersion", "type", "validFrom"]);
+    expect(consentUnknownFields(c)).toEqual([]);
   });
 
   it("has its binding in its ACCEPT, bound to the terms as signed, with the passkey's result to check", async () => {

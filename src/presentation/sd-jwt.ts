@@ -5,6 +5,7 @@ import { signRaw, verifyRaw } from "../crypto/ed25519.js";
 import { sha256 } from "../crypto/digest.js";
 import { toBase64Url, fromBase64Url, fromUtf8 } from "../crypto/encoding.js";
 import type { ViaMandateCredential } from "../types.js";
+import { mandateEnvelopeUnknownFields } from "../limits/policy.js";
 
 /**
  * SD-JWT VC selective-disclosure presentation (spec §0.7.2, D-f — additive).
@@ -15,6 +16,8 @@ import type { ViaMandateCredential } from "../types.js";
  */
 export const VIA_VCT = "https://via.humanos.tech/vct/mandate";
 export const SD_JWT_TYP = "dc+sd-jwt";
+/** The SD-JWT's own claims around the credential: the issuer as JWT names it, the type, the time, the holder's key. */
+const SD_JWT_OWN = ["iss", "vct", "iat", "cnf"];
 
 const sdHasher: Hasher = (data, _alg) => sha256(typeof data === "string" ? data : new Uint8Array(data));
 const sdSalt = () => toBase64Url(new Uint8Array(randomBytes(16)));
@@ -42,9 +45,15 @@ export interface BuildSdJwtMandateInput {
   iat?: number;
 }
 
-/** Issue the SD-JWT VC (Humanos-signed, all disclosures attached). */
+/**
+ * Issue the SD-JWT VC (Humanos-signed, all disclosures attached). A credential carrying around its body a field this
+ * specification does not write (`termsOfUse`, §15.2, decided 2026-12-31) is refused `consent_invalid`: the payload
+ * copies only the fields it writes, so such a field would leave the presented form in silence.
+ */
 export async function buildSdJwtMandate(input: BuildSdJwtMandateInput): Promise<string> {
   const c = input.credential;
+  const stray = mandateEnvelopeUnknownFields(c);
+  if (stray.length) throw new Error(`consent_invalid: the credential carries ${stray.join(", ")}, a field around its body this specification does not write (v0.4 §15.2)`);
   const payload: Record<string, unknown> = {
     iss: c.issuer,
     vct: input.vct ?? VIA_VCT,
@@ -147,9 +156,15 @@ export async function verifySdJwtPresentation(input: {
   if (input.audience && aud !== input.audience) {
     throw new Error(`audience mismatch: expected ${input.audience}, got ${aud}`);
   }
+  // §15.2 (decided 2026-12-31) — the rule reads the credential: the claims less the SD-JWT's own, which are what
+  // `buildSdJwtMandate` writes around it (`_sd` and `_sd_alg` are gone once the disclosures are read). Any other claim
+  // is the credential's, and one this specification does not write around a mandate's body is refused.
+  const claims = result.payload as Record<string, unknown>;
+  const stray = mandateEnvelopeUnknownFields(Object.fromEntries(Object.entries(claims).filter(([k]) => !SD_JWT_OWN.includes(k))));
+  if (stray.length) throw new Error(`consent_invalid: the credential carries ${stray.join(", ")}, a field around its body this specification does not write (v0.4 §15.2)`);
   return {
     valid: true,
-    claims: result.payload as Record<string, unknown>,
+    claims,
     audience: aud,
     nonce: result.kb?.payload.nonce as string | undefined,
   };

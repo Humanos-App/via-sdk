@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { TYPE_VC, TYPE_VIA_MANDATE, VIA_CONTEXTS, type AgentRef, type EvidenceEntry, type Mandate, type MandateDescription, type ViaMandateCredential } from "../types.js";
 import type { BoundKey } from "../agent/types.js";
 import { VIA_PLATFORM_DID } from "../did/web.js";
-import { limitsMandateUnknownFields, mandateLimitsIssues, type MandateLimitsContext } from "./policy.js";
+import { limitsMandateUnknownFields, mandateEnvelopeUnknownFields, mandateLimitsIssues, type MandateLimitsContext } from "./policy.js";
 import { viaTime } from "./format.js";
 import { LIMITS_SPEC_VERSION, REVIEW_VERDICTS, type MandateLimits, type Review } from "./types.js";
 
@@ -166,8 +166,9 @@ export function isLimitsMandate(credential: Pick<ViaMandateCredential, "specVers
 
 /**
  * §15.2 — a §15.2 mandate's limits, as `decideLimits` reads them; null when the credential is marked 0.4 and does
- * not carry them, or carries a field that limits and that this verifier does not know (§15.7.3), which no issuer
- * should have signed. A verifier refuses either `consent_invalid`.
+ * not carry them, carries a field that limits and that this verifier does not know (§15.7.3), or carries around its
+ * body a field this specification does not write (§15.2, 2026-12-31), which no issuer should have signed. A verifier
+ * refuses each `consent_invalid`.
  */
 export function limitsOf(credential: ViaMandateCredential): MandateLimits | null {
   const m = credential.credentialSubject.mandate;
@@ -178,6 +179,9 @@ export function limitsOf(credential: ViaMandateCredential): MandateLimits | null
   // entry, a tool's entry or a rule: refused, never skipped. v0.3's `action`, `userParams`, `enforcement` and `stepUp`,
   // `scope` and the `context` box (§15.2, 2026-12-21), `extensions` and `criticalExtensions` (§15.9) are among them.
   if (limitsMandateUnknownFields(m).length) return null;
+  // §15.2 (decided 2026-12-31) — around the body, only the fields this specification writes: `termsOfUse`, a stranger
+  // in `credentialSubject`, and `credentialStatus` on a mandate for an agent are refused.
+  if (mandateEnvelopeUnknownFields(credential).length) return null;
   // 3.6 (decided 2026-12-21, Q14): the reviewer's verdict at issue is in the signed body, required on a mandate for
   // an agent (`unavailable` when no reviewer answered). One without it lacks what it must carry.
   const review = (m as unknown as Record<string, unknown>).review as { verdict?: unknown } | undefined;

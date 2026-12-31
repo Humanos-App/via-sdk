@@ -6,7 +6,7 @@ import { jwkThumbprint } from "../crypto/p256.js";
 import { MAX_CALLS_REACHED } from "../mandate/max-calls.js";
 import { verifyStamp } from "../mandate/build.js";
 import { decideLimits, type LimitsDecision } from "../limits/decide.js";
-import { limitsMandateUnknownFields, limitsPolicyAgentRuleIssues, limitsPolicyUnknownFields } from "../limits/policy.js";
+import { limitsMandateUnknownFields, limitsPolicyAgentRuleIssues, limitsPolicyUnknownFields, mandateEnvelopeUnknownFields } from "../limits/policy.js";
 import { agentEntriesIssue, agentRefsOf, authorizedDidsOf, isLimitsMandate, limitsOf } from "../limits/mandate.js";
 import { carriesRemovedBox } from "../limits/consent.js";
 import { asRuleTime } from "../limits/format.js";
@@ -394,6 +394,10 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   if (!isLimitsMandate(mandate)) return refuse("spec_version_unsupported");
   // 3.3 (decided 2026-12-21, Q18.3): a mandate that still carries `scope` or a `context` box.
   if (carriesRemovedBox(m)) return refuse("consent_invalid");
+  // §15.2, §15.8 (decided 2026-12-31) — around the body only the fields this specification writes, and on a mandate for
+  // an agent no `credentialStatus`: `termsOfUse` or a stranger in `credentialSubject` is refused, never skipped.
+  const around = mandateEnvelopeUnknownFields(mandate)[0];
+  if (around) return refuse("consent_invalid", { detail: `the mandate carries a field around its body this specification does not write: ${around}` });
   // §15.7.3, §15.8 (decided 2026-12-31) — a field that limits and that this verifier does not know: refused, never skipped.
   const stranger = limitsMandateUnknownFields(m)[0];
   if (stranger) return refuse("consent_invalid", { detail: `the mandate carries a field this verifier does not know: ${stranger}` });

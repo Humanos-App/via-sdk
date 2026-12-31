@@ -4,7 +4,7 @@ export { OWN_SERVER, parseToolKey, serverKey, spellToolKey, toolEntryFor, toolKe
 export type { ToolKey, InputKind, PathStep, FoldedFormat } from "./tool.js";
 export { ruleExpression, buildRule, ruleIssues, agentConditionIssue, onlyForIssue, ruleAppliesTo, evaluateLimitRule, signedConditions, ruleFailureCode, LADDERS, parseOperand, OPERATORS_BY_KIND, RULE_SCOPES } from "./rule.js";
 export type { RulePlace, RuleEnv, RuleScope, LeftOperand } from "./rule.js";
-export { policyDigest, isLimitsPolicy, limitsPolicyUnknownFields, limitsMandateUnknownFields, LIMITS_RULE_FIELDS, limitsPolicyAgentRuleIssues, policyToolFor, leavesToAPerson, limitsPolicyPublishIssues, mandateLimitsIssues, mandateRequestRefusals, limitsFromRequest } from "./policy.js";
+export { policyDigest, isLimitsPolicy, limitsPolicyUnknownFields, limitsMandateUnknownFields, mandateEnvelopeUnknownFields, LIMITS_RULE_FIELDS, limitsPolicyAgentRuleIssues, policyToolFor, leavesToAPerson, limitsPolicyPublishIssues, mandateLimitsIssues, mandateRequestRefusals, limitsFromRequest } from "./policy.js";
 export type { LimitsPublishContext, MandateLimitsContext, RequestRefusal, RequestedRule, MandateLimitsRequest } from "./policy.js";
 export { decideLimits } from "./decide.js";
 export { exactCallConditions, unpinnedInput } from "./exact.js";

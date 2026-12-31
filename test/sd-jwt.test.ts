@@ -12,7 +12,8 @@ import {
   type Ed25519KeyPair,
   type ViaMandateCredential,
 } from "../src/index.js";
-import { fromBase64Url, fromUtf8 } from "../src/crypto/encoding.js";
+import { fromBase64Url, fromUtf8, toBase64Url, utf8 } from "../src/crypto/encoding.js";
+import { signRaw } from "../src/crypto/ed25519.js";
 
 let issuer: Ed25519KeyPair, holder: Ed25519KeyPair;
 let credential: ViaMandateCredential;
@@ -124,6 +125,28 @@ describe("SD-JWT VC presentation (D-f)", () => {
     await expect(
       verifySdJwtPresentation({ presentation, issuerPublicKey: issuer.publicKey, nonce: "n-3", audience: "did:web:verifier.example" }),
     ).resolves.toMatchObject({ valid: true, nonce: "n-3" });
+  });
+
+  // @refusal §15.2 (decided 2026-12-31): the rule reads the credential, never the SD-JWT's own claims (`iss`, `vct`,
+  // `iat`, `cnf`, and `_sd` / `_sd_alg`, read away with the disclosures). The builder copies only the fields it writes,
+  // so a credential carrying another is refused, not laundered; a payload carrying another is refused when verified.
+  it("refuses a credential carrying a field around its body the specification does not write", async () => {
+    const issue = (c: ViaMandateCredential) => buildSdJwtMandate({ credential: c, issuerPrivateKey: issuer.privateKey, issuerVerificationMethod: `${VIA_PLATFORM_DID}#key-1`, holderPublicKey: holder.publicKey });
+    await expect(issue({ ...credential, termsOfUse: [{ type: "HolderPolicy" }] } as never)).rejects.toThrow(/^consent_invalid: the credential carries termsOfUse/);
+    await expect(issue({ ...credential, credentialSubject: { ...credential.credentialSubject, role: "insurer" } } as never)).rejects.toThrow(/carries credentialSubject\.role/);
+    // A consent keeps `credentialStatus`: issued and verified.
+    const status = { id: "https://humanos.tech/status/1#7", type: "BitstringStatusListEntry" as const, statusPurpose: "revocation" as const, statusListIndex: "7", statusListCredential: "https://humanos.tech/status/1" };
+    const kept = await presentSdJwt({ sdJwt: await issue({ ...credential, credentialStatus: status }), holderPrivateKey: holder.privateKey, disclose: { evidence: true }, audience: "did:web:verifier.example", nonce: "n-6" });
+    expect((await verifySdJwtPresentation({ presentation: kept, issuerPublicKey: issuer.publicKey, nonce: "n-6" })).claims.credentialStatus).toEqual(status);
+
+    // An issuer-signed payload written by another builder, with `termsOfUse` beside the credential: refused when read.
+    const [jwt, ...disclosures] = sdJwt.split("~");
+    const [header, body] = jwt!.split(".");
+    const payload = { ...(JSON.parse(fromUtf8(fromBase64Url(body!))) as Record<string, unknown>), termsOfUse: [{ type: "HolderPolicy" }] };
+    const signingInput = `${header}.${toBase64Url(utf8(JSON.stringify(payload)))}`;
+    const forged = [`${signingInput}.${toBase64Url(signRaw(signingInput, issuer.privateKey))}`, ...disclosures].join("~");
+    const presentation = await presentSdJwt({ sdJwt: forged, holderPrivateKey: holder.privateKey, disclose: { evidence: true }, audience: "did:web:verifier.example", nonce: "n-7" });
+    await expect(verifySdJwtPresentation({ presentation, issuerPublicKey: issuer.publicKey, nonce: "n-7" })).rejects.toThrow(/^consent_invalid: the credential carries termsOfUse/);
   });
 
   it("rejects a wrong issuer key", async () => {

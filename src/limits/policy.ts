@@ -271,6 +271,31 @@ export function limitsMandateUnknownFields(mandate: unknown): string[] {
   ];
 }
 
+/** §15.2 (decided 2026-12-31) — the fields this specification writes around a mandate's body, and in its subject. */
+const ENVELOPE_FIELDS = ["@context", "type", "id", "specVersion", "issuer", "validFrom", "validUntil", "credentialSubject", "evidence", "proof"];
+const SUBJECT_FIELDS = ["id", "mandate"];
+
+/**
+ * §15.2, §15.8 (decided 2026-12-31) — every field around a mandate's body this specification does not write, as a
+ * path (`termsOfUse`, `credentialSubject.role`); empty when there is none. A mandate carries `@context`, `type`, `id`,
+ * `specVersion`, `issuer`, `validFrom`, `validUntil`, `credentialSubject` (its `id` and `mandate`), `evidence` and
+ * `proof`, and a consent (one that binds no agent) `credentialStatus` too. Any other, one W3C defines (`termsOfUse`)
+ * included, is refused `consent_invalid`: only the issuer writes them, but a reader that skipped a condition there
+ * would skip it in silence (§15.7.3). It reads the credential, never a presentation's own wrapping (a VP's `holder`
+ * and proof, an SD-JWT's `iss`, `vct`, `iat` and `cnf`). A key whose value is `undefined` is not carried.
+ */
+export function mandateEnvelopeUnknownFields(credential: unknown): string[] {
+  if (!isRecord(credential)) return [];
+  const carried = (value: Record<string, unknown>) => Object.keys(value).filter((k) => value[k] !== undefined);
+  const subject = credential.credentialSubject;
+  const body = isRecord(subject) ? subject.mandate : undefined;
+  const consent = !isRecord(body) || body.authorizedAgents === undefined;
+  return [
+    ...carried(credential).filter((k) => !ENVELOPE_FIELDS.includes(k) && !(consent && k === "credentialStatus")),
+    ...(isRecord(subject) ? carried(subject).filter((k) => !SUBJECT_FIELDS.includes(k)).map((k) => `credentialSubject.${k}`) : []),
+  ];
+}
+
 /**
  * §15.4 — every condition on `agent.did` in a policy version that would give an exception to agents it does not
  * name, as a path and why; empty when there is none. Publishing refuses such a rule (`ruleIssues`); a verifier

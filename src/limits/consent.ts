@@ -14,6 +14,7 @@ import { eventFieldsIssue } from "../event/build.js";
 import { VIA_PLATFORM_DID } from "../did/web.js";
 import { TYPE_VC, TYPE_VIA_MANDATE, VIA_CONTEXTS, type BitstringStatusListEntry, type EvidenceEntry, type Mandate, type MandateDescription, type ViaEvent, type ViaMandateCredential } from "../types.js";
 import { authorizedDidsOf, v04DescriptionIssues } from "./mandate.js";
+import { mandateEnvelopeUnknownFields } from "./policy.js";
 import { viaTime } from "./format.js";
 import { LIMITS_SPEC_VERSION } from "./types.js";
 
@@ -106,12 +107,15 @@ const CONSENT_FIELDS: readonly string[] = ["grantor", "authorizedDids", "descrip
  * `authorizedAgents` (a mandate for an agent, never a consent): another document's (`action`, `userParams`,
  * `enforcement`, `stepUp`, `grantorBinding`, `rules`, `tools`, `review`), one v0.4 removed (`scope`, the `context`
  * box, `extensions`, `criticalExtensions`), or one this verifier does not know. Each is refused `consent_invalid`: a
- * limit no verifier reads would be skipped in silence.
+ * limit no verifier reads would be skipped in silence. Before them, every field around the body this specification
+ * does not write (§15.2, decided 2026-12-31; {@link mandateEnvelopeUnknownFields}): `termsOfUse`, a stranger in
+ * `credentialSubject`. A consent keeps `credentialStatus`.
  */
 export function consentUnknownFields(credential: ViaMandateCredential): string[] {
+  const around = mandateEnvelopeUnknownFields(credential);
   const m = credential.credentialSubject?.mandate as (Mandate & Record<string, unknown>) | undefined;
-  if (!m || typeof m !== "object") return [];
-  return Object.keys(m).filter((k) => m[k] !== undefined && k !== "authorizedAgents" && !CONSENT_FIELDS.includes(k));
+  if (!m || typeof m !== "object") return around;
+  return [...around, ...Object.keys(m).filter((k) => m[k] !== undefined && k !== "authorizedAgents" && !CONSENT_FIELDS.includes(k))];
 }
 
 /**
