@@ -8,7 +8,7 @@ import { capabilityDigest, capabilityInputSchema, type ViaCapability } from "../
 import { leavesToAPerson, policyToolFor } from "./policy.js";
 import { unpinnedInput } from "./exact.js";
 import { PARAMS_MAX_BYTES, PARAMS_TOO_LARGE, paramsTooLarge } from "./size.js";
-import { evaluateLimitRule, ruleAppliesTo, ruleFailureCode, type RuleEnv } from "./rule.js";
+import { evaluateLimitRule, ruleAppliesTo, ruleDigest, ruleFailureCode, type RuleEnv } from "./rule.js";
 import { inputsWithDefaults, nameOnlyDigest, toolDefinitionDigest, toolEntryFor, undeclaredInput } from "./tool.js";
 import { asRuleTime } from "./format.js";
 import type { LimitEvaluation, LimitRule, LimitsPolicy, MandateLimits, ToolDefinition } from "./types.js";
@@ -127,9 +127,11 @@ const reads = (rules: LimitRule[] | undefined, word: string) => !!rules?.some((r
  * (`param_undeclared`); a token left in the arguments (`token_unfilled`, §14.5); the tool's rules (by cause, or, for
  * a rule that leaves its failure to a person, on to the mandate); a tool that requires proof, for an agent that
  * proves no definition (`tool_proof_required`); then the mandate — none (`mandate_required`), one that does not list
- * the tool (`tool_not_covered`), another definition (`tool_changed`), a grantor the policy does not allow
- * (`grantor_not_allowed`), more than one call where one is required (`one_call_required`), one read to settle a
- * failed rule that does not pin each input of the call (`exact_call_required`, §15.6), its rules (by cause).
+ * the tool (`tool_not_covered`), another definition (`tool_changed`), one whose `lifts` does not name a rule written
+ * `otherwise: "mandate"` that failed (`mandate_required`, naming the rule's digest in `detail`, §15.6, 2026-12-31), a
+ * grantor the policy does not allow (`grantor_not_allowed`), more than one call where one is required
+ * (`one_call_required`), one read to settle a failed rule that does not pin each input of the call
+ * (`exact_call_required`, §15.6), its rules (by cause).
  *
  * §15.1 — a tool no entry names under `default: allow` is allowed once the root rules pass, and says so
  * (`unset: true`): it has no pinned definition and no rule of its own, and its inputs are read against none. A
@@ -259,6 +261,15 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
   if (!mandate) return deny("mandate_required", "policy", named);
   if (!mandateTool) return deny("tool_not_covered", "mandate");
   if (mandateTool.digest !== digest) return deny("tool_changed", "mandate");
+  // §15.6 (decided 2026-12-31) — a mandate lifts only the rules it names: each of the policy's rules on the tool written
+  // `otherwise: "mandate"` that failed is named in the entry's `lifts`, by its digest as the policy wrote it. One that is
+  // not refuses the call `mandate_required`, naming it, so the person is asked about it; a rule that passed needs none.
+  // Read before the grantor and the mandate's shape: a mandate that lifts no such rule is none for this call.
+  const lifted: readonly unknown[] = Array.isArray(mandateTool.lifts) ? mandateTool.lifts : [];
+  const unlifted = ran.filter((r) => !r.passed && r.rule.otherwise === "mandate").map((r) => ruleDigest(r.rule)).filter((d) => !lifted.includes(d));
+  if (unlifted.length) {
+    return deny("mandate_required", "mandate", { ...named, detail: `the mandate does not lift the policy's rule${unlifted.length > 1 ? "s" : ""} ${unlifted.join(", ")}, which the call fails` });
+  }
   const byPerson = consent !== undefined;
   if (!byPerson && !approvers?.includes(mandate.grantor)) return deny("grantor_not_allowed", "mandate", named);
   // §15.5 — a named grantor's approval rests on their role: one who left the organization grants nothing.

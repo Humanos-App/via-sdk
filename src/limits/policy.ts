@@ -242,7 +242,8 @@ export function limitsPolicyUnknownFields(policy: unknown, known: { rule?: reado
 
 /** §15.2 — the fields of a mandate for an agent this verifier knows, at the levels that limit. */
 const MANDATE_FIELDS = ["grantor", "authorizedDids", "authorizedAgents", "description", "maxCalls", "review", "rules", "tools"];
-const MANDATE_TOOL_FIELDS = ["digest", "version", "rules"];
+// `lifts` since 2026-12-31 (§15.6): a verifier before it refuses a mandate that carries one, never lifts in silence.
+const MANDATE_TOOL_FIELDS = ["digest", "version", "rules", "lifts"];
 const AGENT_ENTRY_FIELDS = ["did", "keyId"];
 
 /**
@@ -364,6 +365,11 @@ export function mandateLimitsIssues(limits: MandateLimits, ctx: MandateLimitsCon
     else if (!definition) issues.push(`${at}: no definition is on record for it`);
     else if (pinned.digest !== tool.digest) issues.push(`${at}: its \`digest\` is not its definition's`);
     if (ctx.isCut?.(key)) issues.push(`${at}: its definition was cut when it was stored, so the person cannot be shown it whole`);
+    // §15.6 (decided 2026-12-31) — the rules it lifts, each by its digest as the policy wrote it (`ruleDigest`).
+    const lifts: unknown = tool.lifts;
+    if (lifts !== undefined && !(Array.isArray(lifts) && lifts.every((d) => typeof d === "string" && /^sha256-[A-Za-z0-9+/]+=*$/.test(d)))) {
+      issues.push(`${at}: \`lifts\` is a list of the policy's rule digests, each \`sha256-…\``);
+    }
     if (!Array.isArray(tool.rules)) {
       issues.push(`${at}: \`rules\` is missing; a tool with no limits carries an empty list`);
       continue;
@@ -395,6 +401,9 @@ export interface MandateLimitsRequest extends Omit<MandateLimits, "rules" | "too
  *
  * Total: conditions no expression can be generated from are kept with an empty one, which `mandateLimitsIssues`
  * then refuses in words. So the order is `limitsFromRequest`, then `mandateLimitsIssues`, then the policy.
+ *
+ * A tool's `lifts` (§15.6, 2026-12-31) is not taken from a request: Humanos writes it from the refused decision the
+ * request names, the policy's rules the person is shown (`ruleDigest`), onto the limits this returns.
  */
 export function limitsFromRequest(request: MandateLimitsRequest, ctx: Pick<MandateLimitsContext, "definition" | "capability">): MandateLimits {
   const built = (rule: RequestedRule, inputs?: ToolDefinition["inputSchema"]): LimitRule => {

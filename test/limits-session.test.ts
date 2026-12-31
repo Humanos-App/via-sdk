@@ -16,6 +16,7 @@ import {
   exactCallConditions,
   limitsPolicyPublishIssues,
   mandateRequestRefusals,
+  ruleDigest,
   toolDefinitionDigest,
   unpinnedInput,
   type LimitsDeps,
@@ -41,12 +42,13 @@ const SESSION = "urn:via:session:5b0c";
 const rule = (conditions: Parameters<typeof buildRule>[0], otherwise?: "mandate") => buildRule(conditions, SEND.inputSchema, otherwise);
 
 /** The neobank's policy: up to 100 passes; above, the person the call is made for approves. */
+const UP_TO_100 = rule([{ left: "amount", op: "<=", value: 100 }], "mandate");
 const policy = (entry: Partial<PolicyTool> = {}): LimitsPolicy => ({
   $id: "urn:via:policy:9d1c",
   type: "VIAPolicy",
   version: 4,
   default: "deny",
-  tools: { [TOOL]: { effect: "allow", digest: HASH, consent: "session", rules: [rule([{ left: "amount", op: "<=", value: 100 }], "mandate")], ...entry } },
+  tools: { [TOOL]: { effect: "allow", digest: HASH, consent: "session", rules: [UP_TO_100], ...entry } },
 });
 const pinning = (params: Record<string, unknown>, grantor = MARIA): PresentedLimits => {
   const pinned = exactCallConditions(params);
@@ -54,7 +56,8 @@ const pinning = (params: Record<string, unknown>, grantor = MARIA): PresentedLim
   const limits: MandateLimits = {
     description: { text: "Send 250 to João", lang: "en", author: "requester" },
     maxCalls: 1,
-    tools: { [TOOL]: { digest: HASH, rules: pinned.rules.map((c) => rule(c)) } },
+    // §15.6 (decided 2026-12-31) — it names the policy's rule the person was shown, which it lifts.
+    tools: { [TOOL]: { digest: HASH, rules: pinned.rules.map((c) => rule(c)), lifts: [ruleDigest(UP_TO_100)] } },
   };
   return { id: "urn:via:credential:m1", grantor, limits };
 };

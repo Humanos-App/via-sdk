@@ -151,6 +151,13 @@ export interface MandateTool {
   /** §15.3 — the digest of the definition the person approved it for. */
   digest: string;
   rules: LimitRule[];
+  /**
+   * §15.6 (decided 2026-12-31) — the policy's rules on this tool written `otherwise: "mandate"` that the mandate lifts,
+   * each by its digest as the policy in force wrote it (`ruleDigest`): the ones the person was shown. A rule of that
+   * kind that fails and is not named here refuses the call `mandate_required`; one that passes needs no entry. Absent,
+   * the mandate lifts none.
+   */
+  lifts?: string[];
 }
 
 /**

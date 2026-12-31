@@ -104,7 +104,7 @@ const result = await verifyLimitsCall(
 | Job | Functions |
 |---|---|
 | A call | `verifyLimitsCall`, `buildPoP`, `limitsCallDigest`, `toolDefinitionDigest` |
-| The policy | `policyDigest`, `limitsPolicyPublishIssues`, `buildRule` |
+| The policy | `policyDigest`, `limitsPolicyPublishIssues`, `buildRule`, `ruleDigest` |
 | Mandates | `buildLimitsMandate`, `buildConsentMandate`, `stampMandate`, `reviewMandateRequest` |
 | The record | `buildLimitsVerificationEvent`, `buildLimitsOutcomeEvent`, `buildEvent`, `signEvent`, `verifyEvent`, `auditEventChain` |
 | Actors | `foldActorChain`, `buildAccreditation`, `buildAffiliation` |

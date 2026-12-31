@@ -7,6 +7,8 @@
  * (`inputsWithDefaults`). So a rule on `currency` cannot be passed by leaving `currency` out, and an exception
  * joined by OR still decides when the other side is absent.
  */
+import { canonicalizeRFC8785 } from "../crypto/canonicalize.js";
+import { computeSRI } from "../crypto/digest.js";
 import { DECIMAL_PATTERN, evaluateCel, lowerTrim } from "../cel/evaluate.js";
 import { inputAt, parseInputPath, type InputKind } from "./tool.js";
 import { isViaTime } from "./format.js";
@@ -323,6 +325,17 @@ export function signedConditions(conditions: LimitCondition[]): LimitCondition[]
 export function buildRule(conditions: LimitCondition[], inputs?: JsonSchema, otherwise?: "mandate", onlyFor?: string[]): LimitRule {
   const signed = signedConditions(conditions);
   return { conditions: signed, expression: ruleExpression(signed, inputs), ...(otherwise ? { otherwise } : {}), ...(onlyFor ? { onlyFor } : {}) };
+}
+
+/**
+ * §15.6 (decided 2026-12-31) — the digest a mandate's `lifts` names a policy rule by: `sha256-` and the standard base64
+ * of the SHA-256 of the rule's JCS form (RFC 8785, UTF-8), written as a tool's `digest` is (§15.3, `computeSRI`).
+ * What is hashed is the rule object whole, as the policy in force wrote it in `tools.{key}.rules`: its `conditions`,
+ * `expression`, `otherwise` and `onlyFor`, each as signed, and nothing set aside. So a rule a later policy version
+ * changes in any field, or rewrites in another form, has another digest, and the person is asked about it again.
+ */
+export function ruleDigest(rule: LimitRule): string {
+  return computeSRI(canonicalizeRFC8785(rule));
 }
 
 /**

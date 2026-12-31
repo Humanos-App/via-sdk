@@ -2,7 +2,7 @@
 export * from "./types.js";
 export { OWN_SERVER, parseToolKey, serverKey, spellToolKey, toolEntryFor, toolKey, wholeServerKey, toolDefinitionDigest, nameOnlyDigest, undeclaredInput, inputsWithDefaults, parseInputPath, inputAt, kindOf, resolveSchema, FOLDED_FORMATS } from "./tool.js";
 export type { ToolKey, InputKind, PathStep, FoldedFormat } from "./tool.js";
-export { ruleExpression, buildRule, ruleIssues, agentConditionIssue, onlyForIssue, ruleAppliesTo, evaluateLimitRule, signedConditions, ruleFailureCode, LADDERS, parseOperand, OPERATORS_BY_KIND, RULE_SCOPES } from "./rule.js";
+export { ruleExpression, buildRule, ruleDigest, ruleIssues, agentConditionIssue, onlyForIssue, ruleAppliesTo, evaluateLimitRule, signedConditions, ruleFailureCode, LADDERS, parseOperand, OPERATORS_BY_KIND, RULE_SCOPES } from "./rule.js";
 export type { RulePlace, RuleEnv, RuleScope, LeftOperand } from "./rule.js";
 export { policyDigest, isLimitsPolicy, limitsPolicyUnknownFields, limitsMandateUnknownFields, mandateEnvelopeUnknownFields, LIMITS_RULE_FIELDS, limitsPolicyAgentRuleIssues, policyToolFor, leavesToAPerson, limitsPolicyPublishIssues, mandateLimitsIssues, mandateRequestRefusals, limitsFromRequest } from "./policy.js";
 export type { LimitsPublishContext, MandateLimitsContext, RequestRefusal, RequestedRule, MandateLimitsRequest } from "./policy.js";

@@ -1,7 +1,9 @@
 /** v0.4 §15 — the policy and the mandate without VIAAction: what may be published, what may be asked, and a call decided. */
 import { describe, expect, it } from "vitest";
+import { canonicalizeRFC8785, computeSRI } from "../src/index.js";
 import {
   buildRule,
+  consentUnknownFields,
   decideLimits,
   exactCallConditions,
   isLimitsPolicy,
@@ -13,8 +15,11 @@ import {
   paramsBytes,
   PARAMS_MAX_BYTES,
   policyToolFor,
+  ruleDigest,
+  limitsMandateUnknownFields,
   toolDefinitionDigest,
   type LimitCondition,
+  type LimitRule,
   type LimitsPolicy,
   type MandateLimits,
   type PresentedLimits,
@@ -33,6 +38,8 @@ const RUI = "did:web:humanos.tech:user:rui";
 const SUPPORT = "did:web:humanos.tech:agent:support";
 const ctx = { definition: (tool: string) => DEFS[tool] ?? null, isMember: (did: string) => did === ANA };
 const rule = (conditions: LimitCondition[], def = REFUND, otherwise?: "mandate") => buildRule(conditions, def.inputSchema, otherwise);
+/** A policy rule that leaves its failure to a person: a refund over 500 is approved one call at a time (§15.6). */
+const UP_TO_500 = rule([{ left: "amount", op: "<=", value: 500 }], REFUND, "mandate");
 
 const policy = (over: Partial<LimitsPolicy> = {}): LimitsPolicy => ({
   $id: "urn:via:policy:0b1c",
@@ -436,7 +443,7 @@ describe("a call decided (§15.4–§15.8)", () => {
     p.tools["stripe/create_refund"] = {
       effect: "allow",
       digest: toolDefinitionDigest(REFUND),
-      rules: [rule([{ left: "amount", op: "<=", value: 5000 }]), rule([{ left: "amount", op: "<=", value: 500 }], REFUND, "mandate")],
+      rules: [rule([{ left: "amount", op: "<=", value: 5000 }]), UP_TO_500],
       approvers: [ANA],
     };
     expect(limitsPolicyPublishIssues(p, ctx)).toEqual([]);
@@ -445,7 +452,7 @@ describe("a call decided (§15.4–§15.8)", () => {
     const pinning = (params: Record<string, unknown>, maxCalls = 1) => {
       const pinned = exactCallConditions(params);
       if ("issue" in pinned) throw new Error(pinned.issue);
-      return presented({ limits: limits({ maxCalls, tools: { "stripe/create_refund": { digest: toolDefinitionDigest(REFUND), rules: pinned.rules.map((c) => rule(c)) } } }) });
+      return presented({ limits: limits({ maxCalls, tools: { "stripe/create_refund": { digest: toolDefinitionDigest(REFUND), rules: pinned.rules.map((c) => rule(c)), lifts: [ruleDigest(UP_TO_500)] } } }) });
     };
     const call = { amount: 900, order: "1182" };
     expect(await refund(call, pinning(call), p)).toMatchObject({ outcome: "allow", on: "mandate" });
@@ -461,9 +468,9 @@ describe("a call decided (§15.4–§15.8)", () => {
     ["one input of two", { amount: 900 }, "order"],
   ])("refuses `exact_call_required` an approval that pins %s of the call it would lift a rule for", async (_case, pinnedParams, input) => {
     const p = policy();
-    p.tools["stripe/create_refund"] = { effect: "allow", digest: toolDefinitionDigest(REFUND), rules: [rule([{ left: "amount", op: "<=", value: 500 }], REFUND, "mandate")], approvers: [ANA] };
+    p.tools["stripe/create_refund"] = { effect: "allow", digest: toolDefinitionDigest(REFUND), rules: [UP_TO_500], approvers: [ANA] };
     const pinned = exactCallConditions(pinnedParams) as { rules: LimitCondition[][] };
-    const mandate = presented({ limits: limits({ tools: { "stripe/create_refund": { digest: toolDefinitionDigest(REFUND), rules: pinned.rules.map((c) => rule(c)) } } }) });
+    const mandate = presented({ limits: limits({ tools: { "stripe/create_refund": { digest: toolDefinitionDigest(REFUND), rules: pinned.rules.map((c) => rule(c)), lifts: [ruleDigest(UP_TO_500)] } } }) });
     expect(await refund({ amount: 900, order: "1182" }, mandate, p)).toMatchObject({ outcome: "deny", reason: "exact_call_required", input });
   });
 
@@ -473,10 +480,89 @@ describe("a call decided (§15.4–§15.8)", () => {
     ["another order", { amount: 900, order: "2000" }],
   ])("refuses `rule_failed` a call with %s than the one approved", async (_case, other) => {
     const p = policy();
-    p.tools["stripe/create_refund"] = { effect: "allow", digest: toolDefinitionDigest(REFUND), rules: [rule([{ left: "amount", op: "<=", value: 500 }], REFUND, "mandate")], approvers: [ANA] };
+    p.tools["stripe/create_refund"] = { effect: "allow", digest: toolDefinitionDigest(REFUND), rules: [UP_TO_500], approvers: [ANA] };
     const pinned = exactCallConditions({ amount: 900, order: "1182" }) as { rules: LimitCondition[][] };
-    const mandate = presented({ limits: limits({ tools: { "stripe/create_refund": { digest: toolDefinitionDigest(REFUND), rules: pinned.rules.map((c) => rule(c)) } } }) });
+    const mandate = presented({ limits: limits({ tools: { "stripe/create_refund": { digest: toolDefinitionDigest(REFUND), rules: pinned.rules.map((c) => rule(c)), lifts: [ruleDigest(UP_TO_500)] } } }) });
     expect(await refund(other, mandate, p)).toMatchObject({ outcome: "deny", reason: "rule_failed" });
+  });
+
+  // §15.6, §15.8 (decided 2026-12-31): a mandate lifts only the rules it names, each by its digest as the policy in
+  // force wrote it. A rule written `otherwise: "mandate"` that fails and is not named refuses `mandate_required`.
+  describe("a mandate lifts only the rules it names (§15.6, 2026-12-31)", () => {
+    // A second rule a person settles: a refund for an order the shop does not know.
+    const KNOWN_ORDER = rule([{ left: "order", op: "in", value: ["1182", "1183"] }], REFUND, "mandate");
+    const withRules = (rules: LimitRule[]) => {
+      const p = policy();
+      p.tools["stripe/create_refund"] = { effect: "allow", digest: toolDefinitionDigest(REFUND), rules, approvers: [ANA] };
+      return p;
+    };
+    const both = withRules([UP_TO_500, KNOWN_ORDER]);
+    /** The approval of one exact call, naming the rules it lifts. */
+    const approving = (params: Record<string, unknown>, lifts: string[] | undefined, maxCalls = 1, pin = true) => {
+      const pinned = exactCallConditions(pin ? params : {}) as { rules: LimitCondition[][] };
+      return presented({ limits: limits({ maxCalls, tools: { "stripe/create_refund": { digest: toolDefinitionDigest(REFUND), rules: pinned.rules.map((c) => rule(c)), ...(lifts ? { lifts } : {}) } } }) });
+    };
+    const call = { amount: 900, order: "2000" };
+
+    it("names a rule by the digest of its JCS form, as a tool's digest is written", () => {
+      expect(ruleDigest(UP_TO_500)).toBe(computeSRI(canonicalizeRFC8785(UP_TO_500)));
+      expect(ruleDigest(UP_TO_500)).toMatch(/^sha256-[A-Za-z0-9+/]+=*$/);
+      // Every field as the policy wrote it: the same limit with no `otherwise`, or with another value, is another rule.
+      expect(ruleDigest(rule([{ left: "amount", op: "<=", value: 500 }]))).not.toBe(ruleDigest(UP_TO_500));
+      expect(ruleDigest(rule([{ left: "amount", op: "<=", value: 400 }], REFUND, "mandate"))).not.toBe(ruleDigest(UP_TO_500));
+    });
+
+    // @refusal
+    it("refuses `mandate_required`, naming the rule, a mandate that lifts one failed rule while another fails too", async () => {
+      const answer = await refund(call, approving(call, [ruleDigest(UP_TO_500)]), both);
+      expect(answer).toMatchObject({ outcome: "deny", reason: "mandate_required", on: "mandate", tool: "stripe/create_refund", approvers: [ANA] });
+      expect(answer.detail).toContain(ruleDigest(KNOWN_ORDER));
+      expect(answer.detail).not.toContain(ruleDigest(UP_TO_500));
+      expect(answer.evaluations.filter((e) => e.in === "policy" && e.tool && !e.passed).map((e) => e.expression)).toEqual([UP_TO_500.expression, KNOWN_ORDER.expression]);
+      // Named by nothing, every failed one is named.
+      const none = await refund(call, approving(call, undefined), both);
+      expect(none).toMatchObject({ outcome: "deny", reason: "mandate_required", on: "mandate" });
+      expect(none.detail).toContain(ruleDigest(UP_TO_500));
+      expect(none.detail).toContain(ruleDigest(KNOWN_ORDER));
+    });
+
+    // @refusal a rule a later policy version changes has another digest, and is asked about again.
+    it("refuses `mandate_required` a mandate that lifts the rule as an earlier version wrote it", async () => {
+      const changed = rule([{ left: "amount", op: "<=", value: 400 }], REFUND, "mandate");
+      const answer = await refund({ amount: 900, order: "1182" }, approving({ amount: 900, order: "1182" }, [ruleDigest(UP_TO_500)]), withRules([changed, KNOWN_ORDER]));
+      expect(answer).toMatchObject({ outcome: "deny", reason: "mandate_required", on: "mandate" });
+      expect(answer.detail).toContain(ruleDigest(changed));
+    });
+
+    it("allows the call when every failed rule is named, subject to the mandate's own rules", async () => {
+      const lifts = [ruleDigest(UP_TO_500), ruleDigest(KNOWN_ORDER)];
+      expect(await refund(call, approving(call, lifts), both)).toMatchObject({ outcome: "allow", on: "mandate" });
+      // The mandate's rules still run: another amount fails its pin.
+      expect(await refund({ ...call, amount: 950 }, approving(call, lifts), both)).toMatchObject({ outcome: "deny", reason: "rule_failed", on: "mandate" });
+      // A rule that passes needs no entry: only the amount fails here.
+      const known = { amount: 900, order: "1182" };
+      expect(await refund(known, approving(known, [ruleDigest(UP_TO_500)]), both)).toMatchObject({ outcome: "allow", on: "mandate" });
+    });
+
+    // Order: whether the mandate settles the rule is read before its shape (`one_call_required`, `exact_call_required`).
+    it("reads `lifts` before the mandate's number of calls and its pins", async () => {
+      expect(await refund(call, approving(call, undefined, 3, false), both)).toMatchObject({ outcome: "deny", reason: "mandate_required" });
+      const lifts = [ruleDigest(UP_TO_500), ruleDigest(KNOWN_ORDER)];
+      expect(await refund(call, approving(call, lifts, 3), both)).toMatchObject({ outcome: "deny", reason: "one_call_required" });
+      expect(await refund(call, approving(call, lifts, 1, false), both)).toMatchObject({ outcome: "deny", reason: "exact_call_required", input: "amount" });
+    });
+
+    // @invariant §15.2 ("fixed and free"): `lifts` is a field of a mandate's tool entry a verifier knows.
+    it("is a known field of a mandate's tool entry, a list of rule digests, and never a consent's", () => {
+      const tools = { "stripe/create_refund": { digest: toolDefinitionDigest(REFUND), rules: [], lifts: [ruleDigest(UP_TO_500)] } };
+      expect(limitsMandateUnknownFields({ ...limits(), grantor: ANA, tools })).toEqual([]);
+      expect(mandateLimitsIssues(limits({ tools }), ctx)).toEqual([]);
+      for (const lifts of ["sha256-x", [UP_TO_500.expression], [1]]) {
+        expect(mandateLimitsIssues(limits({ tools: { "stripe/create_refund": { ...tools["stripe/create_refund"], lifts: lifts as never } } }), ctx).join()).toMatch(/`lifts` is a list of the policy's rule digests/);
+      }
+      const consent = { specVersion: "0.4", credentialSubject: { id: "did:web:acme.example", mandate: { grantor: ANA, authorizedDids: ["did:web:acme.example"], tools } } };
+      expect(consentUnknownFields(consent as never)).toEqual(["tools"]);
+    });
   });
 
   it("says when the policy asks for the reviewer on the tool", async () => {
