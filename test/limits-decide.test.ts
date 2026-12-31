@@ -454,7 +454,8 @@ describe("a call decided (§15.4–§15.8)", () => {
     expect(await refund({ amount: 9000 }, pinning({ amount: 9000 }), p)).toMatchObject({ outcome: "deny", reason: "rule_failed", on: "policy" });
   });
 
-  // @refusal §15.6 (2026-12-15): what the person approved was that call. A mandate that pins less lifts no rule.
+  // @refusal §15.6 (2026-12-15), §15.8 (`exact_call_required` in its table, decided 2026-12-31): what the person
+  // approved was that call. A mandate that pins less lifts no rule.
   it.each([
     ["no input at all", {}, "amount"],
     ["one input of two", { amount: 900 }, "order"],

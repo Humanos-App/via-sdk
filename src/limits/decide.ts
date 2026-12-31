@@ -128,7 +128,8 @@ const reads = (rules: LimitRule[] | undefined, word: string) => !!rules?.some((r
  * a rule that leaves its failure to a person, on to the mandate); a tool that requires proof, for an agent that
  * proves no definition (`tool_proof_required`); then the mandate — none (`mandate_required`), one that does not list
  * the tool (`tool_not_covered`), another definition (`tool_changed`), a grantor the policy does not allow
- * (`grantor_not_allowed`), more than one call where one is required (`one_call_required`), its rules (by cause).
+ * (`grantor_not_allowed`), more than one call where one is required (`one_call_required`), one read to settle a
+ * failed rule that does not pin each input of the call (`exact_call_required`, §15.6), its rules (by cause).
  *
  * §15.1 — a tool no entry names under `default: allow` is allowed once the root rules pass, and says so
  * (`unset: true`): it has no pinned definition and no rule of its own, and its inputs are read against none. A
@@ -273,7 +274,8 @@ export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, manda
   // `ACTOR_RESUMED` is on their chain.
   if (deps.isSuspended && (await deps.isSuspended(mandate.grantor))) return deny("grantor_suspended", "mandate", named);
   if ((entry?.oneCall === true || settledByAPerson) && mandate.limits.maxCalls !== 1) return deny("one_call_required", "mandate", named);
-  // §15.6 — an approval asked because a rule failed is for that call: the mandate pins each input it carries.
+  // §15.6, §15.8 — an approval asked because a rule failed is for that call: the mandate pins each input it carries.
+  // One that does not is refused `exact_call_required`, a code of §15.8's table (decided 2026-12-31), naming the input.
   const unpinned = settledByAPerson ? unpinnedInput(mandateTool.rules, call.params) : null;
   if (unpinned) return deny("exact_call_required", "mandate", { ...named, input: unpinned });
 
