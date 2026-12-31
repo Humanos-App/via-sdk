@@ -300,9 +300,12 @@ describe("an event that ends or accepts a mandate says why, or who", () => {
     expect(buildEvent(input("KEY_ROTATED", { ...rotation, recoveredBy: ana, confirmation })).credentialSubject).toMatchObject({ authorizedBy: "did:web:acme.example", recoveredBy: ana, confirmation });
     expect(() => buildEvent(input("KEY_ROTATED", { ...rotation, confirmation }))).toThrow(/recoveredBy/);
     expect(() => buildEvent(input("KEY_ROTATED", { ...rotation, recoveredBy: ana }))).toThrow(/confirmation/);
-    // An agent's own rotation is no recovery, and names none of them.
+    // An agent's own rotation is no recovery, and names none of them: its `authorizedBy` is the key whose proof it was
+    // (v0.3 §16.5), or it names none.
     const { authorizedBy: _by, ...own } = rotation;
     expect(buildEvent(input("KEY_ROTATED", own)).credentialSubject).not.toHaveProperty("recoveredBy");
+    const selfService = { ...rotation, authorizedBy: rotation.predecessorId };
+    expect(buildEvent(input("KEY_ROTATED", selfService)).credentialSubject).toMatchObject({ authorizedBy: rotation.predecessorId });
   });
 
   // v0.4 §15.8.1 (decided 2026-12-30): each `ACTOR_SUSPENDED` carries one of its kind's codes.

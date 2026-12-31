@@ -236,7 +236,8 @@ function refuseUnlisted(event: EventType, fields: EventFields, issuer: string, c
     }
   }
   // v0.4 §15.8 (decided 2026-12-30, #588) — a recovery names who made it: the organization, the admin, the admin's passkey.
-  if (event === "KEY_ROTATED" && fields.authorizedBy !== undefined && (typeof fields.recoveredBy !== "string" || !fields.recoveredBy.startsWith("did:") || !fields.confirmation)) {
+  // v0.3 §16.5: an agent's own rotation names the key whose proof it was (`…#key-1`); a recovery names the organization.
+  if (event === "KEY_ROTATED" && typeof fields.authorizedBy === "string" && !fields.authorizedBy.includes("#") && (typeof fields.recoveredBy !== "string" || !fields.recoveredBy.startsWith("did:") || !fields.confirmation)) {
     throw new Error("a recovery's KEY_ROTATED names the admin who made it, `recoveredBy`, and their passkey's `confirmation` beside `authorizedBy` (v0.4 §15.8)");
   }
   if (event === "ACTOR_SUSPENDED" && !(ACTOR_SUSPENDED_REASONS as readonly string[]).includes(fields.reason ?? "")) {
