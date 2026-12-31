@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { TYPE_VC, TYPE_VIA_MANDATE, VIA_CONTEXTS, type AgentRef, type EvidenceEntry, type Mandate, type MandateDescription, type ViaMandateCredential } from "../types.js";
 import type { BoundKey } from "../agent/types.js";
 import { VIA_PLATFORM_DID } from "../did/web.js";
-import { mandateLimitsIssues, type MandateLimitsContext } from "./policy.js";
+import { limitsMandateUnknownFields, mandateLimitsIssues, type MandateLimitsContext } from "./policy.js";
 import { viaTime } from "./format.js";
 import { LIMITS_SPEC_VERSION, REVIEW_VERDICTS, type MandateLimits, type Review } from "./types.js";
 
@@ -166,20 +166,21 @@ export function isLimitsMandate(credential: Pick<ViaMandateCredential, "specVers
 
 /**
  * §15.2 — a §15.2 mandate's limits, as `decideLimits` reads them; null when the credential is marked 0.4 and does
- * not carry them, which no issuer should have signed.
+ * not carry them, or carries a field that limits and that this verifier does not know (§15.7.3), which no issuer
+ * should have signed. A verifier refuses either `consent_invalid`.
  */
 export function limitsOf(credential: ViaMandateCredential): MandateLimits | null {
   const m = credential.credentialSubject.mandate;
   if (!isLimitsMandate(credential) || !m.description || !Number.isInteger(m.maxCalls) || !m.tools || typeof m.tools !== "object") return null;
   // §15.2 (decided 2026-12-30) — `author` is `issuer`, `requester` or `grantor`: a 0.4 mandate saying `agent` is refused.
   if (v04DescriptionIssues(m.description).length) return null;
-  const removed = m as unknown as Record<string, unknown>;
-  if (removed.action !== undefined || removed.enforcement !== undefined || removed.userParams !== undefined || removed.stepUp !== undefined || removed.scope !== undefined || removed.context !== undefined) return null;
-  // §15.9, §15.7.3 (decided 2026-12-30) — `extensions` and `criticalExtensions` are gone: a field that limits, unknown.
-  if (removed.extensions !== undefined || removed.criticalExtensions !== undefined) return null;
+  // §15.7.3 (decided 2026-12-31) — a field that limits and that this verifier does not know, in the mandate, an agent's
+  // entry, a tool's entry or a rule: refused, never skipped. v0.3's `action`, `userParams`, `enforcement` and `stepUp`,
+  // `scope` and the `context` box (§15.2, 2026-12-21), `extensions` and `criticalExtensions` (§15.9) are among them.
+  if (limitsMandateUnknownFields(m).length) return null;
   // 3.6 (decided 2026-12-21, Q14): the reviewer's verdict at issue is in the signed body, required on a mandate for
   // an agent (`unavailable` when no reviewer answered). One without it lacks what it must carry.
-  const review = removed.review as { verdict?: unknown } | undefined;
+  const review = (m as unknown as Record<string, unknown>).review as { verdict?: unknown } | undefined;
   if (!review || typeof review !== "object" || !REVIEW_VERDICTS.includes(review.verdict as never)) return null;
   return { description: m.description, maxCalls: m.maxCalls!, ...(m.rules ? { rules: m.rules } : {}), tools: m.tools };
 }

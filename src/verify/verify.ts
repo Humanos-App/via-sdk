@@ -3,7 +3,7 @@ import { didFromUrl, verifierDomainOf, VIA_PLATFORM_DID } from "../did/web.js";
 import type { RuleEvaluation } from "../cel/evaluate.js";
 import { domainMatches } from "../presentation/vp.js";
 import { isSupportedSpecVersion, type DetectedSpecVersion } from "../version.js";
-import { carriesRemovedBox, consentIssues } from "../limits/consent.js";
+import { carriesRemovedBox, consentIssues, consentUnknownFields } from "../limits/consent.js";
 import { agentRefsOf, authorizedDidsOf } from "../limits/mandate.js";
 import { MAX_CALLS_REACHED } from "../mandate/max-calls.js";
 import type { CredentialStatus, VerifiablePresentation } from "../types.js";
@@ -81,19 +81,21 @@ async function verifyVpSignature(vp: VerifiablePresentation, deps: VerifyDeps): 
 /**
  * v0.4 §15 — a presented consent of v0.4's shape. §0.8's steps that read no action: the issuer's record (status,
  * the window), who may read it, the audience. It carries no rules, so there is nothing to evaluate. A mandate that
- * binds an agent is refused `pop_invalid`, as §16.10 has it; a consent that carries `tools` is refused
- * `consent_invalid` (v0.4 §15.8); any other document marked 0.4 is not a consent, and is refused as a version this
- * path does not read.
+ * binds an agent is refused `pop_invalid`, as §16.10 has it; a consent that carries a field beside its own (`tools`,
+ * `action`, one this verifier does not know) is refused `consent_invalid` (v0.4 §15.8, §15.7.3); any other document
+ * marked 0.4 is not a consent, and is refused as a version this path does not read.
  */
 async function consentChecks(vp: VerifiablePresentation, deps: VerifyDeps): Promise<VerifyResult> {
   const credential = vp.verifiableCredential;
   const urn = credential.id;
   const mandate = credential.credentialSubject?.mandate;
-  // 7.4 — `consent_invalid` is the code for a consent that carries `tools`, or a mandate that still carries `scope`
-  // or a `context` box (3.3, decided 2026-12-21); the others keep theirs.
+  // 7.4 — `consent_invalid` is the code for a mandate that still carries `scope` or a `context` box (3.3, decided
+  // 2026-12-21), and for a consent carrying a field beside its own (below); the others keep theirs.
   if (carriesRemovedBox(mandate)) return denied("consent_invalid", urn);
   if (agentRefsOf(credential).length) return denied("pop_invalid", urn);
-  if (mandate?.tools !== undefined) return denied("consent_invalid", urn);
+  // §15.8, §15.7.3 (decided 2026-12-31) — a consent that carries another document's field (`tools`, `rules`, `action`…)
+  // or one this verifier does not know is `consent_invalid`: a limit no verifier reads is never skipped.
+  if (consentUnknownFields(credential).length) return denied("consent_invalid", urn);
   if (consentIssues(credential).length) return denied("spec_version_unsupported", urn);
   const refused = await standingChecks(vp, deps);
   if (refused) return denied(refused, urn);

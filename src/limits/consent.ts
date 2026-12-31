@@ -98,8 +98,21 @@ export function carriesRemovedBox(mandate: unknown): boolean {
   return !!mandate && typeof mandate === "object" && ("scope" in mandate || "context" in mandate);
 }
 
-/** What a v0.4 consent never carries: each is another kind of document, or a field v0.4 removed. */
-const NEVER = ["scope", "context", "action", "userParams", "enforcement", "stepUp", "grantorBinding", "rules", "tools", "review", "reviewed", "extensions", "criticalExtensions"] as const;
+/** §15 — the fields of a v0.4 consent: who consents, who may read it, an authorization's words, how many times. */
+const CONSENT_FIELDS: readonly string[] = ["grantor", "authorizedDids", "description", "maxCalls"];
+
+/**
+ * §15.7.3, §15.8 (decided 2026-12-31) — every field of a consent's `mandate` beside its own, and beside
+ * `authorizedAgents` (a mandate for an agent, never a consent): another document's (`action`, `userParams`,
+ * `enforcement`, `stepUp`, `grantorBinding`, `rules`, `tools`, `review`), one v0.4 removed (`scope`, the `context`
+ * box, `extensions`, `criticalExtensions`), or one this verifier does not know. Each is refused `consent_invalid`: a
+ * limit no verifier reads would be skipped in silence.
+ */
+export function consentUnknownFields(credential: ViaMandateCredential): string[] {
+  const m = credential.credentialSubject?.mandate as (Mandate & Record<string, unknown>) | undefined;
+  if (!m || typeof m !== "object") return [];
+  return Object.keys(m).filter((k) => m[k] !== undefined && k !== "authorizedAgents" && !CONSENT_FIELDS.includes(k));
+}
 
 /**
  * §15 — why a credential marked `0.4` is not a consent a verifier may accept as one; empty when it is. A mandate
@@ -113,7 +126,7 @@ export function consentIssues(credential: ViaMandateCredential): string[] {
   if (!consentGrantors(m.grantor)) issues.push("no grantor");
   if (authorizedDidsOf(credential).length === 0) issues.push("no authorizedDids");
   if (m.authorizedAgents !== undefined) issues.push("it binds an agent");
-  for (const field of NEVER) if (m[field] !== undefined) issues.push(`it carries \`${field}\``);
+  for (const field of consentUnknownFields(credential)) issues.push(`it carries \`${field}\``);
   return issues;
 }
 

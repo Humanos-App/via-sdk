@@ -326,14 +326,16 @@ describe("a person's consent under v0.4 (§15)", () => {
     expect(await verify({ presentation: agents }, deps({ verifier: { did: ORG } }))).toMatchObject({ decision: "deny", reason: "pop_invalid" });
   });
 
-  // @refusal
-  it.each(["action", "userParams", "enforcement", "stepUp", "grantorBinding", "rules", "tools"])("is refused when marked 0.4 and carrying `%s`", async (field) => {
+  // @refusal §15.8 (the `consent_invalid` row, 2026-12-30): a consent that carries `action`, `userParams`,
+  // `enforcement`, `stepUp`, `grantorBinding`, `rules` or `tools` is `consent_invalid`. Until 2026-12-31 this test
+  // expected `spec_version_unsupported` for all but `tools`, which the row no longer allows.
+  // @refusal §15.7.3 (decided 2026-12-31): so is one carrying a field this verifier does not know (`purpose`).
+  it.each(["action", "userParams", "enforcement", "stepUp", "grantorBinding", "rules", "tools", "purpose"])("is refused when marked 0.4 and carrying `%s`", async (field) => {
     const c = consent();
     const edited = { ...c, credentialSubject: { ...c.credentialSubject, mandate: { ...c.credentialSubject.mandate, [field]: field === "enforcement" ? "none" : {} } } };
     expect(consentIssues(edited as never)).toEqual([`it carries \`${field}\``]);
     const restamped = stampMandate({ ...edited, proof: undefined } as never, { privateKey: HUMANOS.privateKey, verificationMethod: VM });
-    // §15.8 (2026-12-18): a consent that carries `tools` is `consent_invalid`; any other field keeps the code it had.
-    expect(await verify({ presentation: present(restamped) }, deps())).toMatchObject({ decision: "deny", reason: field === "tools" ? "consent_invalid" : "spec_version_unsupported" });
+    expect(await verify({ presentation: present(restamped) }, deps())).toMatchObject({ decision: "deny", reason: "consent_invalid" });
   });
 
   it("has its binding in its ACCEPT, bound to the terms as signed, with the passkey's result to check", async () => {

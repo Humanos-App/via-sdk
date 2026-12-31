@@ -17,6 +17,7 @@ import {
   generateP256Key,
   jwkThumbprint,
   limitsCallDigest,
+  limitsOf,
   policyDigest,
   projectAccreditation,
   reviewMandateRequest,
@@ -372,6 +373,47 @@ describe("a call under a v0.4 policy (§15.4–§15.8)", () => {
     const signed = sign(extended);
     const held = { loadMandate: () => ({ mandate: signed, record: { status: "ACTIVE" as const }, candidates: [keyOf(supportKey)] }) };
     expect(await underMandate({ amount: 100 }, held, signed)).toMatchObject({ decision: "deny", reason: "consent_invalid" });
+  });
+
+  /** The mandate signed again after `edit`, as a writer that knows a field this verifier does not would sign it. */
+  const signedWith = (edit: (m: Record<string, any>) => void) => {
+    const edited = structuredClone(mandate);
+    delete (edited as { proof?: unknown }).proof;
+    edit(edited.credentialSubject.mandate as unknown as Record<string, any>);
+    const signed = sign(edited);
+    return { signed, held: { loadMandate: () => ({ mandate: signed, record: { status: "ACTIVE" as const }, candidates: [keyOf(supportKey)] }) } };
+  };
+
+  // @refusal §15.7.3, §15.8 (decided 2026-12-31): a mandate carrying a field that limits and that the verifier does not
+  // know is refused `consent_invalid`, at every level that limits: a new kind of limit is never skipped in silence.
+  it.each([
+    ["the mandate", "ceiling", (m: Record<string, any>) => void (m.ceiling = 50)],
+    ["a tool's entry", `tools.${TOOL}.ceiling`, (m: Record<string, any>) => void (m.tools[TOOL].ceiling = 50)],
+    ["a root rule", "rules[0].unless", (m: Record<string, any>) => void (m.rules = [{ conditions: [{ left: "agent.assurance", op: ">=", value: "device" }], expression: 'agent.assurance >= "device"', unless: "weekend" }])],
+    ["a tool's rule", `tools.${TOOL}.rules[0].unless`, (m: Record<string, any>) => void (m.tools[TOOL].rules[0].unless = "weekend")],
+    ["a rule's condition", `tools.${TOOL}.rules[0].conditions[0].unit`, (m: Record<string, any>) => void (m.tools[TOOL].rules[0].conditions[0].unit = "cents")],
+    ["an agent's entry", "authorizedAgents[0].assurance", (m: Record<string, any>) => void (m.authorizedAgents[0].assurance = "device")],
+  ])("refuses a mandate with a field it does not know in %s as `consent_invalid`", async (_level, path, edit) => {
+    const { signed, held } = signedWith(edit);
+    expect(limitsOf(signed)).toBeNull();
+    expect(await underMandate({ amount: 100 }, held, signed)).toMatchObject({ decision: "deny", reason: "consent_invalid", detail: `the mandate carries a field this verifier does not know: ${path}` });
+  });
+
+  // §15.7.3 — what describes keeps a field it does not know, ignored: the words and the reviewer's part decide nothing.
+  it("reads a mandate with a field it does not know in its words or its reviewer's part, and decides the call", async () => {
+    for (const edit of [(m: Record<string, any>) => void (m.description.note = "asked by phone"), (m: Record<string, any>) => void (m.review.note = "rerun")]) {
+      const { signed, held } = signedWith(edit);
+      expect(limitsOf(signed)).not.toBeNull();
+      expect(await underMandate({ amount: 100 }, held, signed)).toMatchObject({ decision: "allow", credentialId: signed.id });
+      expect(await underMandate({ amount: 200 }, held, signed)).toMatchObject({ decision: "deny", reason: "rule_failed" });
+    }
+  });
+
+  // @refusal §15.7.3 (decided 2026-12-31): the writer signs no field a verifier does not know, in a tool's entry or a rule.
+  it("is not built with a field a verifier does not know", () => {
+    const tool = limits().tools[TOOL]!;
+    expect(() => issue({ limits: limits({ tools: { [TOOL]: { ...tool, ceiling: 50 } as never } }) })).toThrow(/`tools\.stripe\/create_refund\.ceiling` is not a field of a v0.4 mandate/);
+    expect(() => issue({ limits: limits({ tools: { [TOOL]: { ...tool, rules: [{ ...tool.rules[0]!, unless: "weekend" } as never] } } }) })).toThrow(/rules\[0\]\.unless` is not a field/);
   });
 
   it("refuses a mandate marked 0.4 that does not carry its limits as `consent_invalid`", async () => {

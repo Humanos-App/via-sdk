@@ -240,6 +240,37 @@ export function limitsPolicyUnknownFields(policy: unknown, known: { rule?: reado
   ];
 }
 
+/** §15.2 — the fields of a mandate for an agent this verifier knows, at the levels that limit. */
+const MANDATE_FIELDS = ["grantor", "authorizedDids", "authorizedAgents", "description", "maxCalls", "review", "rules", "tools"];
+const MANDATE_TOOL_FIELDS = ["digest", "version", "rules"];
+const AGENT_ENTRY_FIELDS = ["did", "keyId"];
+
+/**
+ * §15.7.3 (decided 2026-12-31) — every field of a mandate for an agent (`credentialSubject.mandate`) its verifier does
+ * not know, at a level that limits, as a path (`ceiling`, `tools.stripe/create_refund.ceiling`,
+ * `tools.stripe/create_refund.rules[0].conditions[0].unit`); empty when it knows them all. A verifier refuses such a
+ * mandate `consent_invalid`, for the reason it refuses such a policy (`policy_invalid`): a limit read by older code
+ * would be skipped in silence. The levels that limit: the mandate itself, each `authorizedAgents` entry, each `tools`
+ * entry, and every rule and its conditions, at the root and on a tool, a rule's fields being a policy's
+ * ({@link LIMITS_RULE_FIELDS}). What describes keeps an unknown field, ignored: inside `description` (the words) and
+ * inside `review` (what the reviewer did).
+ */
+export function limitsMandateUnknownFields(mandate: unknown): string[] {
+  if (!isRecord(mandate)) return [];
+  const { authorizedAgents, rules, tools } = mandate;
+  return [
+    ...strangers(mandate, MANDATE_FIELDS, ""),
+    ...(Array.isArray(authorizedAgents) ? authorizedAgents.flatMap((entry, i) => strangers(entry, AGENT_ENTRY_FIELDS, `authorizedAgents[${i}].`)) : []),
+    ...unknownInRules(rules, "rules", LIMITS_RULE_FIELDS),
+    ...(isRecord(tools)
+      ? Object.entries(tools).flatMap(([key, entry]) => [
+          ...strangers(entry, MANDATE_TOOL_FIELDS, `tools.${key}.`),
+          ...(isRecord(entry) ? unknownInRules(entry.rules, `tools.${key}.rules`, LIMITS_RULE_FIELDS) : []),
+        ])
+      : []),
+  ];
+}
+
 /**
  * §15.4 — every condition on `agent.did` in a policy version that would give an exception to agents it does not
  * name, as a path and why; empty when there is none. Publishing refuses such a rule (`ruleIssues`); a verifier
@@ -278,7 +309,8 @@ export interface MandateLimitsContext {
 
 /**
  * §15.2 — what stops a mandate's limits being signed, in words; empty when they may be. The mandate itself, before
- * the policy is read: its words, its number of calls, its tools and their rules.
+ * the policy is read: its words, its number of calls, its tools and their rules, none carrying a field a verifier
+ * does not know (§15.7.3).
  */
 export function mandateLimitsIssues(limits: MandateLimits, ctx: MandateLimitsContext): string[] {
   const issues: string[] = [];
@@ -287,6 +319,8 @@ export function mandateLimitsIssues(limits: MandateLimits, ctx: MandateLimitsCon
   if (!Number.isInteger(limits.maxCalls) || limits.maxCalls < 1) {
     issues.push("`maxCalls` is missing: a mandate states how many calls it is good for");
   }
+  // §15.7.3 (decided 2026-12-31) — a field no verifier knows is not signed: a verifier refuses the mandate `consent_invalid`.
+  for (const field of limitsMandateUnknownFields({ rules: limits.rules, tools: limits.tools })) issues.push(`\`${field}\` is not a field of a v0.4 mandate`);
   for (const [i, rule] of (limits.rules ?? []).entries()) {
     for (const issue of ruleIssues(rule, { document: "mandate", root: true })) issues.push(`rule ${i + 1}: ${issue}`);
   }

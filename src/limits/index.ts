@@ -4,7 +4,7 @@ export { OWN_SERVER, parseToolKey, serverKey, spellToolKey, toolEntryFor, toolKe
 export type { ToolKey, InputKind, PathStep, FoldedFormat } from "./tool.js";
 export { ruleExpression, buildRule, ruleIssues, agentConditionIssue, onlyForIssue, ruleAppliesTo, evaluateLimitRule, signedConditions, ruleFailureCode, LADDERS, parseOperand, OPERATORS_BY_KIND, RULE_SCOPES } from "./rule.js";
 export type { RulePlace, RuleEnv, RuleScope, LeftOperand } from "./rule.js";
-export { policyDigest, isLimitsPolicy, limitsPolicyUnknownFields, LIMITS_RULE_FIELDS, limitsPolicyAgentRuleIssues, policyToolFor, leavesToAPerson, limitsPolicyPublishIssues, mandateLimitsIssues, mandateRequestRefusals, limitsFromRequest } from "./policy.js";
+export { policyDigest, isLimitsPolicy, limitsPolicyUnknownFields, limitsMandateUnknownFields, LIMITS_RULE_FIELDS, limitsPolicyAgentRuleIssues, policyToolFor, leavesToAPerson, limitsPolicyPublishIssues, mandateLimitsIssues, mandateRequestRefusals, limitsFromRequest } from "./policy.js";
 export type { LimitsPublishContext, MandateLimitsContext, RequestRefusal, RequestedRule, MandateLimitsRequest } from "./policy.js";
 export { decideLimits } from "./decide.js";
 export { exactCallConditions, unpinnedInput } from "./exact.js";
@@ -12,7 +12,7 @@ export type { LimitsCall, PresentedLimits, LimitsDeps, LimitsDecision } from "./
 export { adoptLimitsDescription, agentEntriesIssue, agentRefsOf, authorizedDidsOf, buildLimitsMandate, isLimitsMandate, limitsOf, v04DescriptionIssues } from "./mandate.js";
 export { parsePeriod, viaTime, isViaTime, nullFields, flagIssues } from "./format.js";
 export type { BuildLimitsMandateInput } from "./mandate.js";
-export { buildConsentMandate, carriesRemovedBox, consentGrantors, consentIssues, isConsentMandate, acceptedBinding } from "./consent.js";
+export { buildConsentMandate, carriesRemovedBox, consentGrantors, consentIssues, consentUnknownFields, isConsentMandate, acceptedBinding } from "./consent.js";
 export type { BuildConsentMandateInput } from "./consent.js";
 export { settleReview, reviewMandateRequest, reviewerRequiredFor } from "./review.js";
 export type { ReviewAnswer, LimitsReviewInput, ReviewOutcome, IssueReviewDeps } from "./review.js";
