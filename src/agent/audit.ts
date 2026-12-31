@@ -172,7 +172,7 @@ export function buildLimitsOutcomeEvent(
     mandate?: string;
     policy?: { id: string; agentDid: string };
     outcome: AgentOutcomeKind;
-    /** The URN of the `VERIFICATION_APPROVED` this outcome closes. */
+    /** The URN of the decision this outcome follows: the `VERIFICATION_APPROVED` it closes, or the `VERIFICATION_DENIED` of a call that ran anyway (v0.3 §16, v0.4 2026-12-31). */
     viaEvent: string;
     /** The verifier's DID — the signer, so the event's `issuer` (v0.3 §2). */
     issuer: string;
