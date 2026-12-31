@@ -433,10 +433,17 @@ export function limitsFromRequest(request: MandateLimitsRequest, ctx: Pick<Manda
   };
 }
 
-/** One reason a request is refused under the policy, with §15.8's code. */
+/**
+ * One reason a request is refused under the policy, with §15.8's code. A request for one exact call, naming a refused
+ * decision (§15.6, decided 2026-12-31), has three of its own, which the issuer's check of the decision it names
+ * writes and {@link mandateRequestRefusals} never does: `decision_not_found` (no refusal of that agent's, for this
+ * organization, has the id, or none a person can settle: `mandate_required` from a rule written `otherwise:
+ * "mandate"`, or `exact_call_required`), `call_digest_mismatch` (other inputs than the refused call's) and
+ * `tool_changed` (the tool's definition changed since the refusal, or the refusal recorded none).
+ */
 export interface RequestRefusal {
   tool: string;
-  reason: "tool_not_covered" | "tool_denied" | "mandate_not_needed" | "tool_changed" | "grantor_not_allowed" | "session_required" | "person_required" | "one_call_required" | ReturnType<typeof ruleFailureCode>;
+  reason: "tool_not_covered" | "tool_denied" | "mandate_not_needed" | "tool_changed" | "grantor_not_allowed" | "session_required" | "person_required" | "one_call_required" | "decision_not_found" | "call_digest_mismatch" | ReturnType<typeof ruleFailureCode>;
   detail: string;
 }
 

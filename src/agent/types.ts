@@ -90,7 +90,12 @@ export type AgentReasonCode =
   | "attestation_pcr_mismatch"
   | "root_not_accepted"
   | "agent_assurance_insufficient"
-  | "agent_binding_insufficient";
+  | "agent_binding_insufficient"
+  /**
+   * v0.3 §16.5, v0.4 §15.8 (decided 2026-12-31) — a recovery's new key registered with an agent's key, that agent's
+   * included, and not the organization's API key. The key the recovery replaces is then revoked `key_compromised`.
+   */
+  | "organization_key_required";
 
 // ── Registration / attestation (§16.5) ───────────────────────────────────────
 // The confinement vocabulary produced by validating registration evidence. A
