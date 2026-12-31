@@ -35,7 +35,10 @@ export interface LimitsCallRequest {
   /** The agent the caller resolved: its DID names the policy lane (v0.3 §21.5). */
   agentDid: string;
   pop: string;
-  /** The tool's key, as the policy names it: `server/name`, or a capability's name. The PoP signs it as `tool`. */
+  /**
+   * The tool as the call names it, and as the PoP signs it: its key (`server/name`), a capability's name, or the bare
+   * name the agent declared it by. It is decided under the key §15.3 reads from it, which the result names as `tool`.
+   */
   tool: string;
   params: Record<string, unknown>;
   /**
@@ -74,7 +77,8 @@ export interface LimitsCallDeps extends Pick<AgentDirectDeps, "resolvePublicKey"
   capabilityVersions?: (name: string) => ViaCapability[] | Promise<ViaCapability[]>;
   /**
    * §15.3 (decided 2026-12-30) — the servers the agent declared a tool of this name under, as the verifier holds its
-   * declarations. Read only for a call whose tool names no server and is no capability: declared under one, the call
+   * declarations. Read only for a call whose tool names no server and is no capability (a dotted name is one only when
+   * the policy names it or one is published under it): declared under one, the call
    * is that server's tool; under two, it is refused `tool_ambiguous`; under none, it is keyed `own/<name>`. Required for
    * such a call: a verifier that cannot say decides none.
    */
@@ -295,8 +299,11 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   const proved = graded(pop.agent);
   // §15.3 (decided 2026-12-30) — the tool's key, spelled the decided way, before the policy or a mandate is read. The
   // proof stays over the tool as the call named it.
+  // A name with no `/` is a capability's when one has that name: the policy names it, or one is published under it.
+  // Any other is the agent's declared tool of that name, a dotted one included.
   let tool = spellToolKey(req.tool);
-  if (!req.tool.includes("/") && !isCapabilityName(req.tool)) {
+  const capability = isCapabilityName(req.tool) && (!!policyToolFor(policy, req.tool) || !!(await deps.capabilityVersions?.(req.tool))?.length);
+  if (!req.tool.includes("/") && !capability) {
     if (typeof deps.declaredServers !== "function") throw new TypeError("VIA: a call names a tool with no server — deps.declaredServers is required to key it (v0.4 §15.3)");
     const servers = [...new Set((await deps.declaredServers(req.tool)).map(serverKey).filter(Boolean))];
     if (servers.length > 1) return onLane("deny", { reason: "tool_ambiguous", detail: `the agent declared \`${req.tool}\` under ${servers.length} servers`, agent: proved, ...standing, ...notProven, ...proof });

@@ -1,6 +1,7 @@
 /**
- * v0.4 §15.8, chapter 7.4 check 0 (#930) — how large a call may be. Every allowed call is recorded whole, so a call too large to record is
- * refused, and its refusal keeps the digest alone.
+ * v0.4 §15.8, chapter 7.4 check 0 (#930) — how large a call may be. A call over the limit is refused before any other
+ * check, its proof included, so no record holds inputs over it; the refusal's record carries no `params`, and no
+ * `callDigest`: its proof was not checked.
  */
 import { canonicalizeRFC8785 } from "../crypto/canonicalize.js";
 
