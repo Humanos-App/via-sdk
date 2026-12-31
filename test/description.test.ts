@@ -58,9 +58,9 @@ describe("validateDescription (§20.1)", () => {
 describe("adoptDescription — the adoption bar (§20.2)", () => {
   const draft = { text: "Read #random once a day.", lang: "en" };
 
-  it("keeps words the agent drafted and the person accepted as the AGENT's", () => {
+  it("keeps words the agent drafted and the person accepted as the REQUESTER's", () => {
     const d = adoptDescription({ draft, proposedBy: AGENT, accepted: "Read #random once a day." });
-    expect(d).toMatchObject({ author: "agent", proposedBy: { actor: AGENT, adopted: true } });
+    expect(d).toMatchObject({ author: "requester", proposedBy: { actor: AGENT, adopted: true } });
   });
 
   it("makes them the grantor's once the grantor edits them", () => {
@@ -72,7 +72,7 @@ describe("adoptDescription — the adoption bar (§20.2)", () => {
   // for the price of a trailing space in a textarea.
   it("does not count whitespace as an edit", () => {
     const d = adoptDescription({ draft, proposedBy: AGENT, accepted: "  Read #random once a day.  " });
-    expect(d.author).toBe("agent");
+    expect(d.author).toBe("requester");
   });
 });
 

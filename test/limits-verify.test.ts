@@ -61,7 +61,7 @@ const policyOf = (over: Partial<LimitsPolicy["tools"][string]> = {}): LimitsPoli
 });
 const versionOf = (content: LimitsPolicy) => ({ content, policyDigest: policyDigest(content as never) });
 const limits = (over: Partial<MandateLimits> = {}): MandateLimits => ({
-  description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "agent" },
+  description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "requester" },
   maxCalls: 1,
   tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: "amount", op: "<=", value: 120 }], REFUND.inputSchema)] } },
   ...over,
@@ -138,7 +138,7 @@ describe("a v0.4 mandate (§15.2, §15.7)", () => {
 
   // @invariant §15.2: `proposedBy` is the proposer's DID alone; `author` already says whether the draft was kept.
   it("writes who proposed its words as a DID, with no `adopted`", () => {
-    const proposed = { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "agent" as const, proposedBy: SUPPORT };
+    const proposed = { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "requester" as const, proposedBy: SUPPORT };
     expect(issue({ limits: limits({ description: proposed }) }).credentialSubject.mandate.description).toEqual(proposed);
     const v03 = { ...proposed, proposedBy: { actor: SUPPORT, adopted: true } };
     expect(() => issue({ limits: limits({ description: v03 }) })).toThrow(/the proposer's DID alone, with no `adopted`/);

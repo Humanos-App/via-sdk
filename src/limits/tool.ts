@@ -53,6 +53,31 @@ export function toolKey(server: string | null | undefined, name: string): string
   return parsed && !parsed.wholeServer ? key : null;
 }
 
+/** The refusal of a call that names a tool by its bare name, declared under more than one server. */
+export const TOOL_AMBIGUOUS = "tool_ambiguous";
+
+/**
+ * §15.3 — a key with its server spelled the decided way ({@link serverKey}): `Stripe/create_refund` is
+ * `stripe/create_refund`. The tool's name stays as its server gives it. A bare name, and a text that is no key, are
+ * answered as they are.
+ */
+export function spelledToolKey(key: string): string {
+  const parsed = parseToolKey(key);
+  return parsed?.server ? `${serverKey(parsed.server) || OWN_SERVER}/${parsed.name}` : key;
+}
+
+/**
+ * §15.3 — the key a call's tool is decided under, from the name the call gives it: a key, its server spelled the
+ * decided way; else a bare name, which is the tool the agent declared by it, or `own/<name>` when it declared none.
+ * Null when it declared the name under more than one server ({@link TOOL_AMBIGUOUS}). A capability's name is its key:
+ * the caller, who knows which are published, does not ask for one.
+ */
+export function calledToolKey(tool: string, declared: readonly string[]): string | null {
+  if (tool.includes("/")) return spelledToolKey(tool);
+  const keys = [...new Set(declared.map(spelledToolKey))];
+  return keys.length > 1 ? null : (keys[0] ?? toolKey(null, tool) ?? tool);
+}
+
 /** The key that covers a whole server's tools, for a tool's key; null for a capability, which has no server. */
 export function wholeServerKey(key: string): string | null {
   const parsed = parseToolKey(key);

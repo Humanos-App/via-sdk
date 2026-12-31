@@ -190,12 +190,32 @@ const NOT_EVENT_FIELDS = ["actor", "role"] as const;
 
 /** §4.6 — why a mandate ended early: its signer chose it, the approver left, or was taken off the tool. */
 export const REVOKE_REASONS = ["withdrawn", "grantor_removed", "grantor_dropped"] as const;
-/** §4.6 — the one reason of a `CANCEL`: nobody decided the draft in time. The issuer signs it. */
-export const DRAFT_LAPSED = "credential_expired";
+/** §15.8.1, §4.6 — the one reason of a `CANCEL`: nobody decided the draft in time. Only the issuer signs it. */
+export const DRAFT_LAPSED = "draft_lapsed";
+/**
+ * §15.2, §3.9 — the day the issuer began to record how and when a person signed in. An `ACCEPT` from before it, rewritten
+ * as v0.4, carries `method: "otp"` and no `verifiedAt`: every decision then rested on a code, and no time was kept.
+ */
+export const SIGN_IN_RECORDED_FROM = "2026-09-01T00:00:00.000Z";
+
+/**
+ * §3.9 — why an event may not be read, as a code; null when it may. An `ACCEPT` says how the person signed in, and
+ * when: only one from before {@link SIGN_IN_RECORDED_FROM}, by a code, may leave the time out.
+ */
+export function eventFieldsIssue(cs: { event?: string; grantorBinding?: unknown }, validFrom?: string): "grantor_binding_required" | null {
+  if (cs.event !== "ACCEPT") return null;
+  const { method, verifiedAt } = (cs.grantorBinding ?? {}) as { method?: unknown; verifiedAt?: unknown };
+  const dated = typeof verifiedAt === "string" && verifiedAt !== "";
+  // Written to fail closed: an event with no readable time is not from before that day.
+  const undatedCode = method === "otp" && verifiedAt === undefined && Date.parse(validFrom ?? "") < Date.parse(SIGN_IN_RECORDED_FROM);
+  return typeof method === "string" && (dated || undatedCode) ? null : "grantor_binding_required";
+}
 
 /** §4.6 — what an event about a mandate must say: who approved and how, or why it ended. */
-function refuseUnexplained(event: EventType, fields: EventFields): void {
-  if (event === "ACCEPT" && !fields.grantorBinding) throw new Error("an ACCEPT carries its `grantorBinding`: who approved, and how (v0.4 §3.9)");
+function refuseUnexplained(event: EventType, fields: EventFields, validFrom?: string): void {
+  if (eventFieldsIssue({ event, ...fields }, validFrom)) {
+    throw new Error("an ACCEPT carries its `grantorBinding`: who approved, how and when (grantor_binding_required, v0.4 §3.9)");
+  }
   if (event === "REVOKE" && !(REVOKE_REASONS as readonly string[]).includes(fields.reason ?? "")) {
     throw new Error(`a REVOKE says why: \`reason\` is one of ${REVOKE_REASONS.join(", ")} (v0.4 §4.6)`);
   }
@@ -225,7 +245,7 @@ export function buildEvent(input: BuildEventInput): ViaEvent {
   for (const name of NOT_EVENT_FIELDS) {
     if (name in fields) throw new Error(`an event carries no \`${name}\`: its signer is its issuer`);
   }
-  refuseUnexplained(event, fields);
+  refuseUnexplained(event, fields, validFrom);
   // Never defaulted: an event that says Humanos and is signed by someone else is refused by a verifier.
   if (!issuer) throw new Error("an event states its issuer — the DID that signs it");
   const credentialDigest = given ?? (credential ? credentialDigestOf(credential) : undefined);
@@ -289,6 +309,8 @@ export async function verifyEvent(
   if (!isSupportedSpecVersion(event.specVersion)) return { valid: false, reason: "spec_version_unsupported" };
   // What was signed, not only who signed it: a correctly signed artifact of another kind is not an event.
   if (!Array.isArray(event.type) || !event.type.includes(TYPE_VIA_EVENT)) return { valid: false, reason: "type_invalid" };
+  const missing = eventFieldsIssue(event.credentialSubject, event.validFrom);
+  if (missing) return { valid: false, reason: missing };
   let sigValid: boolean;
   try {
     const key = await resolvePublicKey(event.proof.verificationMethod);

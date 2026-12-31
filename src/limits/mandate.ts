@@ -93,12 +93,12 @@ export function v04DescriptionIssues(description: unknown): string[] {
 
 /**
  * §15.2 — v0.3 §20.2's adoption bar, written as a v0.4 mandate writes it: text the grantor accepted unchanged stays
- * the agent's (`author: "agent"`), and becomes the grantor's only when they edited it; `proposedBy` is the
+ * the requester's (`author: "requester"`), and becomes the grantor's only when they edited it; `proposedBy` is the
  * proposer's DID alone. v0.3's `adoptDescription` writes `{ actor, adopted }`.
  */
 export function adoptLimitsDescription(input: { draft: { text: string; lang: string }; proposedBy: string; accepted: string }): MandateDescription {
   const edited = input.accepted.trim() !== input.draft.text.trim();
-  return { text: input.accepted.trim(), lang: input.draft.lang, author: edited ? "grantor" : "agent", proposedBy: input.proposedBy };
+  return { text: input.accepted.trim(), lang: input.draft.lang, author: edited ? "grantor" : "requester", proposedBy: input.proposedBy };
 }
 
 /** §15.2 — an agent's entry as the mandate signs it: who, and which key. Nothing of the key is copied. */

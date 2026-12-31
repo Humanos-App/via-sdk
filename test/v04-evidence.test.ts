@@ -75,7 +75,7 @@ const mandateFor = (over: Record<string, unknown> = {}) =>
       authorizedDids: [ORG],
       authorizedAgents: [resolved()],
       limits: {
-        description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "agent" },
+        description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "requester" },
         maxCalls: 1,
         tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules: [buildRule([{ left: "amount", op: "<=", value: 120 }], REFUND.inputSchema)] } },
       },
@@ -190,7 +190,7 @@ describe("a member's passkey result, kept as `confirmation` (§13.2)", () => {
 describe("a requested mandate's rules: conditions in, the issuer generates the rest (§15.4)", () => {
   const request = (rules: unknown[]) =>
     ({
-      description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "agent" },
+      description: { text: "Refund order 1182 to the customer, up to 120 EUR", lang: "en", author: "requester" },
       maxCalls: 1,
       tools: { [TOOL]: { digest: toolDefinitionDigest(REFUND), rules } },
     }) as MandateLimitsRequest;
@@ -264,8 +264,8 @@ describe("a person's consent under v0.4 (§15)", () => {
   it("is not built with a generated description, a `scope`, or v0.3's `proposedBy`", () => {
     expect(() => consent({ description: { text: "Consent to sign contract.pdf", lang: "en", author: "issuer" } })).toThrow(/carries no generated description/);
     expect(() => consent({ scope: "humanos.pdf.signature" } as never)).toThrow(/carries no `scope`/);
-    expect(() => consent({ description: { text: "Share my ID card", lang: "en", author: "agent", proposedBy: { actor: AGENT, adopted: true } } })).toThrow(/the proposer's DID alone/);
-    expect(consent({ description: { text: "Share my ID card", lang: "en", author: "agent", proposedBy: AGENT } }).credentialSubject.mandate.description).toMatchObject({ proposedBy: AGENT });
+    expect(() => consent({ description: { text: "Share my ID card", lang: "en", author: "requester", proposedBy: { actor: AGENT, adopted: true } } })).toThrow(/the proposer's DID alone/);
+    expect(consent({ description: { text: "Share my ID card", lang: "en", author: "requester", proposedBy: AGENT } }).credentialSubject.mandate.description).toMatchObject({ proposedBy: AGENT });
   });
 
   // One a pre-release build signed keeps its `scope` and its `context` box, and is still verified.

@@ -25,13 +25,18 @@ import {
 import { instantText, type Assurance, type Binding, type BoundKey } from "./types.js";
 import { capabilityDigest, isCapabilityName, type ViaCapability } from "../apps/capability.js";
 import { policyToolFor } from "../limits/policy.js";
+import { PARAMS_TOO_LARGE, TOO_LARGE, paramsTooLarge } from "../limits/size.js";
+import { TOOL_AMBIGUOUS, calledToolKey } from "../limits/tool.js";
 
 /** One agent tool call under a v0.4 policy (§15). */
 export interface LimitsCallRequest {
   /** The agent the caller resolved: its DID names the policy lane (v0.3 §21.5). */
   agentDid: string;
   pop: string;
-  /** The tool's key, as the policy names it: `server/name`, or a capability's name. The PoP signs it as `tool`. */
+  /**
+   * The tool as the call names it, and as the PoP signs it: its key (`server/name`), a capability's name, or the bare
+   * name the agent declared it by. It is decided under the key {@link calledToolKey} reads from it (§15.3).
+   */
   tool: string;
   params: Record<string, unknown>;
   /**
@@ -63,6 +68,12 @@ export interface LimitsCallDeps extends Pick<AgentDirectDeps, "resolvePublicKey"
    * `tool_changed`. Not asked for a tool the policy denies or does not name: neither pins a definition (§15.8).
    */
   toolDefinition: (tool: string) => ToolDefinition | null | Promise<ToolDefinition | null>;
+  /**
+   * §15.3 — the keys the agent declared a tool under, by its bare name. Asked only for a call that names its tool
+   * with no server. Absent, or with none declared, the tool is keyed `own/<name>`; with several, the call is refused
+   * `tool_ambiguous`.
+   */
+  declaredKeys?: (name: string) => readonly string[] | Promise<readonly string[]>;
   /**
    * §13.1 — every published version of a capability, by its name. Required when a call presents one: the policy
    * names the version a member approved, and the call may be made from any published one.
@@ -191,6 +202,8 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
     policyDigest,
     ...extra,
   });
+  // §15.8 — before anything else, the proof included: a record Humanos signs holds no inputs over the limit.
+  if (paramsTooLarge(req.params)) return onLane("deny", { reason: PARAMS_TOO_LARGE, detail: TOO_LARGE });
   // §15.7.3 — a version carrying a field this verifier does not know decides no call: a limit it cannot read is not skipped.
   const unknown = limitsPolicyUnknownFields(policy)[0];
   if (unknown) return onLane("deny", { reason: "policy_invalid", detail: `the policy carries a field this verifier does not know: ${unknown}` });
@@ -220,16 +233,20 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   const graded = (agent: AgentEnv): AgentEnv => (deps.attestationWindowMs === undefined ? agent : { ...agent, ...effectiveRung(agent, now, deps.attestationWindowMs) });
   const proved = graded(pop.agent);
 
+  // §15.3 — the key the call is decided under. What the proof covers, and the record keeps, is the name as sent.
+  const key = await limitsCallKey(req.tool, policy, deps);
+  if (key === null) return onLane("deny", { reason: TOOL_AMBIGUOUS, tool: req.tool, detail: "the agent declared this name under more than one server: name the tool by its key, `server/name`", agent: proved, ...proof });
+
   // With no definition on record, a stand-in that carries nothing: a tool the policy pins is then `tool_changed`.
   // A capability is read at the version the policy's entry approved; with none approved or published, the same.
   // §15.8 — a tool the policy denies or does not name pins no definition: none is looked up for it.
-  const entry = policyToolFor(policy, req.tool)?.entry;
+  const entry = policyToolFor(policy, key)?.entry;
   const pinned = !!entry && entry.effect !== "deny";
-  const versions = pinned && isCapabilityName(req.tool) ? ((await deps.capabilityVersions?.(req.tool)) ?? []) : [];
+  const versions = pinned && isCapabilityName(key) ? ((await deps.capabilityVersions?.(key)) ?? []) : [];
   const approved = versions.find((v) => v.version === entry?.version);
   const subject = approved
     ? { capability: { approved, published: versions.map(capabilityDigest) } }
-    : { definition: (!pinned || isCapabilityName(req.tool) ? null : await deps.toolDefinition(req.tool)) ?? { name: req.tool } };
+    : { definition: (!pinned || isCapabilityName(key) ? null : await deps.toolDefinition(key)) ?? { name: key } };
   let revocationReason: AccreditationRevocationReason | undefined;
   const loadAccreditation = deps.loadAccreditation
     ? async () => {
@@ -245,7 +262,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   const decide = (agent: AgentEnv, mandate?: Parameters<typeof decideLimits>[2]) =>
     decideLimits(
       policy,
-      { tool: req.tool, params: req.params, ...subject, agent: { ..._celAgent(deps.agentEnvExtras, agent), did: req.agentDid }, madeFrom: req.toolDigest, ...(unproven ? { unproven: true as const } : {}) },
+      { tool: key, params: req.params, ...subject, agent: { ..._celAgent(deps.agentEnvExtras, agent), did: req.agentDid }, madeFrom: req.toolDigest, ...(unproven ? { unproven: true as const } : {}) },
       mandate,
       { ...(loadAccreditation ? { loadAccreditation } : {}), ...(deps.context ? { context: deps.context } : {}), ...(deps.checks ? { checks: deps.checks } : {}), ...(deps.routed ? { routed: true } : {}), ...(deps.isMember ? { isMember: deps.isMember } : {}), ...(deps.madeFor ? { madeFor: { ...(deps.madeFor.session ? { session: deps.madeFor.session } : {}), ...(deps.madeFor.person ? { person: deps.madeFor.person } : {}) } } : {}) },
     );
@@ -325,4 +342,19 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
   const settled = settleReview(answer, { enforces: deps.reviewEnforces !== false, required: decided.reviewerRequired === true });
   const part = { ...told(decided), agent, review: settled.review };
   return settled.ok ? onMandate("allow", part) : refuse(settled.reason, part);
+}
+
+/**
+ * §15.3 — the key a call's tool is decided under; null when its bare name is of tools of several servers. A dotted
+ * name is a capability's when the policy names it or one is published under it. {@link verifyLimitsCall} reads it itself:
+ * it is for a caller that must know the key before the decision, or name it in what it records beside it.
+ */
+export async function limitsCallKey(
+  tool: string,
+  policy: Pick<LimitsPolicy, "tools">,
+  deps: Pick<LimitsCallDeps, "declaredKeys" | "capabilityVersions">,
+): Promise<string | null> {
+  if (tool.includes("/")) return calledToolKey(tool, []);
+  if (isCapabilityName(tool) && (policyToolFor(policy, tool) || (await deps.capabilityVersions?.(tool))?.length)) return tool;
+  return calledToolKey(tool, (await deps.declaredKeys?.(tool)) ?? []);
 }

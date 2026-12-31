@@ -96,7 +96,11 @@ export interface OtpGrantorBinding {
   grantor: string;
   method: "otp";
   channel: GrantorChannel;
-  verifiedAt: string; // ISO — when the CODE was verified
+  /**
+   * ISO — when the CODE was verified. Absent only on an `ACCEPT` rewritten from before `SIGN_IN_RECORDED_FROM`, when no
+   * sign-in was recorded (v0.4 §15.2): the issuer writes no time it does not know.
+   */
+  verifiedAt?: string;
 }
 
 export type GrantorBinding = WebauthnGrantorBinding | OtpGrantorBinding;

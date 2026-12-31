@@ -51,7 +51,7 @@ const pinning = (params: Record<string, unknown>, grantor = MARIA): PresentedLim
   const pinned = exactCallConditions(params);
   if ("issue" in pinned) throw new Error(pinned.issue);
   const limits: MandateLimits = {
-    description: { text: "Send 250 to João", lang: "en", author: "agent" },
+    description: { text: "Send 250 to João", lang: "en", author: "requester" },
     maxCalls: 1,
     tools: { [TOOL]: { digest: HASH, rules: pinned.rules.map((c) => rule(c)) } },
   };

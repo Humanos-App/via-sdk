@@ -9,7 +9,7 @@ import { policyContextIssues, toolFillIssues } from "../datalayer/policy.js";
 import { capabilityDefinition, capabilityDigest, capabilityFillIssues, isCapabilityName, type ViaCapability } from "../apps/capability.js";
 import { agentConditionIssue, onlyForIssue, ruleAppliesTo, ruleExpression, ruleFailureCode, ruleIssues, signedConditions } from "./rule.js";
 import { flagIssues, nullFields } from "./format.js";
-import { nameOnlyDigest, parseToolKey, toolDefinitionDigest, wholeServerKey } from "./tool.js";
+import { nameOnlyDigest, parseToolKey, spelledToolKey, toolDefinitionDigest, wholeServerKey } from "./tool.js";
 import { TOOL_EFFECTS, type LimitCondition, type LimitRule, type LimitsPolicy, type MandateLimits, type PolicyTool, type ToolDefinition } from "./types.js";
 
 /** The digest a `POLICY_PUBLISHED` names (chapter 5): the `digestSRI` of the version's JCS form. */
@@ -28,16 +28,36 @@ export function isLimitsPolicy(policy: unknown): policy is LimitsPolicy {
   return !!tools && typeof tools === "object" && !Array.isArray(tools) && !("entries" in policy);
 }
 
+/** The keys of a document's `tools` that name `tool`, however each spells its server (§15.3). */
+const keysNaming = (tools: Record<string, unknown>, tool: string) => {
+  const spelled = spelledToolKey(tool);
+  return Object.keys(tools).filter((key) => spelledToolKey(key) === spelled);
+};
+
 /**
  * §15.1 — what the policy says of a tool: its own entry, else its server's `server/*`, else nothing, and the
  * policy's `default` decides. A tool's own entry wins over its server's: `deny` on the server, one tool allowed.
+ *
+ * §15.3 — servers are compared spelled the decided way, on both sides, so a `deny` holds however the call spells the
+ * tool. Where a policy names one tool twice, in two spellings, a `deny` wins.
  */
 export function policyToolFor(policy: Pick<LimitsPolicy, "tools">, tool: string): { key: string; entry: PolicyTool } | null {
-  const own = Object.prototype.hasOwnProperty.call(policy.tools, tool) ? policy.tools[tool] : undefined;
-  if (own) return { key: tool, entry: own };
+  const named = (key: string) => {
+    const keys = keysNaming(policy.tools, key);
+    const found = keys.find((k) => policy.tools[k]!.effect === "deny") ?? keys[0];
+    return found === undefined ? null : { key: found, entry: policy.tools[found]! };
+  };
   const server = wholeServerKey(tool);
-  const whole = server && Object.prototype.hasOwnProperty.call(policy.tools, server) ? policy.tools[server] : undefined;
-  return whole ? { key: server!, entry: whole } : null;
+  return named(tool) ?? (server ? named(server) : null);
+}
+
+/**
+ * §15.3 — a mandate's entry for a tool, its server compared as {@link policyToolFor} compares it. A mandate that names
+ * one tool twice, in two spellings, names none: which of the two the person agreed to cannot be told.
+ */
+export function mandateToolFor<T>(tools: Record<string, T> | undefined, tool: string): T | undefined {
+  const keys = keysNaming(tools ?? {}, tool);
+  return keys.length === 1 ? tools![keys[0]!] : undefined;
 }
 
 /** Does a tool's entry leave a call to a person: its effect, or a rule whose failure a person settles (§15.6)? */

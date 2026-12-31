@@ -5,9 +5,9 @@
  */
 import { NO_LAYER_CONTEXT, unfilledTokens, type CallLayerContext } from "../datalayer/policy.js";
 import { capabilityDigest, capabilityInputSchema, type ViaCapability } from "../apps/capability.js";
-import { leavesToAPerson, policyToolFor } from "./policy.js";
+import { leavesToAPerson, mandateToolFor, policyToolFor } from "./policy.js";
 import { unpinnedInput } from "./exact.js";
-import { PARAMS_MAX_BYTES, PARAMS_TOO_LARGE, paramsTooLarge } from "./size.js";
+import { PARAMS_TOO_LARGE, TOO_LARGE, paramsTooLarge } from "./size.js";
 import { evaluateLimitRule, ruleAppliesTo, ruleFailureCode, type RuleEnv } from "./rule.js";
 import { inputsWithDefaults, nameOnlyDigest, toolDefinitionDigest, undeclaredInput } from "./tool.js";
 import type { LimitEvaluation, LimitRule, LimitsPolicy, MandateLimits, ToolDefinition } from "./types.js";
@@ -111,7 +111,7 @@ const reads = (rules: LimitRule[] | undefined, word: string) => !!rules?.some((r
  * rules for the tool. Any failure denies, with the code of its cause whichever document held the rule
  * (`ruleFailureCode`, §15.8); `evaluations[].in` says which document that was. `policy_denied` is never answered.
  *
- * The order of refusals: a call over the size limit (`params_too_large`, §6.2); the root rules; a tool the policy denies, by its own entry or its server's (`tool_denied`);
+ * The order of refusals: a call over the size limit (`params_too_large`, §15.8), before anything else; the root rules; a tool the policy denies, by its own entry or its server's (`tool_denied`);
  * a tool no entry names under `default: deny | mandate` (`tool_not_covered`, on the policy) — both read before any
  * definition is compared, since neither pins one; a routed tool the agent asked for directly (`route_required`);
  * a definition that changed, on record or in the caller's hands (`tool_changed`); an input the tool does not declare
@@ -127,20 +127,14 @@ const reads = (rules: LimitRule[] | undefined, word: string) => !!rules?.some((r
  */
 export async function decideLimits(policy: LimitsPolicy, call: LimitsCall, mandate: PresentedLimits | undefined, deps: LimitsDeps = {}): Promise<LimitsDecision> {
   const evaluations: LimitEvaluation[] = [];
+  // §15.8 — before anything else: a call too large to be recorded is not read further.
+  if (paramsTooLarge(call.params)) return { outcome: "deny", reason: PARAMS_TOO_LARGE, evaluations, on: "policy", detail: TOO_LARGE };
   const found = policyToolFor(policy, call.tool);
   const entry = found?.entry;
   const unset = found ? {} : ({ unset: true } as const);
   const deny = (reason: string, on: LimitsDecision["on"] = "policy", extra: Partial<LimitsDecision> = {}): LimitsDecision => ({ outcome: "deny", reason, evaluations, on, ...unset, ...extra });
 
-  // §6.2, §7.4 — a call too large to be recorded whole is refused before any rule runs. A tool the policy denies or
-  // does not name still answers its own cause: a smaller call would not open it.
-  if (paramsTooLarge(call.params)) {
-    if (entry?.effect === "deny") return deny("tool_denied", "policy", { tool: call.tool });
-    if (!entry && policy.default !== "allow") return deny("tool_not_covered", "policy", { tool: call.tool });
-    return deny(PARAMS_TOO_LARGE, "policy", { detail: `the call's inputs are over ${PARAMS_MAX_BYTES} bytes` });
-  }
-
-  const mandateTool = mandate?.limits.tools?.[call.tool];
+  const mandateTool = mandateToolFor(mandate?.limits.tools, call.tool);
   const every = [...(policy.rules ?? []), ...(entry?.rules ?? []), ...(mandate?.limits.rules ?? []), ...(mandateTool?.rules ?? [])];
   let accreditation: Record<string, unknown> | undefined;
   if (reads(every, "accreditation")) {

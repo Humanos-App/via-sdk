@@ -89,7 +89,7 @@ export function buildLimitsVerificationEvent(
     evaluations: result.evaluations,
     tool,
     ...(toolDigest ? { toolDigest } : {}),
-    // §6.2 — a call refused for its size is recorded by its digest alone.
+    // §15.8 — a call refused for its size is recorded without its inputs.
     ...(params && result.reason !== PARAMS_TOO_LARGE ? { params } : {}),
     policyDigest: result.policyDigest,
     ...(result.unset ? { unset: true } : {}),

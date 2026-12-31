@@ -7,6 +7,7 @@
  * 2026-12-18 (§15.2): it carries no `scope` and no `context` box — `authorizedDids` sits directly in the mandate —
  * and, for a document or a form, no generated `description`: `evidence` pins what was signed.
  */
+import { eventFieldsIssue } from "../event/build.js";
 import { randomUUID } from "node:crypto";
 import { validateDescription } from "../mandate/description.js";
 import { mandateBodyTermsDigest, type GrantorBinding } from "../grantor/binding.js";
@@ -124,7 +125,7 @@ export function acceptedBinding(accept: ViaEvent, credential: ViaMandateCredenti
   const cs = accept?.credentialSubject as unknown as { id?: string; event?: string; grantorBinding?: GrantorBinding & { grantor?: string } } | undefined;
   if (!cs || cs.event !== "ACCEPT" || cs.id !== credential.id) return null;
   const binding = cs.grantorBinding;
-  if (!binding || typeof binding !== "object") return null;
+  if (!binding || typeof binding !== "object" || eventFieldsIssue(cs, accept.validFrom)) return null;
   // One grantor: a binding that names one must name that one. Several: each `ACCEPT` binds one of them, and says which.
   const grantors = consentGrantors(credential.credentialSubject.mandate.grantor) ?? [];
   if (binding.grantor === undefined ? grantors.length !== 1 : !grantors.includes(binding.grantor)) return null;

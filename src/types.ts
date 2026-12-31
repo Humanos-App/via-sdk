@@ -58,11 +58,12 @@ export interface MandateDescription {
 }
 
 /**
- * §20.2. `issuer` — derived from what governs.
- * `grantor` — the person wrote or edited them. `agent` — drafted by the requester and accepted as
- * shown, which under §20.2's narrowing rule may deny or escalate a call, never allow one.
+ * v0.4 §15.2 — whose words these are. `issuer` — derived from what governs.
+ * `grantor` — the person wrote or edited them. `requester` — drafted by who asked, an agent or an organization
+ * (`proposedBy` says which), and accepted as shown, which under §20.2's narrowing rule may deny or escalate a call,
+ * never allow one.
  */
-export type DescriptionAuthor = "issuer" | "agent" | "grantor";
+export type DescriptionAuthor = "issuer" | "requester" | "grantor";
 
 /** §20.4 — who asked for the mandate, when that was not the grantor (§16.14). */
 export interface MandateInitiator {

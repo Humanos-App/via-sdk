@@ -18,6 +18,8 @@ import {
   eventChainLink,
   buildLimitsOutcomeEvent,
   buildOtpGrantorBinding,
+  SIGN_IN_RECORDED_FROM,
+  eventFieldsIssue,
   DRAFT_LAPSED,
   REVOKE_REASONS,
   signEvent,
@@ -215,7 +217,7 @@ describe("an event that ends or accepts a mandate says why, or who", () => {
 
   it("builds a REVOKE with each listed reason, and a lapsed draft's CANCEL", () => {
     for (const reason of REVOKE_REASONS) expect(buildEvent(input("REVOKE", { reason })).credentialSubject.reason).toBe(reason);
-    expect(buildEvent(input("CANCEL", { reason: DRAFT_LAPSED })).credentialSubject.reason).toBe("credential_expired");
+    expect(buildEvent(input("CANCEL", { reason: DRAFT_LAPSED })).credentialSubject.reason).toBe("draft_lapsed");
     expect(buildEvent(input("CANCEL")).credentialSubject).not.toHaveProperty("reason");
   });
 
@@ -227,5 +229,24 @@ describe("an event that ends or accepts a mandate says why, or who", () => {
     ["an ACCEPT with no grantorBinding", "ACCEPT", {}],
   ])("does not build %s", (_case, event, over) => {
     expect(() => buildEvent(input(event, over))).toThrow();
+  });
+
+  // Decided 2026-12-23 (§15.2): no sign-in was recorded before 2026-09-01, so its `ACCEPT` says a code and no time.
+  it("takes an ACCEPT with no `verifiedAt` only by a code and only from before sign-ins were recorded", async () => {
+    const { verifiedAt: _none, ...undated } = BOUND;
+    const at = (validFrom: string, grantorBinding: object) => () => buildEvent(input("ACCEPT", { validFrom, grantorBinding }));
+    expect(at("2026-08-31T23:59:59.999Z", undated)().credentialSubject.grantorBinding).toEqual(undated);
+    expect(at(SIGN_IN_RECORDED_FROM, undated)).toThrow(/grantor_binding_required/);
+    expect(at("2026-08-01T00:00:00.000Z", { ...undated, method: "passkey" })).toThrow(/grantor_binding_required/);
+    expect(eventFieldsIssue({ event: "ACCEPT", grantorBinding: undated })).toBe("grantor_binding_required");
+  });
+
+  it("refuses a signed ACCEPT that does not say when its grantor signed in", async () => {
+    const signer = { privateKey: platform.privateKey, verificationMethod: `${SIGNER_DID}#key-1` };
+    const { verifiedAt: _none, ...undated } = BOUND;
+    const old = buildEvent(input("ACCEPT", { validFrom: "2026-08-01T00:00:00.000Z", grantorBinding: undated }));
+    const late = { ...old, validFrom: "2026-10-01T00:00:00.000Z" };
+    expect(await verifyEvent(signEvent(old, signer), () => platform.publicKey)).toEqual({ valid: true });
+    expect(await verifyEvent(signEvent(late, signer), () => platform.publicKey)).toEqual({ valid: false, reason: "grantor_binding_required" });
   });
 });
