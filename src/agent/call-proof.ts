@@ -51,6 +51,8 @@ export interface CallProofClaims {
    * v0.4 §15.8 (decided 2026-12-30) — the tool the call was decided for, and the digest of the definition it was made
    * from (absent for a call that named none, §15.3). The receiver rebuilds `callDigest` from them, the token's
    * `mandate` or `policy`, and the `params` it received, by §15.3's formula: one formula for the agent and the receiver.
+   * That formula's `tool` is the name as the call gave it, so `tool` here is the decision's `toolAsCalled` where its
+   * record has one (decided 2026-12-31), else its `tool`: the token's `callDigest` is then the agent's proof's.
    */
   tool: string;
   toolDigest?: string;
@@ -67,7 +69,11 @@ export interface CallProofClaims {
  * and `toolDigest` (v0.4 §15.8).
  */
 export interface CallProofCall {
-  /** The tool's key as the call names it, or a capability's name (v0.4 §15.3; v0.3's `action`). */
+  /**
+   * The tool's key as the call names it, or a capability's name (v0.4 §15.3; v0.3's `action`). Building a proof: the
+   * name the agent's proof covers, `result.toolAsCalled ?? result.tool` of `verifyLimitsCall` (v0.4 §15.8,
+   * decided 2026-12-31). A receiver passes the tool it was asked to run.
+   */
   tool: string;
   params: Record<string, unknown>;
   /**

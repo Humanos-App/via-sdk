@@ -2,6 +2,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   acceptedMandateEnd,
+  buildCallProof,
+  verifyCallProof,
   callDigest,
   buildLimitsMandate,
   buildLimitsVerificationEvent,
@@ -1012,6 +1014,67 @@ describe("a tool's key, spelled one way on every call (§15.3)", () => {
   // @refusal
   it("decides no call to a name with no server for a verifier that cannot say where the agent declared it", async () => {
     await expect(calling("list_refunds")).rejects.toThrow(/declaredServers is required/);
+  });
+
+  // §15.8 (decided 2026-12-31): the record's `tool` is the key the call was decided under and, where the call named the
+  // tool otherwise, `toolAsCalled` is the name as the call gave it, which the agent's proof covers: the proof is
+  // re-checked from the record alone. The decision token carries the name the proof covers (§15.3's formula).
+  describe("the decision's record of a tool named otherwise than its key (§15.8)", () => {
+    const signer = { privateKey: HUMANOS.privateKey, verificationMethod: HUMANOS_VM };
+    const params = { amount: 100 };
+    const decidedAs = async (asCalled: string) => {
+      const result = await underMandate(params, { declaredServers: () => ["Stripe"] }, mandate, asCalled, held(TOOL));
+      const ev = buildLimitsVerificationEvent({ result, tool: asCalled, toolDigest: held(TOOL), params, issuer: VERIFIER, pop: "eyJ.pop" }, signer);
+      return { result, ev, cs: ev.credentialSubject as unknown as Record<string, any> };
+    };
+
+    it.each([["a name with no server", "create_refund"], ["a server spelled otherwise", "Stripe/create_refund"]])("keeps the key and, for %s, the name as called", async (_case, asCalled) => {
+      const { result, ev, cs } = await decidedAs(asCalled);
+      expect(result).toMatchObject({ decision: "allow", tool: TOOL, toolAsCalled: asCalled });
+      expect(cs).toMatchObject({ tool: TOOL, toolAsCalled: asCalled, toolDigest: held(TOOL), params, callDigest: result.callDigest });
+      expect(await verifyEvent(ev, () => HUMANOS.publicKey)).toEqual({ valid: true });
+      // The proof re-checked from the record alone: the name as called, never the key.
+      expect(limitsCallDigest({ mandate: cs.id }, cs.toolAsCalled ?? cs.tool, cs.params, cs.toolDigest)).toBe(cs.callDigest);
+      expect(limitsCallDigest({ mandate: cs.id }, cs.tool, cs.params, cs.toolDigest)).not.toBe(cs.callDigest);
+      // The same record whichever of the two names the writer is given.
+      const byKey = buildLimitsVerificationEvent({ result, tool: TOOL, toolDigest: held(TOOL), params, issuer: VERIFIER, pop: "eyJ.pop" }, signer);
+      expect(byKey.credentialSubject).toEqual(ev.credentialSubject);
+    });
+
+    it("leaves `toolAsCalled` out when the call named the tool by its key", async () => {
+      const { result, cs } = await decidedAs(TOOL);
+      expect(result).toMatchObject({ decision: "allow", tool: TOOL });
+      expect(result).not.toHaveProperty("toolAsCalled");
+      expect(cs.tool).toBe(TOOL);
+      expect(cs).not.toHaveProperty("toolAsCalled");
+      expect(limitsCallDigest({ mandate: cs.id }, cs.tool, cs.params, cs.toolDigest)).toBe(cs.callDigest);
+    });
+
+    it("keeps them on a refusal decided under the key, and names neither on one from before the tool was keyed", async () => {
+      const refused = await calling("list_refunds", { declaredServers: () => [] });
+      expect(refused).toMatchObject({ decision: "deny", reason: "tool_not_covered", tool: "own/list_refunds", toolAsCalled: "list_refunds" });
+      const ambiguous = await calling("list_refunds", { declaredServers: () => ["stripe", "Acme Billing"] });
+      expect(ambiguous).toMatchObject({ reason: "tool_ambiguous" });
+      expect(ambiguous).not.toHaveProperty("tool");
+      const ev = buildLimitsVerificationEvent({ result: ambiguous, tool: "list_refunds", toolDigest: held(LIST_TOOL), issuer: VERIFIER, pop: "eyJ.pop" }, signer);
+      expect(ev.credentialSubject).toMatchObject({ tool: "list_refunds" });
+      expect(ev.credentialSubject).not.toHaveProperty("toolAsCalled");
+    });
+
+    // @refusal
+    it("refuses to record a tool that is neither the key decided nor the name called", async () => {
+      const { result } = await decidedAs("create_refund");
+      expect(() => buildLimitsVerificationEvent({ result, tool: "stripe/list_refunds", toolDigest: held(TOOL), params, issuer: VERIFIER, pop: "eyJ.pop" }, signer)).toThrow(/neither the key/);
+    });
+
+    it("signs a decision token over the name the proof covers, which its receiver rebuilds", async () => {
+      const { result } = await decidedAs("create_refund");
+      const call = { tool: result.toolAsCalled ?? result.tool!, params, toolDigest: held(TOOL) };
+      const iat = Math.floor(now.getTime() / 1000);
+      const token = buildCallProof({ iss: "did:web:humanos.tech", verifier: ORG, sub: SUPPORT, aud: "https://api.stripe.example", mandate: mandate.id, viaEvent: "urn:via:event:d1", call, iat }, signer);
+      const checked = await verifyCallProof(token, { audience: "https://api.stripe.example", resolvePublicKey: () => HUMANOS.publicKey, call, consumeJti: () => true, trustedPlatforms: ["did:web:humanos.tech"], now });
+      expect(checked).toMatchObject({ ok: true, claims: { tool: "create_refund", callDigest: result.callDigest } });
+    });
   });
 
   // @refusal

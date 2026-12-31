@@ -59,8 +59,16 @@ export interface EventFields {
   /** §21.5 — on a policy-scoped event: the agent whose chain it is on (not `agent`, a legacy container). */
   agentDid?: string;
   // ── a decision under a v0.4 policy (v0.4 §15.8); it carries no `enforcement` ──
-  /** The tool the call presented, as the policy names it: `server/name`, or a capability's name. */
+  /**
+   * The key the call was decided under, as the policy and the mandate name it: `server/name`, or a capability's name
+   * (v0.4 §15.8, decided 2026-12-31).
+   */
   tool?: string;
+  /**
+   * v0.4 §15.8 (decided 2026-12-31) — the tool's name exactly as the call gave it, which the agent's proof covers
+   * (`create_refund`, `Stripe/create_refund`), where it is not `tool`; absent when the two are the same.
+   */
+  toolAsCalled?: string;
   /** §15.3 — the digest of the definition the call was made from, which its proof covers. */
   toolDigest?: string;
   /** §7.5 — the call's inputs, whole; absent on a `params_too_large`, where `callDigest` stands for them. */

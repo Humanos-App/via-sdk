@@ -185,8 +185,20 @@ export interface LimitsCallResult {
   callDigest?: string;
   /** No entry named the tool: the policy's `default` decided it. */
   unset?: true;
-  /** With `mandate_required`, `grantor_not_allowed`, `one_call_required`: the tool and who may grant it (§15.8). */
+  /**
+   * §15.8 (decided 2026-12-31) — the key the call was decided under (`stripe/create_refund`), on every result from
+   * the moment the call's tool was keyed (§15.3): absent on a refusal before (`params_too_large`, `policy_invalid`,
+   * `affiliation_invalid`, a proof that failed, `tool_changed` for a call naming no definition, `tool_ambiguous`).
+   * With `mandate_required`, `grantor_not_allowed`, `one_call_required` it is the tool whose `consent` or `approvers`
+   * the result names.
+   */
   tool?: string;
+  /**
+   * §15.8 (decided 2026-12-31) — the name exactly as the call gave it, which its proof (`callDigest`) covers, where it
+   * is not `tool`: a name with no server (`create_refund`), or a server spelled otherwise (`Stripe/create_refund`).
+   * Absent when the two are the same. The record keeps both, so the proof is re-checked from the record alone.
+   */
+  toolAsCalled?: string;
   consent?: "session" | "person";
   approvers?: string[];
   /** With `param_undeclared`: the input, as a path. */
@@ -290,6 +302,9 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
     if (servers.length > 1) return onLane("deny", { reason: "tool_ambiguous", detail: `the agent declared \`${req.tool}\` under ${servers.length} servers`, agent: proved, ...standing, ...notProven, ...proof });
     tool = toolKey(servers[0] ?? null, req.tool) ?? req.tool;
   }
+  // §15.8 (decided 2026-12-31) — every result from here names the key it was decided under and, where the call named
+  // the tool otherwise, the name its proof covers.
+  const keyed = { tool, ...(tool !== req.tool ? { toolAsCalled: req.tool } : {}) };
 
   // With no definition on record, a stand-in that carries nothing: a tool the policy pins is then `tool_changed`.
   // A capability is read at the version the policy's entry approved; with none approved or published, the same.
@@ -331,7 +346,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
     ...(d.reason ? { reason: d.reason } : {}),
     evaluations: d.evaluations,
     ...(d.unset ? { unset: true as const } : {}),
-    ...(d.tool ? { tool: d.tool } : {}),
+    ...keyed,
     ...(d.consent ? { consent: d.consent } : {}),
     ...(d.approvers !== undefined ? { approvers: d.approvers } : {}),
     ...(d.input ? { input: d.input } : {}),
@@ -362,6 +377,7 @@ export async function verifyLimitsCall(req: LimitsCallRequest, deps: LimitsCallD
     evaluations: first.evaluations,
     credentialId: urn,
     policyDigest,
+    ...keyed,
     // The proof held: a refusal on the mandate's own record claims the key that proved, never `callerUnproven`.
     agent: proved,
     ...standing,

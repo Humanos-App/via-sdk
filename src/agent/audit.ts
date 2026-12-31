@@ -13,7 +13,8 @@ import { viaTime } from "../limits/format.js";
 /**
  * v0.4 §15.8 — the signed `VERIFICATION_APPROVED` / `VERIFICATION_DENIED` of a call decided under a v0.4 policy,
  * from what {@link verifyLimitsCall} answered. It is marked `specVersion: "0.4"` and written in the names a rule
- * reads: the tool and the digest of the definition the call was made from (`tool`, `toolDigest`), the call's inputs
+ * reads: the tool and the digest of the definition the call was made from (`tool`, `toolDigest`, and `toolAsCalled`
+ * where the call named the tool otherwise than its key, decided 2026-12-31), the call's inputs
  * (`params`), each rule that ran with its own CEL (`evaluations`), what the reviewer did (`review`), the key that
  * made the call (`agent { keyId, assurance, binding, root, verifiedAt }`) and the operator's standing
  * (`accreditation { level, method, registrar, verifiedAt }`). It carries no `enforcement`: a §15.2 mandate has one kind.
@@ -33,7 +34,12 @@ export function buildLimitsVerificationEvent(
   input: {
     /** What the verifier answered: its chain (a mandate, or the policy and the agent), its decision, its reasons. */
     result: LimitsCallResult;
-    /** The tool and the inputs the call presented, and the digest it named; empty when it named none. */
+    /**
+     * The tool as the call presented it (or as `result.tool` names it), and the digest it named; empty when it named
+     * none. §15.8 (decided 2026-12-31): the record's `tool` is the key the call was decided under, `result.tool`, and
+     * where the call named it otherwise the record also keeps `toolAsCalled`, `result.toolAsCalled`. A result from
+     * before the tool was keyed names neither, and the record's `tool` is this one, as the call presented it.
+     */
     tool: string;
     toolDigest: string;
     /** The call's inputs, written by default (§15.8); absent where the organization turned it off, and `callDigest` alone stands for them. */
@@ -72,6 +78,10 @@ export function buildLimitsVerificationEvent(
   if (agent && !pop) throw new TypeError("VIA: a decision whose proof held keeps the proof whole, `pop` (v0.4 §15.9)");
   if (typeof result.policyDigest !== "string" || !result.policyDigest) throw new TypeError("VIA: every decision names the policy version that decided it, `policyDigest` (v0.4 §15.8)");
   if (contextEntry && !result.context) throw new TypeError("VIA: a call's entry is recorded inside its `context`, which this result does not carry (v0.4 §15.8)");
+  // §15.8 (decided 2026-12-31) — the key the call was decided under, and the name its proof covers where it differs.
+  const decided = result.tool ?? tool;
+  const asCalled = result.tool ? (result.toolAsCalled ?? result.tool) : tool;
+  if (tool !== decided && tool !== asCalled) throw new TypeError(`VIA: the tool given (${tool}) is neither the key the call was decided under nor the name it was called by (v0.4 §15.8)`);
   const policy = result.credentialId ? undefined : { id: result.policy!, agentDid: result.agentDid! };
   const key = keyId ?? agent?.keyId;
   // What was verified, and so only where the proof held: the key and its rung, the operator's standing, the proof's hash.
@@ -111,7 +121,8 @@ export function buildLimitsVerificationEvent(
     previousEventDigest: previousEventDigest ?? null,
     ...(result.reason ? { reason: result.reason } : {}),
     evaluations: result.evaluations,
-    tool,
+    tool: decided,
+    ...(asCalled !== decided ? { toolAsCalled: asCalled } : {}),
     ...(toolDigest ? { toolDigest } : {}),
     // §15.8 — a call refused for its size is recorded without its inputs: no record holds inputs over the limit.
     ...(params && result.reason !== PARAMS_TOO_LARGE ? { params } : {}),
